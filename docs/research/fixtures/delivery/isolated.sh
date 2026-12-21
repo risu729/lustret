@@ -15,7 +15,7 @@ fixture=$(dirname -- "${script}")
 extra=()
 bound=75s
 case "$2" in
-pair | blob | attachment | attribute | trace-attachment | trace-attribute | click[123] | short[123] | unpaced[123])
+pair | mcp | mcp-plain | blob | attachment | attribute | trace-attachment | trace-attribute | click[123] | short[123] | unpaced[123])
 	[[ $# == 3 ]] || usage
 	browse=$(realpath -e -- "$3")
 	[[ -x "${browse}/browse" && -f "${browse}/extension/manifest.json" ]] || usage

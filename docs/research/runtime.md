@@ -1,6 +1,6 @@
 # Where browser automation runs
 
-Reviewed 2026-12-13 to 2026-12-16 JST. These are candidate designs and
+Initial review 2026-12-13 to 2026-12-16 JST. These are candidate designs and
 measurements for a remote browser. No particular deployment is required to use
 the comparisons. See
 [supplementary controls](controls.md)
@@ -102,6 +102,75 @@ Weigh those savings against maintaining a custom adapter to a private relay
 protocol, mapping failures and enforcing authorization. An already running
 process can handle more than one operation, but a fresh container still has to
 start the browser.
+
+## Local MCP with browse 0.5.1
+
+On 2026-12-21 UTC six Linux amd64 trials drove sandboxed Chrome Stable
+159.0.8154.112 through the native browse 0.5.1 CLI, relay and matching
+extension. The CLI accepted MCP 2026-07-28 over stdio. An authenticated
+`POST /mcp` to the local relay returned 404 in all six trials. Its
+[HTTP interface](https://github.com/anomalyco/browse/blob/03878e2156992152473bb5ad8886de7d7aabb35c/rust/crates/browse-relay/src/serve.rs#L537-L568)
+uses routes such as `/tools/call`. Lustret's
+[proposed Streamable HTTP endpoint](lustret.md#one-external-transport),
+the Portal, a guest supervisor and managed sign-in were outside this test.
+
+[Upstream tool selection](https://github.com/anomalyco/browse/blob/03878e2156992152473bb5ad8886de7d7aabb35c/rust/crates/browse-relay/src/surface.rs#L1-L57)
+gives OpenCode individual tools so its own code mode can combine them.
+It matches `opencode` anywhere in the client name, ignoring case. With
+the name `local-fixture`, `browse mcp` advertised `execute`, `status` and
+`tabs`. The relay ran the JavaScript passed to `execute`. With the same
+name, `browse mcp --tools plain` exposed individual operations including
+`navigate`, `snapshot`, `fill`, `click` and `screenshot`, and omitted
+`execute`. A relay-wide `OPENCODE_BROWSER_TOOLS` setting would take
+precedence over either choice. The isolated runner clears the environment.
+
+The [trial](fixtures/browser-controls/mcp_trial.py) starts from a fresh
+profile and checks extension protocol 3, `server/discover` and `tools/list`.
+Both modes open a tab with `keepVisible`, fill the same field and click a
+button. The page records a localStorage marker only for a trusted click
+with the expected input. A second MCP process must find the link on the
+same tab, follow it, read the receipt and return a PNG. After restarting
+Chrome and the relay, a new tab must read back the marker.
+
+| CLI | Receipt and PNG before restart, marker after restart | Link click timed out |
+| --- | ---: | ---: |
+| `browse mcp` | 1 of 3 | 2 of 3 |
+| `browse mcp --tools plain` | 3 of 3 | 0 of 3 |
+
+In the first two default runs, browse reported a 20-second click timeout and the
+fixture had received zero receipt requests. All four completed runs returned
+identical 13,687-byte PNGs. Before and after restart in the third default run,
+`page.close()` returned `This tool runs only inside the browse relay` and left
+the tab open. A separate `tabs` call closed it and a fresh listing verified
+removal. The
+[page helper](https://github.com/anomalyco/browse/blob/03878e2156992152473bb5ad8886de7d7aabb35c/rust/crates/browse-script/src/prelude.js#L671-L677)
+calls `tabs` from inside the script. The trial records that failure even when
+the separate close succeeds.
+
+This small series cannot identify the cause of the delay or predict
+reliability. The default client grouped fill and click in one script.
+The plain client made two calls. Both used the same CSS selectors, host
+libraries and loopback fixture. The runner used the release files directly
+and kept each profile on temporary storage. It did not run the Docker
+image or restore a container snapshot.
+
+Follow the [input setup](fixtures/delivery/README.md#prepare-the-inputs)
+and stay in that directory. Run the trials serially with Python 3.13
+and bubblewrap. Each invocation has a 95-second limit. Record failures
+separately and never retry a click within a trial.
+
+```bash
+failed=0
+for run in 1 2 3; do
+  for mode in mcp mcp-plain; do
+    if ! ./isolated.sh "$chrome" "$mode" "$scratch"; then
+      echo "Failed $mode trial $run" >&2
+      failed=1
+    fi
+  done
+done
+test "$failed" -eq 0
+```
 
 ## Session lifecycle to test
 
