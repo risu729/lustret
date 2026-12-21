@@ -16,7 +16,7 @@ CONFIG = Path("/opt/google/chrome/extensions")
 WORK = Path("/work")
 
 
-def require_isolated(*, controls=False):
+def require_isolated(*, controls=False, guest_home=False):
     """Refuse standalone or optimized invocations before changing anything."""
     if not (
         __debug__
@@ -39,7 +39,10 @@ def require_isolated(*, controls=False):
             line.split() for line in Path("/proc/self/mounts").read_text().splitlines()
         )
     }
-    for path in (str(WORK), str(CONFIG), "/etc/opt", "/tmp", "/dev/shm", "/run"):
+    writable = [str(WORK), str(CONFIG), "/etc/opt", "/tmp", "/dev/shm", "/run"]
+    if guest_home:
+        writable.append("/home/guest")
+    for path in writable:
         fs, flags = mounts[path]
         assert fs == "tmpfs" and "rw" in flags, f"Expected writable tmpfs at {path}"
     if controls:

@@ -9,6 +9,7 @@ as_guest=(setpriv --reuid guest --regid guest --init-groups --no-new-privs env H
 "${as_guest[@]}" bash /tmp/pack.sh /checked
 
 install -D -m 0555 /checked/browse /opt/lustret/browse
+install -m 0555 /supervisor /opt/lustret/supervisor
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
 install -D -m 0555 /scripts/browse.sh /usr/local/bin/browse
 install -m 0444 out/browse.crx out/extension.id /opt/lustret/

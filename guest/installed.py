@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import tempfile
@@ -16,13 +17,47 @@ class Installed(Trial):
     """Use the current pins without repacking the historical ZIP."""
 
     def __init__(self):
-        require_isolated()
+        require_isolated(guest_home=True)
         assert Path.cwd() == Path.home() == WORK
         self.version = subprocess.check_output(
             [CHROME, "--version"], stderr=subprocess.DEVNULL, text=True
         ).strip()
         chrome = Path("/trial/chrome.lock").read_text().split()[1].split("-")[0]
         assert self.version == f"Google Chrome {chrome}"
+
+
+def check_shutdown():
+    """Use a separate private profile before installing any extensions."""
+    profile = Path("/home/guest/profile")
+    assert not profile.exists()
+    command = ["/opt/lustret/supervisor"]
+    # Repeat with the same profile. Loss of the controller must prevent a save.
+    for control in (b"close\n", b"close\n", b""):
+        with subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as child:
+            assert select.select([child.stdout], [], [], 17)[0]
+            assert child.stdout.readline() == b"started\n"
+            assert (profile / "SingletonLock").is_symlink()
+            assert not (profile / "DevToolsActivePort").exists()
+            second = subprocess.run(
+                command, input=b"close\n", capture_output=True, timeout=5, check=False
+            )
+            assert second.returncode == 1 and not second.stdout and not second.stderr
+            output, errors = child.communicate(control, timeout=17)
+            assert not errors
+            assert (child.returncode, output) == (
+                (0, b"closed\n") if control else (1, b"")
+            )
+        assert not any(profile.glob("Singleton*"))
+        prefs = json.loads((profile / "Default/Preferences").read_text())
+        assert prefs["profile"]["exit_type"] == "Normal"
+    print(
+        "Verified two clean closes, exclusive startup and controller loss", flush=True
+    )
 
 
 def diagnose_startup():
@@ -64,6 +99,7 @@ def diagnose_startup():
 
 def main():
     trial = Installed()
+    check_shutdown()
     version = Path("/trial/browse.lock").read_text().split()[1].removeprefix("v")
     root = Path("/opt/lustret")
     eid = (root / "extension.id").read_text().strip()

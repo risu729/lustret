@@ -29,7 +29,7 @@ if [[ $# == 2 ]]; then
 	# runner UID. Only the test, as the runner, executes repository code.
 	group="$(id -g)"
 	root="${stage}/root"
-	mkdir -p "${stage}/trial" "${root}"/{usr,proc,sys,dev,etc/{fonts,opt},run,tmp,work,trial,descriptors,opt/{google/chrome,lustret}}
+	mkdir -p "${stage}/trial" "${root}"/{usr,proc,sys,dev,etc/{fonts,opt},run,tmp,work,trial,descriptors,home/guest,opt/{google/chrome,lustret}}
 	touch "${root}"/{browse,etc/ld.so.cache}
 	for name in bin lib lib64; do
 		ln -s "usr/${name}" "${root}/${name}"
@@ -51,6 +51,7 @@ if [[ $# == 2 ]]; then
 		-p "BindReadOnlyPaths=${stage}/usr/local/bin/browse:/browse" \
 		-p "BindReadOnlyPaths=${stage}/trial:/trial" \
 		-p "TemporaryFileSystem=/work:${private} /tmp:${private} /run:${private} /dev/shm:${private}" \
+		-p "TemporaryFileSystem=/home/guest:${private}" \
 		-p "TemporaryFileSystem=/etc/opt:${private} /opt/google/chrome/extensions:${private}" \
 		-p 'InaccessiblePaths=-+/dev/hugepages -+/run/systemd/journal' \
 		-- /usr/bin/env -i HOME=/work PATH=/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR=/work \
@@ -68,6 +69,7 @@ timeout -k 5s 75s bwrap \
 	--ro-bind "${stage}/usr/local/bin/browse" /browse \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt \
 	--tmpfs /opt/google/chrome/extensions --perms 0700 --tmpfs /work \
+	--perms 0700 --tmpfs /home/guest \
 	--tmpfs /trial --ro-bind "${fixtures}/trial.py" /trial/trial.py \
 	--ro-bind "${fixtures}/pair.py" /trial/pair.py \
 	--ro-bind "${guest}/installed.py" /trial/installed.py \
