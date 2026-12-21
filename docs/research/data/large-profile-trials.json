@@ -1,0 +1,382 @@
+{
+  "samples": [
+    {
+      "case": 64,
+      "description": "one 64 MiB incompressible filler",
+      "profileBytes": 69225173,
+      "archiveBytes": 67604382,
+      "snapshotDeltaBytes": 67886128,
+      "pack": 296,
+      "put": 1972,
+      "r2Save": 2275,
+      "snapshotSave": 7902,
+      "r2": [
+        {
+          "firstExec": 102,
+          "get": 50,
+          "unpack": 1253,
+          "diskReady": 1405,
+          "cycle": 4577,
+          "chromeStartToRead": 2726,
+          "cgroupAtRead": "881721344",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 67108864
+        }
+      ],
+      "restore": [
+        {
+          "firstExec": 102,
+          "diskReady": 102,
+          "cycle": 3603,
+          "chromeStartToRead": 2909,
+          "cgroupAtRead": "811925504",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 67108864
+        }
+      ],
+      "pull": [],
+      "checkall": []
+    },
+    {
+      "case": 210,
+      "description": "6450 x 100 KiB with 34000 random bytes per file, remainder zero",
+      "profileBytes": 662596309,
+      "archiveBytes": 221232909,
+      "snapshotDeltaBytes": 241341962,
+      "pack": 1895,
+      "put": 11339,
+      "r2Save": 13283,
+      "snapshotSave": 10846,
+      "r2": [
+        {
+          "firstExec": 91,
+          "get": 115,
+          "unpack": 12153,
+          "diskReady": 12359,
+          "cycle": 18834,
+          "chromeStartToRead": 5890,
+          "cgroupAtRead": "1488838656",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450
+        },
+        {
+          "firstExec": 133,
+          "get": 90,
+          "unpack": 15353,
+          "diskReady": 15576,
+          "cycle": 21427,
+          "chromeStartToRead": 5220,
+          "cgroupAtRead": "1487769600",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450
+        },
+        {
+          "firstExec": 194,
+          "get": 92,
+          "unpack": 15418,
+          "diskReady": 15704,
+          "cycle": 21724,
+          "chromeStartToRead": 5290,
+          "cgroupAtRead": "1487765504",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450
+        }
+      ],
+      "restore": [
+        {
+          "firstExec": 118,
+          "diskReady": 118,
+          "cycle": 3057,
+          "chromeStartToRead": 2380,
+          "cgroupAtRead": "803430400",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450
+        },
+        {
+          "firstExec": 115,
+          "diskReady": 115,
+          "cycle": 3317,
+          "chromeStartToRead": 2592,
+          "cgroupAtRead": "806838272",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450
+        },
+        {
+          "firstExec": 162,
+          "diskReady": 162,
+          "cycle": 3345,
+          "chromeStartToRead": 2606,
+          "cgroupAtRead": "807391232",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450
+        }
+      ],
+      "pull": [
+        {
+          "firstExec": 182,
+          "unpack": 4909,
+          "diskReady": 5091,
+          "cycle": 8093,
+          "chromeStartToRead": 2596,
+          "cgroupAtRead": "1499394048",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450,
+          "loc": ""
+        }
+      ],
+      "checkall": [
+        {
+          "firstExec": 118,
+          "diskReady": 118,
+          "cycle": 5941,
+          "chromeStartToRead": 2823,
+          "cgroupAtRead": "1482526720",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 6450,
+          "readAllMs": 2536,
+          "readAllBytes": 666060800,
+          "loc": ""
+        }
+      ],
+      "altExec": {
+        "firstExec": 188,
+        "get": 35,
+        "unpack": 5535,
+        "diskReady": 5758,
+        "cycle": 8640,
+        "chromeStartToRead": 2419,
+        "cgroupAtRead": "1490681856",
+        "allMarkers": true,
+        "normalExit": true,
+        "extraFileBytesOrFiles": 6450,
+        "loc": ""
+      },
+      "altPull": {
+        "firstExec": 210,
+        "unpack": 5005,
+        "diskReady": 5215,
+        "cycle": 8590,
+        "chromeStartToRead": 2969,
+        "cgroupAtRead": "1501724672",
+        "allMarkers": true,
+        "normalExit": true,
+        "extraFileBytesOrFiles": 6450,
+        "loc": ""
+      }
+    },
+    {
+      "case": 512,
+      "description": "one 512 MiB incompressible filler",
+      "profileBytes": 538987221,
+      "archiveBytes": 537377189,
+      "snapshotDeltaBytes": 537841712,
+      "pack": 2385,
+      "put": 54898,
+      "r2Save": 57367,
+      "snapshotSave": 8658,
+      "r2": [
+        {
+          "firstExec": 200,
+          "get": 57,
+          "unpack": 14862,
+          "diskReady": 15119,
+          "cycle": 22564,
+          "chromeStartToRead": 6711,
+          "cgroupAtRead": "1356656640",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 536870912
+        }
+      ],
+      "restore": [
+        {
+          "firstExec": 167,
+          "diskReady": 167,
+          "cycle": 3312,
+          "chromeStartToRead": 2586,
+          "cgroupAtRead": "813355008",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 536870912
+        },
+        {
+          "firstExec": 179,
+          "diskReady": 179,
+          "cycle": 3620,
+          "chromeStartToRead": 2799,
+          "cgroupAtRead": "807907328",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 536870912
+        },
+        {
+          "firstExec": 175,
+          "diskReady": 175,
+          "cycle": 3649,
+          "chromeStartToRead": 2904,
+          "cgroupAtRead": "813576192",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 536870912
+        }
+      ],
+      "pull": [
+        {
+          "firstExec": 197,
+          "unpack": 16195,
+          "diskReady": 16392,
+          "cycle": 22441,
+          "chromeStartToRead": 5278,
+          "cgroupAtRead": "1368068096",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 536870912,
+          "loc": ""
+        }
+      ],
+      "checkall": []
+    },
+    {
+      "case": 1024,
+      "description": "one 1024 MiB incompressible filler",
+      "profileBytes": 1075858133,
+      "archiveBytes": 1074260387,
+      "snapshotDeltaBytes": 1074933808,
+      "pack": 10877,
+      "put": 104605,
+      "r2Save": 115663,
+      "snapshotSave": 12430,
+      "r2": [
+        {
+          "firstExec": 180,
+          "get": 43,
+          "unpack": 39293,
+          "diskReady": 39516,
+          "cycle": 45792,
+          "chromeStartToRead": 5493,
+          "cgroupAtRead": "1893941248",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 1073741824
+        }
+      ],
+      "restore": [
+        {
+          "firstExec": 13562,
+          "diskReady": 13562,
+          "cycle": 16530,
+          "chromeStartToRead": 2373,
+          "cgroupAtRead": "806998016",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 1073741824
+        },
+        {
+          "firstExec": 106,
+          "diskReady": 106,
+          "cycle": 3111,
+          "chromeStartToRead": 2473,
+          "cgroupAtRead": "809287680",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 1073741824
+        },
+        {
+          "firstExec": 85,
+          "diskReady": 85,
+          "cycle": 3233,
+          "chromeStartToRead": 2546,
+          "cgroupAtRead": "810758144",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 1073741824
+        }
+      ],
+      "pull": [],
+      "checkall": []
+    },
+    {
+      "case": 2048,
+      "description": "one 2048 MiB incompressible filler",
+      "profileBytes": 2149599957,
+      "archiveBytes": 2148026787,
+      "snapshotDeltaBytes": 2149118000,
+      "pack": 27313,
+      "put": 200516,
+      "r2Save": 228311,
+      "snapshotSave": 20936,
+      "r2": [
+        {
+          "firstExec": 173,
+          "get": 56,
+          "unpack": 76584,
+          "diskReady": 76813,
+          "cycle": 83285,
+          "chromeStartToRead": 5717,
+          "cgroupAtRead": "2973089792",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 2147483648
+        }
+      ],
+      "restore": [
+        {
+          "firstExec": 29852,
+          "diskReady": 29852,
+          "cycle": 33620,
+          "chromeStartToRead": 3131,
+          "cgroupAtRead": "821346304",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 2147483648
+        },
+        {
+          "firstExec": 100,
+          "diskReady": 100,
+          "cycle": 3713,
+          "chromeStartToRead": 2989,
+          "cgroupAtRead": "812511232",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 2147483648
+        },
+        {
+          "firstExec": 106,
+          "diskReady": 106,
+          "cycle": 3632,
+          "chromeStartToRead": 2911,
+          "cgroupAtRead": "814940160",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 2147483648
+        }
+      ],
+      "pull": [],
+      "checkall": [
+        {
+          "firstExec": 110,
+          "diskReady": 110,
+          "cycle": 8814,
+          "chromeStartToRead": 2778,
+          "cgroupAtRead": "2965819392",
+          "allMarkers": true,
+          "normalExit": true,
+          "extraFileBytesOrFiles": 2147483648,
+          "readAllMs": 5467,
+          "readAllBytes": 2149765120,
+          "loc": ""
+        }
+      ]
+    }
+  ]
+}

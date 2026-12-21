@@ -1,0 +1,321 @@
+{
+  "samples": [
+    {
+      "trial": "minimal_one",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": 33558528,
+      "events": [
+        [0, "source-start"],
+        [125, "put", "Unconfirmed.crdownload", 0],
+        [158, "fd", ".crdownload", 2],
+        [3544, "source-end"],
+        [3896, "put", "report.bin", 0],
+        [4961, "put", "report.bin", 33554432]
+      ]
+    },
+    {
+      "trial": "minimal_three",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": 33558528,
+      "events": [
+        [0, "source-start"],
+        [117, "fd", ".temporary", 2],
+        [121, "put", "Unconfirmed.crdownload", 0],
+        [178, "fd", ".crdownload", 2],
+        [3546, "source-end"],
+        [3850, "put", "report.bin", 0],
+        [4917, "put", "report.bin", 33554432]
+      ]
+    },
+    {
+      "trial": "minimal_two",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": 33558528,
+      "events": [
+        [0, "source-start"],
+        [125, "put", "Unconfirmed.crdownload", 0],
+        [185, "fd", ".crdownload", 2],
+        [3545, "source-end"],
+        [3850, "put", "report.bin", 0],
+        [4919, "put", "report.bin", 33554432]
+      ]
+    },
+    {
+      "trial": "off_one",
+      "finalMatch": false,
+      "rcloneVfsPeakAllocatedBytes": 0,
+      "events": [
+        [0, "source-start"],
+        [120, "start", "temp"],
+        [172, "part", "temp", 1, 1048576],
+        [175, "complete", "temp", 1048576],
+        [222, "put", "Unconfirmed.crdownload", 0],
+        [224, "copy", "temp", "Unconfirmed.crdownload"],
+        [271, "delete", "temp"],
+        [277, "fd", ".crdownload", 2],
+        [1277, "interrupted"],
+        [1277, "delete", "Unconfirmed.crdownload"]
+      ],
+      "error": "seek on write, reopen without O_TRUNC"
+    },
+    {
+      "trial": "off_seq",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": null,
+      "events": [
+        [0, "source-start"],
+        [115, "start", "report.bin"],
+        [700, "part", "report.bin", 1, 5242880],
+        [1267, "part", "report.bin", 2, 5242880],
+        [1836, "part", "report.bin", 3, 5242880],
+        [2404, "part", "report.bin", 4, 5242880],
+        [2972, "part", "report.bin", 5, 5242880],
+        [3540, "part", "report.bin", 6, 5242880],
+        [3639, "source-end"],
+        [3646, "part", "report.bin", 7, 2097152],
+        [3675, "complete", "report.bin", 33554432]
+      ]
+    },
+    {
+      "trial": "off_three",
+      "finalMatch": false,
+      "rcloneVfsPeakAllocatedBytes": 0,
+      "events": [
+        [0, "source-start"],
+        [118, "start", "temp"],
+        [120, "fd", ".temporary", 2],
+        [165, "part", "temp", 1, 1048576],
+        [167, "complete", "temp", 1048576],
+        [220, "put", "Unconfirmed.crdownload", 0],
+        [221, "copy", "temp", "Unconfirmed.crdownload"],
+        [270, "delete", "temp"],
+        [304, "fd", ".crdownload", 2],
+        [1274, "interrupted"],
+        [1274, "delete", "Unconfirmed.crdownload"]
+      ],
+      "error": "seek on write, reopen without O_TRUNC"
+    },
+    {
+      "trial": "off_two",
+      "finalMatch": false,
+      "rcloneVfsPeakAllocatedBytes": 0,
+      "events": [
+        [0, "source-start"],
+        [118, "start", "temp"],
+        [168, "part", "temp", 1, 1048576],
+        [170, "complete", "temp", 1048576],
+        [219, "put", "Unconfirmed.crdownload", 0],
+        [220, "copy", "temp", "Unconfirmed.crdownload"],
+        [267, "delete", "temp"],
+        [272, "fd", ".crdownload", 2],
+        [1272, "interrupted"],
+        [1272, "delete", "Unconfirmed.crdownload"]
+      ],
+      "error": "seek on write, reopen without O_TRUNC"
+    },
+    {
+      "trial": "t_one",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": null,
+      "events": [
+        [0, "source-start"],
+        [123, "put", "temp", 1048576],
+        [126, "put", "Unconfirmed.crdownload", 0],
+        [128, "copy", "temp", "Unconfirmed.crdownload"],
+        [135, "fd", ".crdownload", 2],
+        [171, "delete", "temp"],
+        [667, "start", "Unconfirmed.crdownload"],
+        [681, "part", "Unconfirmed.crdownload", 1, 5242880],
+        [1128, "part", "Unconfirmed.crdownload", 2, 5242880],
+        [1681, "part", "Unconfirmed.crdownload", 3, 5242880],
+        [2233, "part", "Unconfirmed.crdownload", 4, 5242880],
+        [2789, "part", "Unconfirmed.crdownload", 5, 5242880],
+        [3341, "part", "Unconfirmed.crdownload", 6, 5242880],
+        [3544, "source-end"],
+        [3556, "part", "Unconfirmed.crdownload", 7, 2097152],
+        [3573, "complete", "Unconfirmed.crdownload", 33554432],
+        [3945, "put", "report.bin", 0],
+        [3981, "copy", "Unconfirmed.crdownload", "report.bin"],
+        [4059, "delete", "Unconfirmed.crdownload"]
+      ]
+    },
+    {
+      "trial": "t_three",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": null,
+      "events": [
+        [0, "source-start"],
+        [159, "fd", ".temporary", 2],
+        [167, "put", "temp", 1048576],
+        [170, "put", "Unconfirmed.crdownload", 0],
+        [172, "copy", "temp", "Unconfirmed.crdownload"],
+        [214, "delete", "temp"],
+        [220, "fd", ".crdownload", 2],
+        [667, "start", "Unconfirmed.crdownload"],
+        [684, "part", "Unconfirmed.crdownload", 1, 5242880],
+        [1131, "part", "Unconfirmed.crdownload", 2, 5242880],
+        [1684, "part", "Unconfirmed.crdownload", 3, 5242880],
+        [2235, "part", "Unconfirmed.crdownload", 4, 5242880],
+        [2787, "part", "Unconfirmed.crdownload", 5, 5242880],
+        [3343, "part", "Unconfirmed.crdownload", 6, 5242880],
+        [3542, "source-end"],
+        [3554, "part", "Unconfirmed.crdownload", 7, 2097152],
+        [3581, "complete", "Unconfirmed.crdownload", 33554432],
+        [3964, "put", "report.bin", 0],
+        [3999, "copy", "Unconfirmed.crdownload", "report.bin"],
+        [4074, "delete", "Unconfirmed.crdownload"]
+      ]
+    },
+    {
+      "trial": "t_two",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": null,
+      "events": [
+        [0, "source-start"],
+        [171, "put", "temp", 1048576],
+        [174, "put", "Unconfirmed.crdownload", 0],
+        [176, "copy", "temp", "Unconfirmed.crdownload"],
+        [191, "fd", ".crdownload", 2],
+        [222, "delete", "temp"],
+        [668, "start", "Unconfirmed.crdownload"],
+        [684, "part", "Unconfirmed.crdownload", 1, 5242880],
+        [1134, "part", "Unconfirmed.crdownload", 2, 5242880],
+        [1685, "part", "Unconfirmed.crdownload", 3, 5242880],
+        [2238, "part", "Unconfirmed.crdownload", 4, 5242880],
+        [2792, "part", "Unconfirmed.crdownload", 5, 5242880],
+        [3345, "part", "Unconfirmed.crdownload", 6, 5242880],
+        [3545, "source-end"],
+        [3558, "part", "Unconfirmed.crdownload", 7, 2097152],
+        [3595, "complete", "Unconfirmed.crdownload", 33554432],
+        [3972, "put", "report.bin", 0],
+        [4006, "copy", "Unconfirmed.crdownload", "report.bin"],
+        [4086, "delete", "Unconfirmed.crdownload"]
+      ]
+    },
+    {
+      "trial": "tfix_big2",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": null,
+      "events": [
+        [0, "source-start"],
+        [106, "fd", ".temporary", 2],
+        [110, "put", "temp", 2097152],
+        [114, "put", "Unconfirmed.crdownload", 0],
+        [117, "copy", "temp", "Unconfirmed.crdownload"],
+        [163, "delete", "temp"],
+        [168, "fd", ".crdownload", 2],
+        [277, "start", "Unconfirmed.crdownload"],
+        [389, "part", "Unconfirmed.crdownload", 1, 8388608],
+        [756, "part", "Unconfirmed.crdownload", 2, 8388608],
+        [1121, "part", "Unconfirmed.crdownload", 3, 8388608],
+        [1486, "part", "Unconfirmed.crdownload", 4, 8388608],
+        [1852, "part", "Unconfirmed.crdownload", 5, 8388608],
+        [2217, "part", "Unconfirmed.crdownload", 6, 8388608],
+        [2586, "part", "Unconfirmed.crdownload", 7, 8388608],
+        [2948, "part", "Unconfirmed.crdownload", 8, 8388608],
+        [3320, "part", "Unconfirmed.crdownload", 9, 8388608],
+        [3688, "part", "Unconfirmed.crdownload", 10, 8388608],
+        [4054, "part", "Unconfirmed.crdownload", 11, 8388608],
+        [4412, "part", "Unconfirmed.crdownload", 12, 8388608],
+        [4777, "part", "Unconfirmed.crdownload", 13, 8388608],
+        [5148, "part", "Unconfirmed.crdownload", 14, 8388608],
+        [5514, "part", "Unconfirmed.crdownload", 15, 8388608],
+        [5879, "part", "Unconfirmed.crdownload", 16, 8388608],
+        [6244, "part", "Unconfirmed.crdownload", 17, 8388608],
+        [6610, "part", "Unconfirmed.crdownload", 18, 8388608],
+        [6978, "part", "Unconfirmed.crdownload", 19, 8388608],
+        [7317, "source-end"],
+        [7342, "part", "Unconfirmed.crdownload", 20, 8388608],
+        [7482, "complete", "Unconfirmed.crdownload", 167772160],
+        [8002, "put", "report.bin", 0],
+        [8168, "start", "report.bin"],
+        [8239, "copyPart", "Unconfirmed.crdownload", "report.bin", 4, 10485760],
+        [8239, "copyPart", "Unconfirmed.crdownload", "report.bin", 2, 52428800],
+        [8260, "copyPart", "Unconfirmed.crdownload", "report.bin", 3, 52428800],
+        [8282, "copyPart", "Unconfirmed.crdownload", "report.bin", 1, 52428800],
+        [8452, "complete", "report.bin", 167772160],
+        [8673, "delete", "Unconfirmed.crdownload"],
+        [9081, "rssPeakKiB", 164196]
+      ]
+    },
+    {
+      "trial": "tfix_three",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": null,
+      "events": [
+        [0, "source-start"],
+        [167, "put", "temp", 1048576],
+        [171, "put", "Unconfirmed.crdownload", 0],
+        [173, "copy", "temp", "Unconfirmed.crdownload"],
+        [182, "fd", ".crdownload", 2],
+        [219, "delete", "temp"],
+        [667, "start", "Unconfirmed.crdownload"],
+        [918, "part", "Unconfirmed.crdownload", 1, 8388608],
+        [1802, "part", "Unconfirmed.crdownload", 2, 8388608],
+        [2687, "part", "Unconfirmed.crdownload", 3, 8388608],
+        [3543, "source-end"],
+        [3564, "part", "Unconfirmed.crdownload", 4, 8388608],
+        [3589, "complete", "Unconfirmed.crdownload", 33554432],
+        [3977, "put", "report.bin", 0],
+        [4012, "copy", "Unconfirmed.crdownload", "report.bin"],
+        [4087, "delete", "Unconfirmed.crdownload"]
+      ]
+    },
+    {
+      "trial": "tfix_two",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": null,
+      "events": [
+        [0, "source-start"],
+        [167, "put", "temp", 1048576],
+        [170, "put", "Unconfirmed.crdownload", 0],
+        [172, "copy", "temp", "Unconfirmed.crdownload"],
+        [192, "fd", ".crdownload", 2],
+        [215, "delete", "temp"],
+        [668, "start", "Unconfirmed.crdownload"],
+        [921, "part", "Unconfirmed.crdownload", 1, 8388608],
+        [1802, "part", "Unconfirmed.crdownload", 2, 8388608],
+        [2689, "part", "Unconfirmed.crdownload", 3, 8388608],
+        [3546, "source-end"],
+        [3575, "part", "Unconfirmed.crdownload", 4, 8388608],
+        [3612, "complete", "Unconfirmed.crdownload", 33554432],
+        [3997, "put", "report.bin", 0],
+        [4032, "copy", "Unconfirmed.crdownload", "report.bin"],
+        [4110, "delete", "Unconfirmed.crdownload"]
+      ]
+    },
+    {
+      "trial": "writes_one",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": 33558528,
+      "events": [
+        [0, "source-start"],
+        [135, "fd", ".crdownload", 2],
+        [3545, "source-end"],
+        [5000, "put", "report.bin", 33554432]
+      ]
+    },
+    {
+      "trial": "writes_three",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": 33558528,
+      "events": [
+        [0, "source-start"],
+        [159, "fd", ".crdownload (deleted)", 2],
+        [3546, "source-end"],
+        [4912, "put", "report.bin", 33554432]
+      ]
+    },
+    {
+      "trial": "writes_two",
+      "finalMatch": true,
+      "rcloneVfsPeakAllocatedBytes": 33558528,
+      "events": [
+        [0, "source-start"],
+        [169, "fd", ".crdownload", 2],
+        [3544, "source-end"],
+        [4919, "put", "report.bin", 33554432]
+      ]
+    }
+  ]
+}

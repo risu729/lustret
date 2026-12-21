@@ -1,0 +1,47 @@
+#!/bin/bash
+# Run one local experiment in a new network namespace and a temporary filesystem.
+set -euo pipefail
+umask 077
+
+usage() {
+	echo 'Usage: isolated.sh CHROME_DIR EXPERIMENT [BROWSE_DIR]' >&2
+	exit 2
+}
+[[ ${EUID} != 0 && $# -ge 2 ]] || usage
+chrome=$(realpath -e -- "$1")
+[[ -x "${chrome}/chrome" && -d "${chrome}/extensions" ]] || usage
+script=$(realpath -e -- "$0")
+fixture=$(dirname -- "${script}")
+extra=()
+bound=75s
+case "$2" in
+pair | blob | attachment | attribute | trace-attachment | trace-attribute | click[123] | short[123] | unpaced[123])
+	[[ $# == 3 ]] || usage
+	browse=$(realpath -e -- "$3")
+	[[ -x "${browse}/browse" && -f "${browse}/extension/manifest.json" ]] || usage
+	extra=(--ro-bind "${browse}/browse" /browse --ro-bind "${browse}/extension" /extension)
+	;;
+rotate | probe | passive | reload | cookies | storage) [[ $# == 2 ]] || usage ;;
+*) usage ;;
+esac
+
+case "$2" in
+pair | rotate | probe | passive | reload) ;;
+*)
+	extra+=(--ro-bind "${fixture}/../browser-controls" /controls)
+	bound=95s
+	;;
+esac
+
+network=$(readlink /proc/self/ns/net)
+exec timeout -k 5s "${bound}" bwrap \
+	--unshare-net --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
+	--new-session --die-with-parent --clearenv --proc /proc --dev /dev \
+	--ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+	--ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
+	--ro-bind "${fixture}" /trial --ro-bind "${chrome}" /opt/google/chrome "${extra[@]}" \
+	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt \
+	--tmpfs /opt/google/chrome/extensions --perms 0700 --tmpfs /work \
+	--chdir /work --setenv HOME /work --setenv PATH /usr/bin:/bin \
+	--setenv LANG C.UTF-8 --setenv XDG_RUNTIME_DIR /work \
+	--setenv TRIAL_PARENT_NETWORK "${network}" /usr/bin/python3 -BEs /trial/trial.py "$2" </dev/null

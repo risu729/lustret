@@ -1,0 +1,10 @@
+target,build,channelName,consumersBytes,v8Byte,fsDisposable,fileURLBuffer,uuidV7,moduleUndefined,cipherNull,weakIdentity,promiseIdentity,shaAlias,usv
+local,1.20261207.1,false,false,Error,false,TypeError,TypeError,true,TypeError,false,false,Error,TypeError
+local,1.20261209.1,true,false,Error,false,TypeError,TypeError,true,TypeError,false,false,Error,TypeError
+local,1.20261210.1,true,true,true,true,true,TypeError,true,TypeError,false,false,Error,TypeError
+local,1.20261211.1,true,true,true,true,true,TypeError,true,true,false,false,Error,TypeError
+local,1.20261213.1,true,true,true,true,true,true,true,true,true,true,true,true
+Worker,,true,true,true,true,true,true,true,true,true,true,true,true
+DurableObject,,true,true,true,true,true,true,true,true,true,true,true,true
+receiver-http,,true,true,true,true,true,true,true,true,true,true,true,true
+receiver-https,,true,true,true,true,true,true,true,true,true,true,true,true

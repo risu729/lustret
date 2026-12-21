@@ -1,0 +1,89 @@
+diff --git a/core/cfg/conf_s3.go b/core/cfg/conf_s3.go
+index 987ba5d..91003cd 100644
+--- a/core/cfg/conf_s3.go
++++ b/core/cfg/conf_s3.go
+@@ -72,6 +72,8 @@ type S3Config struct {
+ 	NoChecksum bool
+ 	ListV2     bool
+
++	No100Continue bool
++
+ 	EnableSpecials bool
+
+ 	Subdomain bool
+@@ -151,6 +153,9 @@ func (c *S3Config) ToAwsConfig(flags *FlagStorage) (*aws.Config, error) {
+ 	if flags.DebugS3 {
+ 		awsConfig.LogLevel = aws.LogLevel(aws.LogDebug | aws.LogDebugWithRequestErrors)
+ 	}
++	if c.No100Continue {
++		awsConfig.S3Disable100Continue = aws.Bool(true)
++	}
+ 	if c.NoChecksum {
+ 		awsConfig.S3DisableContentMD5Validation = aws.Bool(true)
+ 	}
+diff --git a/core/cfg/flags.go b/core/cfg/flags.go
+index 5da4f8f..bff573b 100644
+--- a/core/cfg/flags.go
++++ b/core/cfg/flags.go
+@@ -277,6 +277,11 @@ MISC OPTIONS:
+ 			Usage: "Disable content MD5 and SHA256 checksums for performance (default: off)",
+ 		},
+
++		cli.BoolFlag{
++			Name:  "no-100-continue",
++			Usage: "Disable the Expect: 100-continue header on S3 PUT requests (default: off)",
++		},
++
+ 		cli.StringFlag{
+ 			Name:  "list-type",
+ 			Usage: "Listing type to use: ext-v1 (yandex only), 2 or 1 (default: ext-v1 for yandex, 1 for others)",
+@@ -1005,6 +1010,7 @@ func PopulateFlags(c *cli.Context) (ret *FlagStorage) {
+ 		config.ACL = c.String("acl")
+ 		config.Subdomain = c.Bool("subdomain")
+ 		config.NoChecksum = c.Bool("no-checksum")
++		config.No100Continue = c.Bool("no-100-continue")
+ 		config.UseIAM = c.Bool("iam")
+ 		config.IAMHeader = c.String("iam-header")
+ 		config.IAMFlavor = c.String("iam-flavor")
+diff --git a/core/cfg/flags_test.go b/core/cfg/flags_test.go
+index a45c25c..2d1a0f5 100644
+--- a/core/cfg/flags_test.go
++++ b/core/cfg/flags_test.go
+@@ -4,6 +4,8 @@ import (
+ 	"io"
+ 	"testing"
+
++	"github.com/aws/aws-sdk-go/aws"
++	"github.com/aws/aws-sdk-go/aws/session"
+ 	"github.com/urfave/cli"
+ )
+
+@@ -114,3 +116,28 @@ func TestOwnerFlagsImplyPrivilegeDrop(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestS3No100Continue(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		args []string
++		want bool
++	}{
++		{"default", nil, false},
++		{"disabled", []string{"--no-100-continue"}, true},
++		{"explicit false", []string{"--no-100-continue=false"}, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			flags := populateFlagsAs(t, 1000, 1000, tc.args...)
++			config := flags.Backend.(*S3Config)
++			config.Session = &session.Session{}
++			awsConfig, err := config.ToAwsConfig(flags)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if got := aws.BoolValue(awsConfig.S3Disable100Continue); got != tc.want {
++				t.Fatalf("S3Disable100Continue = %v, want %v", got, tc.want)
++			}
++		})
++	}
++}

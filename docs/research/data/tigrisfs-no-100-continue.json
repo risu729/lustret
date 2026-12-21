@@ -1,0 +1,192 @@
+{
+  "results": [
+    {
+      "mode": "patched",
+      "MiB": 4,
+      "elapsed_ms": 49.42,
+      "requests": [
+        {
+          "part": null,
+          "size": 4194304,
+          "expect": null,
+          "read_ms": 2.76
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "patched",
+      "MiB": 12,
+      "elapsed_ms": 235.64,
+      "requests": [
+        {
+          "part": "3",
+          "size": 2097152,
+          "expect": null,
+          "read_ms": 1.3
+        },
+        {
+          "part": "2",
+          "size": 5242880,
+          "expect": null,
+          "read_ms": 3.61
+        },
+        {
+          "part": "1",
+          "size": 5242880,
+          "expect": null,
+          "read_ms": 4.38
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "original",
+      "MiB": 1,
+      "elapsed_ms": 33.36,
+      "requests": [
+        {
+          "part": null,
+          "size": 1048576,
+          "expect": null,
+          "read_ms": 1.19
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "original",
+      "MiB": 4,
+      "elapsed_ms": 10120.61,
+      "requests": [
+        {
+          "part": null,
+          "size": 4194304,
+          "expect": "100-continue",
+          "read_ms": 10003.25
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "default",
+      "MiB": 4,
+      "elapsed_ms": 10122.59,
+      "requests": [
+        {
+          "part": null,
+          "size": 4194304,
+          "expect": "100-continue",
+          "read_ms": 10003.31
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "patched",
+      "MiB": 4,
+      "elapsed_ms": 96.53,
+      "requests": [
+        {
+          "part": null,
+          "size": 4194304,
+          "expect": null,
+          "read_ms": 2.39
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "patched",
+      "MiB": 4,
+      "elapsed_ms": 84.38,
+      "requests": [
+        {
+          "part": null,
+          "size": 4194304,
+          "expect": null,
+          "read_ms": 3.35
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "default",
+      "MiB": 12,
+      "elapsed_ms": 10223.43,
+      "requests": [
+        {
+          "part": "3",
+          "size": 2097152,
+          "expect": "100-continue",
+          "read_ms": 10002.3
+        },
+        {
+          "part": "1",
+          "size": 5242880,
+          "expect": "100-continue",
+          "read_ms": 10003.56
+        },
+        {
+          "part": "2",
+          "size": 5242880,
+          "expect": "100-continue",
+          "read_ms": 10003.85
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "patched",
+      "MiB": 12,
+      "elapsed_ms": 237.05,
+      "requests": [
+        {
+          "part": "3",
+          "size": 2097152,
+          "expect": null,
+          "read_ms": 0.92
+        },
+        {
+          "part": "1",
+          "size": 5242880,
+          "expect": null,
+          "read_ms": 2.57
+        },
+        {
+          "part": "2",
+          "size": 5242880,
+          "expect": null,
+          "read_ms": 3.66
+        }
+      ],
+      "hashOK": true
+    },
+    {
+      "mode": "patched",
+      "MiB": 12,
+      "elapsed_ms": 233.42,
+      "requests": [
+        {
+          "part": "3",
+          "size": 2097152,
+          "expect": null,
+          "read_ms": 0.87
+        },
+        {
+          "part": "1",
+          "size": 5242880,
+          "expect": null,
+          "read_ms": 2.61
+        },
+        {
+          "part": "2",
+          "size": 5242880,
+          "expect": null,
+          "read_ms": 3.93
+        }
+      ],
+      "hashOK": true
+    }
+  ]
+}

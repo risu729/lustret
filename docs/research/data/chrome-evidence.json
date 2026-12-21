@@ -1,0 +1,24 @@
+{
+  "snapshots": [
+    {
+      "kind": "prepared",
+      "bytes": 625755245,
+      "ms": 12072
+    },
+    {
+      "kind": "after_Browser.close",
+      "bytes": 505309,
+      "ms": 6548
+    }
+  ],
+  "lite": {
+    "start_including_probe_ms": 7506,
+    "limit": 268435456,
+    "usage": 268410880,
+    "peak": 268439552,
+    "oom_kill_at_sample": 0,
+    "elapsed_before_manual_stop_ms": 56419,
+    "manual_stop": true,
+    "connected": false
+  }
+}
