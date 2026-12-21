@@ -27,20 +27,31 @@ COPY --chmod=0444 browse.lock browse.mjs prepare.mjs ./
 USER 10001
 RUN node prepare.mjs
 
+FROM scratch AS tigrisfs-input
+COPY --chmod=0444 tigrisfs.lock /
+COPY --chmod=0555 tigrisfs/apply.sh tigrisfs/build.sh tigrisfs/wire_test.go /tigrisfs/
+
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS tigrisfs
+ENV HOME=/tmp/build GOPATH=/tmp/build/go
+USER nobody
+RUN mkdir -m 0700 "$HOME"
+WORKDIR /tmp/build
+RUN --mount=type=bind,from=tigrisfs-input,target=/recipe \
+    bash /recipe/tigrisfs/build.sh fetch
+RUN --network=none --mount=type=bind,from=tigrisfs-input,target=/recipe \
+    bash /recipe/tigrisfs/build.sh build
+
 FROM base AS chrome
-# Pin Chrome separately and resolve Debian dependencies with security fixes.
-# hadolint ignore=DL3008
 RUN --mount=type=bind,from=chrome-package,source=/deb,target=/deb \
-    apt-get update --error-on=any \
-    && printf '%s\n' 'repo_add_once="false"' 'repo_reenable_on_distupgrade="false"' >/etc/default/google-chrome \
-    && apt-get install -y --no-install-recommends /deb/chrome.deb fonts-noto-cjk openssl \
-    && rm -f /etc/cron.daily/google-chrome \
-    && test ! -e /etc/apt/sources.list.d/google-chrome.sources \
-    && rm -rf /var/lib/apt/lists/*
+    --mount=type=bind,from=download,source=/etc/ssl/certs/ca-certificates.crt,target=/debian-ca.crt \
+    --mount=type=bind,source=debian.sh,target=/debian.sh \
+    --mount=type=bind,source=install-debian.sh,target=/install-debian.sh \
+    bash /install-debian.sh
 
 FROM chrome AS browser
 RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,target=/scripts \
     --mount=type=bind,from=browse-package,source=/home/guest,target=/checked \
+    --mount=type=bind,from=tigrisfs,source=/tmp/build/output,target=/filesystem \
     bash /scripts/install.sh
 USER 10001

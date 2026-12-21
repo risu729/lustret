@@ -2,9 +2,10 @@
 
 The [Dockerfile](Dockerfile) builds the Linux x64 browser component.
 It includes Google Chrome Stable, CJK fonts, the native browse CLI and
-relay, and the matching local Chrome extension. A guest supervisor,
-filesystem, profile restore, managed sign-in and deployment are separate
-integration work. This component has no entrypoint that starts a session.
+relay, the matching local Chrome extension and the TigrisFS binary.
+The guest supervisor, filesystem mounts, profile restore, managed sign-in
+and deployment are separate integration work. This component has no
+entrypoint that starts a session.
 
 ## Build and test
 
@@ -20,20 +21,23 @@ python3 -B -m unittest discover -s guest -p 'test_*.py'
 docker build --platform linux/amd64 --pull --no-cache -t lustret-browser:test guest
 docker run --rm --network none lustret-browser:test browse --version
 docker run --rm --network none lustret-browser:test /opt/google/chrome/chrome --version
+docker run --rm --network none lustret-browser:test tigrisfs --version
 bash guest/check-image.sh lustret-browser:test
 ```
 
 The default user is `guest` (UID 10001). Use the same image for testing
-and private use. A clean rebuild checks
-current package indexes and creates a fresh browse extension ID.
+and private use. A clean rebuild checks current package indexes and creates
+a fresh browse extension ID.
 Do not share the image, any layer containing Chrome or the build cache
 through public artifacts. No account or cloud credential is required.
 
 ## Verification and updates
 
 - Update the Debian trixie-slim index digest in the Dockerfile. The build
-  requires amd64. Debian packages and their dependencies follow Debian's
-  signed trixie indexes at build time. A clean build refreshes them.
+  requires amd64. [The install script](install-debian.sh) uses
+  [APT](debian.sh) to upgrade inherited packages before installing Chrome
+  and its dependencies. A final simulation
+  must find no outstanding upgrades against the same signed indexes.
   This digest alone cannot reproduce the installed package set.
 - [chrome.lock](chrome.lock) selects an exact Debian version, including
   the revision. [The download stage](chrome.sh) restricts APT to Google's
@@ -62,9 +66,78 @@ through public artifacts. No account or cloud credential is required.
   each invocation and disables automatic installation of updates. Upstream may
   still check for available versions.
 
+### Check Debian updates independently
+
+Run the [update check](check-updates.sh) against a trusted local image.
+It resolves the reference once and runs APT by image ID as UID 10001 with
+a read-only root filesystem and disposable lists. It needs network access
+to Debian. It never pulls an image, starts Chrome or installs packages.
+
+```sh
+bash guest/check-updates.sh lustret-browser:test
+```
+
+On success, `current` means skip the OS rebuild and `updates` means a
+clean build is needed, even if the base digest is unchanged. The
+[simulation](https://manpages.debian.org/trixie/apt/apt-get.8.en.html)
+covers all installed packages, including transitive dependencies.
+It permits new dependencies and rejects removals and held upgrades.
+Treat a nonzero exit as an error and keep the last verified image.
+CI runs the same probe after the isolated browser check, using the same
+image ID. A freshly built image must report `current`. If an update lands
+during the build, rerun it. The probe does not schedule a build or publish
+anything.
+
+The runtime build and probe fetch Debian indexes over HTTPS. The
+disposable download stage bootstraps `ca-certificates` from the base
+image's signed Debian sources. The runtime stage mounts that CA bundle
+read-only until Chrome's dependencies supply the final image's own
+bundle. The probe requires the latter.
+
+APT verifies
+[signed metadata](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html)
+for `trixie`, `trixie-updates` and `trixie-security` and enforces each published
+`Valid-Until` date. A mirror can still serve an older signed stable Release when
+that field is absent. Google packages use the separate Chrome lock and download
+step. The probe checks candidates. Package downloads and their digest checks
+happen during the build.
+
+## TigrisFS
+
+[The lock](tigrisfs.lock) pairs the release tag and full commit ID.
+Update both together. [The build](tigrisfs/build.sh) verifies that the tag
+resolves to the pinned commit and downloads the dependencies defined in
+the upstream Go module. The offline stage starts with a fresh archive
+of that commit, checks the module cache and builds a static Linux amd64
+binary with the pinned Go toolchain.
+
+[The patch check](tigrisfs/apply.sh) requires the exact SHA-256 of
+[the reviewed change](https://github.com/tigrisdata/tigrisfs/pull/80)
+and checks all hunks before applying them. A changed diff, incompatible context
+or existing support for the flag stops the build. Review each update against
+[the original measurements](../docs/research/delivery-controls.md#tigrisfs-update).
+Once upstream supports the behavior, remove the local patch and version suffix
+together and keep the wire tests.
+
+Test the standalone stage with BuildKit, independently of Chrome.
+
+```sh
+docker build --platform linux/amd64 --target tigrisfs --no-cache --progress=plain guest
+```
+
+The build requires a passing result for both named Go tests and all seven cases.
+A renamed or skipped case stops the build even if the test process exits
+successfully. The upstream tests cover the default, `--no-100-continue` and
+explicit false. [The wire test](tigrisfs/wire_test.go) uses the upstream S3
+client with anonymous requests and an HTTP/1.1 loopback receiver that withholds
+the interim response. It checks the header, first byte delay, body size and
+digest on small and large PUTs and a multipart upload. The build leaves the flag
+off. Enabling it can send a body before the server rejects the headers. The
+tests do not mount FUSE or contact a storage service.
+
 ## What the checks cover
 
-The image build checks both executable versions without networking.
+The image build checks all three executable versions without networking.
 [The image check](check-image.sh) inspects the actual local image by ID. It
 scans every saved layer for private key headers and known signing, relay and
 profile paths, including entries deleted by a later layer. It stages only
@@ -93,9 +166,9 @@ UID with no capabilities and no new privileges. It checks the mounts and
 loopback isolation before launching Chrome. The local command continues to
 use bubblewrap. Both checks keep Chrome's sandbox enabled.
 
-### Local verification on 2026-12-21 UTC
+### Local browser verification on 2026-12-21 UTC
 
-A Linux amd64 build used the trixie-slim digest
+Before the TigrisFS change, a Linux amd64 build used the trixie-slim digest
 `faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`,
 Google Chrome Stable 159.0.8154.112-1 and browse 0.5.1. The local TLS
 proxy required the host CA bundle as a temporary read-only mount in
@@ -110,6 +183,31 @@ Starting sandboxed Chrome on `about:blank` failed when the kernel
 denied namespace creation. A deployment still needs to demonstrate
 sandboxed browser startup inside the target runtime.
 
+### Local Debian verification on 2026-12-21 UTC
+
+A separate offline replay used APT 3.0.3 and Debian archive keyring 2025.1
+with copies of the three signed Debian indexes from 2026-12-21 UTC.
+A synthetic installed database with 72 Debian packages and a Chrome
+record returned `current`. Lowering only `libdbus-1-3` from
+`1.16.6-0+deb13u1` to `1.16.6-0+deb13u0` returned `updates` from
+`trixie-security`. Holding that older library stopped the probe. This
+replay exercised the resolver in isolation from Docker. In a separate
+loopback HTTPS replay, APT rejected the test server before sending a
+request with an unrelated CA bundle. With the matching test bundle,
+APT accepted all three signed indexes.
+
+### Local TigrisFS verification on 2026-12-21 UTC
+
+Two builds of `1.2.8-lustret.f4a9141` with Go 1.27.5 in separate
+directories produced the same notices and binary, SHA-256
+`a42d27623e89fc30a538d3fd45fdd158fc76b38f45aa1b308ee2dd936d0a5809`.
+The second build ran with only loopback available. The first body byte
+of a 4 MiB PUT arrived after 10.021 seconds by default and 2.619 ms with
+the flag. An 8 MiB UploadPart took 2.016 ms to the first byte with the
+flag. All payloads matched. The installation check used a temporary
+filesystem and confirmed the executable version and notices for all 76
+dependency modules. These measurements cover the standalone component.
+
 ## Licensing
 
 The original build and verification code uses the [MIT License](../LICENSE).
@@ -119,3 +217,8 @@ The image carries the archive's notice in `/usr/share/doc/browse/LICENSE`.
 Google Chrome remains subject to
 [Google's terms](https://www.google.com/chrome/terms/).
 Debian packages retain their individual notices under `/usr/share/doc`.
+TigrisFS and the upstream change use the
+[Apache License 2.0](https://github.com/tigrisdata/tigrisfs/blob/v1.2.8/LICENSE).
+`/usr/share/doc/tigrisfs` records the change, the TigrisFS and GeeseFS
+notices, the Go license and the licenses of the selected dependency
+modules, including replacements.

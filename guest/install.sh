@@ -20,3 +20,10 @@ test "${version}" = "${expected}"
 read -r _ deb </scripts/chrome.lock
 chrome="$("${as_guest[@]}" /opt/google/chrome/chrome --version)"
 test "${chrome% }" = "Google Chrome ${deb%-*}"
+
+# Only the static executable and notices enter the browser image.
+install -D -m 0555 /filesystem/tigrisfs /usr/local/bin/tigrisfs
+cp -R /filesystem/licenses /usr/share/doc/tigrisfs
+filesystem="$("${as_guest[@]}" /usr/local/bin/tigrisfs --version 2>&1)"
+expected="$(cat /filesystem/version)"
+test "${filesystem}" = "${expected}"
