@@ -11,16 +11,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/risu729/lustret/guest/supervisor/internal/receipt"
 )
 
 const (
-	maxBytes = 25 << 20
-	failed   = 1
-	missing  = 3
+	failed  = 1
+	missing = 3
 )
 
 type paths struct {
@@ -36,29 +35,6 @@ type release struct {
 type descriptor struct {
 	CRX     string `json:"external_crx"`
 	Version string `json:"external_version"`
-}
-
-var (
-	idPattern     = regexp.MustCompile(`^[a-p]{32}$`)
-	digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-)
-
-func validVersion(s string) bool {
-	if len(s) > 17 || s == "0.0.0" || strings.Count(s, ".") != 2 {
-		return false
-	}
-	for part := range strings.SplitSeq(s, ".") {
-		n, err := strconv.ParseUint(part, 10, 16)
-		if err != nil || strconv.FormatUint(n, 10) != part {
-			return false
-		}
-	}
-	return true
-}
-
-func (r release) valid() bool {
-	return validVersion(r.version) && idPattern.MatchString(r.id) &&
-		digestPattern.MatchString(r.digest) && r.size > 0 && r.size <= maxBytes
 }
 
 func (r release) verify(input io.Reader, dst io.Writer) bool {
@@ -139,7 +115,7 @@ func version(path, crx string, uid, gid int) string {
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
 	var d descriptor
 	if err != nil || json.Unmarshal(raw, &d) != nil || d.CRX != crx ||
-		!validVersion(d.Version) || !bytes.Equal(raw, d.encode()) {
+		!receipt.Version(d.Version) || !bytes.Equal(raw, d.encode()) {
 		return ""
 	}
 	return d.Version
@@ -157,7 +133,7 @@ func (p paths) browseID() string {
 	uid, gid := int(stat.Uid), int(stat.Gid)
 	name, ok := single(p.browse, uid, gid)
 	id, jsonFile := strings.CutSuffix(name, ".json")
-	if !ok || !jsonFile || !idPattern.MatchString(id) ||
+	if !ok || !jsonFile || !receipt.ID(id) ||
 		version(filepath.Join(p.browse, name), "/opt/lustret/browse.crx", uid, gid) == "" {
 		return ""
 	}
@@ -179,8 +155,8 @@ func (p paths) inspect(want release) (release, int) {
 	}
 	id, jsonFile := strings.CutSuffix(name, ".json")
 	digest, crxFile := strings.CutSuffix(pkg, ".crx")
-	if !jsonFile || !crxFile || !idPattern.MatchString(id) || id == browse ||
-		!digestPattern.MatchString(digest) {
+	if !jsonFile || !crxFile || !receipt.ID(id) || id == browse ||
+		!receipt.Digest(digest) {
 		return release{}, failed
 	}
 	path := filepath.Join(p.packages, pkg)
@@ -188,7 +164,7 @@ func (p paths) inspect(want release) (release, int) {
 	if v == "" {
 		return release{}, failed
 	}
-	f, size, ok := regular(path, p.uid, p.gid, maxBytes)
+	f, size, ok := regular(path, p.uid, p.gid, receipt.Limit)
 	if !ok {
 		return release{}, failed
 	}
@@ -258,15 +234,11 @@ func (p paths) install(old, want release, input io.Reader) bool {
 }
 
 func run(p paths, args []string, input io.Reader) int {
-	if len(args) != 5 || (args[0] != "check" && args[0] != "install") ||
-		os.Getuid() != p.uid || os.Geteuid() != p.uid || os.Getgid() != p.gid || os.Getegid() != p.gid {
+	size := receipt.Size(args)
+	if size == 0 || os.Getuid() != p.uid || os.Geteuid() != p.uid || os.Getgid() != p.gid || os.Getegid() != p.gid {
 		return failed
 	}
-	size, err := strconv.ParseInt(args[4], 10, 64)
 	want := release{args[1], args[2], args[3], size}
-	if err != nil || strconv.FormatInt(size, 10) != args[4] || !want.valid() {
-		return failed
-	}
 	lock, err := os.OpenFile(p.descriptors, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return failed

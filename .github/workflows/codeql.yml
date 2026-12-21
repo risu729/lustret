@@ -48,7 +48,7 @@ jobs:
           build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
           queries: security-extended
           trap-caching: false
-      - name: Compile both guest commands
+      - name: Compile the guest commands
         if: ${{ matrix.language == 'go' }}
         shell: bash
         working-directory: guest/supervisor
@@ -58,6 +58,7 @@ jobs:
         run: |-
           go build -mod=readonly -o "${RUNNER_TEMP}/supervisor" .
           go build -mod=readonly -o "${RUNNER_TEMP}/pateat" ./cmd/pateat
+          go build -mod=readonly -o "${RUNNER_TEMP}/role" ./cmd/role
       - uses: github/codeql-action/analyze@v4.39.7
         with:
           category: /language:${{ matrix.language }}

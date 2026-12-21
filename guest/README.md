@@ -8,11 +8,43 @@ browser. The image has no automatic session entrypoint. Relay coordination,
 filesystem mounts, profile restoration, managed sign-in and deployment
 still require integration. The managed CRX is supplied at launch.
 
+## Running a guest command
+
+The [private launcher](../runtime/guest.mjs) fixes the executable, working
+directory, role and streams for each Container exec. Chrome's supervisor
+uses UID and GID 10001. The installer uses 10002. All participating
+processes stay inside a single trusted guest.
+
+With Durable Object scheduling, the
+[Container exec API](https://developers.cloudflare.com/containers/api/durable-object-container/#exec)
+can grant root capabilities even to other UIDs. Use
+[setpriv](https://manpages.debian.org/trixie/util-linux/setpriv.1.en.html)
+to clear supplementary groups, remove bounding, inheritable and ambient
+capabilities and forbid new privileges before starting either command.
+The [role check](supervisor/cmd/role/main.go) reads its own Linux status
+and requires all four UID and GID values to match the selected role,
+empty supplementary groups, five empty capability sets and
+`NoNewPrivs=1`. It then replaces itself with the fixed program. Both
+it and the installer validate the
+[installer arguments](supervisor/internal/receipt/receipt.go).
+
+Exit 2 from the role check or a failure in setpriv blocks launch. Never
+retry without restrictions or as root. The image build changes users and
+drops privileges in the same step. It checks the installer with a dummy
+package, verifies that the supervisor refuses a deliberately locked
+profile, and tests both wrong-role combinations. Repeat in a real
+Container before deployment. It must permit the privilege reductions,
+including clearing groups and bounding capabilities. Check the browser
+sandbox, relay, mounts, file descriptors and all child processes separately.
+
 ## Installing managed Pateat
 
-The [private controller](../runtime/managed-package.mjs) invokes
-[`/opt/lustret/pateat`](supervisor/cmd/pateat/main.go) as UID and GID
-10002 while Chrome is stopped. Under an exclusive launch lease it passes
+While Chrome is stopped, call
+[`prepareManaged`](../runtime/managed-package.mjs). Its
+[`openInstaller`](../runtime/guest.mjs) call always goes through
+`setpriv` and `role pateat` to start the
+[installer](supervisor/cmd/pateat/main.go) as UID and GID 10002.
+Under an exclusive launch lease the controller passes
 `check` or `install`, the version, extension ID, SHA-256 and byte count
 from the [verified release](../managed/README.md). These arguments
 cannot select a directory, URL or command.
@@ -34,22 +66,16 @@ cannot select a directory, URL or command.
   result. Publication spans two directories. A crash can leave a partial
   installation. Discard that guest without trying to repair it in place.
 
-The two UIDs let the image check normal Linux file permissions. The
-[Container exec API](https://developers.cloudflare.com/containers/api/durable-object-container/#exec)
-documents root capabilities even for other UIDs under Durable Object
-scheduling. Treat the whole guest as trusted. Verify the
-[runtime restrictions](../docs/research/lustret.md#isolation-and-recovery)
-before allowing any managed startup grant.
-
 ## Starting and closing Chrome
 
-Run `/opt/lustret/supervisor` as the guest user, with private stdin and
-stdout. Start only when the controller owns the lease and has installed
-the approved extensions, set up isolated storage and blocked site traffic
-pending authorization. The supervisor uses the fixed directory
-`/home/guest/profile`. It rejects a symlink, an unexpected owner, group or
-other permissions, Chrome locks and a debugging port file. It never removes
-such files. The controller must ensure exclusive ownership before launch.
+Use [`openSupervisor`](../runtime/guest.mjs) to start the supervisor through
+`setpriv` and `role supervisor` as the guest user with private stdin and stdout.
+Start only when the controller owns the lease and has installed the approved
+extensions, set up isolated storage and blocked site traffic pending
+authorization. The supervisor uses the fixed directory `/home/guest/profile`. It
+rejects a symlink, an unexpected owner, group or other permissions, Chrome locks
+and a debugging port file. It never removes such files. The controller must
+ensure exclusive ownership before launch.
 
 1. Expect `started` on a line after Chrome reports its pinned version. The
    two private pipe commands are `Browser.getVersion` and `Browser.close`.
@@ -73,7 +99,10 @@ returned both lines and status zero. EOF and invalid input returned status
 one without a close acknowledgment. All five runs rejected a competing
 start and left a normal exit preference and no singleton links. This trial
 used the local Chrome package and Go 1.27.5. It did not create a Cloudflare
-guest or test a live account.
+guest or test a live account. Both the [installed image test](installed.py)
+and the [idle fixture](../docs/research/fixtures/idle/control.mjs)
+exercise browser behavior directly. They do not verify the privileges
+of a real Container exec.
 
 ## Build and test
 

@@ -5,11 +5,12 @@ set -euo pipefail
 cd /tmp
 install -d -o guest -g guest -m 0700 out
 install -m 0444 /scripts/pack.sh /tmp/pack.sh
-as_guest=(setpriv --reuid guest --regid guest --init-groups --no-new-privs env HOME=/tmp/out)
+drop=(setpriv --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs)
+as_guest=("${drop[@]}" --reuid guest --regid guest -- env HOME=/tmp/out)
 "${as_guest[@]}" bash /tmp/pack.sh /checked
 
 install -D -m 0555 /checked/browse /opt/lustret/browse
-install -m 0555 /supervisor /pateat /opt/lustret/
+install -m 0555 /supervisor /pateat /role /opt/lustret/
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
 install -D -m 0555 /scripts/browse.sh /usr/local/bin/browse
 install -m 0444 out/browse.crx out/extension.id /opt/lustret/
@@ -22,7 +23,7 @@ descriptors=/usr/share/google-chrome/extensions
 packages=/var/lib/lustret/pateat
 install -d -m 0755 /usr/share/google-chrome /var/lib/lustret
 install -d -o installer -g installer -m 0755 "${descriptors}" "${packages}"
-as_installer=(setpriv --reuid installer --regid installer --clear-groups --no-new-privs)
+as_installer=("${drop[@]}" --reuid installer --regid installer --)
 for directory in "${descriptors}" "${packages}"; do
 	"${as_guest[@]}" test ! -w "${directory}"
 	"${as_installer[@]}" test -w "${directory}"
@@ -35,7 +36,7 @@ done
 id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 digest=$(printf x | sha256sum | cut -d' ' -f1)
 pin=(1.0.0 "${id}" "${digest}" 1)
-helper=("${as_installer[@]}" /opt/lustret/pateat)
+helper=("${as_installer[@]}" /opt/lustret/role pateat)
 result=0
 "${helper[@]}" check "${pin[@]}" || result=$?
 test "${result}" = 3
@@ -44,6 +45,22 @@ printf x | "${helper[@]}" install "${pin[@]}"
 "${as_guest[@]}" test -r "${descriptors}/${id}.json"
 "${as_guest[@]}" test -r "${packages}/${digest}.crx"
 rm -- "${descriptors}/${id}.json" "${packages}/${digest}.crx"
+
+# The role gate returns 2. The real supervisor returns 1 for a blocked
+# profile. Make sure a guest reaches that refusal through the fixed path.
+install -d -o guest -g guest -m 0700 /home/guest/profile
+touch /home/guest/profile/SingletonLock
+result=0
+"${as_guest[@]}" /opt/lustret/role supervisor || result=$?
+test "${result}" = 1
+rm -- /home/guest/profile/SingletonLock
+rmdir /home/guest/profile
+result=0
+"${as_installer[@]}" /opt/lustret/role supervisor || result=$?
+test "${result}" = 2
+result=0
+"${as_guest[@]}" /opt/lustret/role pateat check "${pin[@]}" || result=$?
+test "${result}" = 2
 
 version="$("${as_guest[@]}" /usr/local/bin/browse --version)"
 expected="$(cat /checked/version)"

@@ -1,0 +1,95 @@
+// Command role verifies the privileges left by setpriv before replacing
+// itself with one of the guest's two fixed programs.
+package main
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/risu729/lustret/guest/supervisor/internal/receipt"
+)
+
+const (
+	guest          = "10001"
+	installer      = "10002"
+	maxStatus      = 64 << 10
+	supervisorPath = "/opt/lustret/supervisor"
+	pateatPath     = "/opt/lustret/pateat"
+)
+
+var statusValue = regexp.MustCompile("^[0-9 \t]*$")
+
+func command(args []string) (program, id string) {
+	if len(args) == 1 && args[0] == "supervisor" {
+		return supervisorPath, guest
+	}
+	if len(args) == 0 || args[0] != "pateat" || receipt.Size(args[1:]) == 0 {
+		return "", ""
+	}
+	return pateatPath, installer
+}
+
+// Linux reports real, effective, saved and filesystem IDs, and each
+// capability mask as a 64-bit hexadecimal value. Require each field once.
+func validStatus(raw []byte, id string) bool {
+	if (id != guest && id != installer) || len(raw) == 0 || len(raw) > maxStatus ||
+		raw[len(raw)-1] != '\n' || bytes.ContainsAny(raw, "\x00\r") {
+		return false
+	}
+	ids := strings.Join([]string{id, id, id, id}, " ")
+	const zero = "0000000000000000"
+	required := map[string]string{
+		"Uid": ids, "Gid": ids, "Groups": "", "NoNewPrivs": "1",
+		"CapInh": zero, "CapPrm": zero, "CapEff": zero, "CapBnd": zero, "CapAmb": zero,
+	}
+	seen := make(map[string]bool)
+	for line := range strings.SplitSeq(string(raw[:len(raw)-1]), "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok || key == "" || strings.TrimSpace(key) != key {
+			return false
+		}
+		if want, needed := required[key]; needed {
+			if seen[key] || !statusValue.MatchString(value) || strings.Join(strings.Fields(value), " ") != want {
+				return false
+			}
+			seen[key] = true
+		}
+	}
+	return len(seen) == len(required)
+}
+
+func admitted(id string) bool {
+	f, err := os.Open("/proc/self/status")
+	if err != nil {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxStatus+1))
+	return f.Close() == nil && err == nil && validStatus(raw, id)
+}
+
+func launch(args []string) {
+	program, id := command(args)
+	if program == "" || !admitted(id) {
+		return
+	}
+	env := []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+	switch program {
+	case supervisorPath:
+		_ = syscall.Exec(supervisorPath, []string{supervisorPath}, env)
+	case pateatPath:
+		argv := []string{pateatPath, args[1], args[2], args[3], args[4], args[5]}
+		_ = syscall.Exec(pateatPath, argv, env) //nolint:gosec // G204, G702: command validates each argument for this fixed executable without a shell.
+	}
+}
+
+func main() {
+	if len(os.Args) > 1 {
+		launch(os.Args[1:])
+	}
+	// A successful exec never returns.
+	os.Exit(2)
+}

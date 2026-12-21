@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { openSupervisor } from "./guest.mjs";
 import { prepareManaged } from "./managed-package.mjs";
+
+const prefix = [
+  "/usr/bin/setpriv",
+  "--clear-groups",
+  "--bounding-set=-all",
+  "--inh-caps=-all",
+  "--ambient-caps=-all",
+  "--no-new-privs",
+  "--",
+  "/opt/lustret/role",
+];
 
 const bytes = Uint8Array.of(7, 0, 128, 255);
 const release = Object.freeze({
@@ -39,7 +51,7 @@ function fixture({ status = 3, exit = 0, fetch = asset, sink = {}, launch } = {}
   const container = {
     async exec(argv, options) {
       commands.push({ argv, options });
-      if (argv[1] === "check") return { exitCode: Promise.resolve(status) };
+      if (argv[prefix.length + 1] === "check") return { exitCode: Promise.resolve(status) };
       if (launch) await launch;
       return { stdin, exitCode: Promise.resolve(exit) };
     },
@@ -55,11 +67,32 @@ function fixture({ status = 3, exit = 0, fetch = asset, sink = {}, launch } = {}
   return { run, lease, commands, requests, received, stdin };
 }
 
+test("the supervisor has one fixed role, two control pipes and no dynamic arguments", async () => {
+  const calls = [];
+  const container = {
+    async exec(...call) {
+      calls.push(call);
+      return 1;
+    },
+  };
+  const lease = new AbortController();
+  const { signal } = lease;
+  assert.equal(await openSupervisor(container, signal), 1);
+  lease.abort();
+  assert.throws(() => openSupervisor(container, signal), { name: "AbortError" });
+  assert.deepEqual(calls, [
+    [
+      [...prefix, "supervisor"],
+      { user: "10001:10001", cwd: "/", signal, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+    ],
+  ]);
+});
+
 test("a local match checks the pinned receipt without fetching or installing", async () => {
   const f = fixture({ status: 0 });
   await f.run();
   assert.equal(f.commands.length, 1);
-  assert.equal(f.commands[0].argv[1], "check");
+  assert.equal(f.commands[0].argv[prefix.length + 1], "check");
   assert.equal(f.requests.length, 0);
 });
 
@@ -75,8 +108,8 @@ test("only a missing package uses the fixed asset and guest commands", async () 
   const { version, id, sha256 } = release;
   const { signal } = f.commands[0].options;
   assert.ok(signal instanceof AbortSignal);
-  const options = { user: "10002:10002", signal, stdout: "ignore", stderr: "ignore" };
-  const argv = (mode) => ["/opt/lustret/pateat", mode, version, id, sha256, "4"];
+  const options = { user: "10002:10002", cwd: "/", signal, stdout: "ignore", stderr: "ignore" };
+  const argv = (mode) => [...prefix, "pateat", mode, version, id, sha256, "4"];
   assert.deepEqual(f.commands, [
     { argv: argv("check"), options },
     { argv: argv("install"), options: { ...options, stdin: "pipe" } },
