@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 
+from mcp_trial import run_mcp
 from pair import session, status
 from state import cookies, storage
 from transfers import run_actions
@@ -13,6 +14,8 @@ def run(trial, mode):
         cookies(trial)
     elif mode == "storage":
         storage(trial)
+    elif mode in ("mcp", "mcp-plain"):
+        run_mcp(trial, plain=mode == "mcp-plain")
     else:
         path = Path("/work/fixtures")
         path.mkdir(mode=0o700)
