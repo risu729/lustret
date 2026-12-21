@@ -11,6 +11,10 @@ function requireState(ok) {
   if (!ok) throw new Error("Unavailable temporary profile");
 }
 
+function summary(row) {
+  return { phase: row.phase, revision: row.revision, expiresAt: row.last_used + lifetime };
+}
+
 // Use one SQLite-backed storage instance per task. This table has a single
 // row for an unnamed profile and never stores Chrome data or credentials.
 export function unnamedProfile(storage, clock = Date.now) {
@@ -59,19 +63,21 @@ export function unnamedProfile(storage, clock = Date.now) {
     return revision;
   }
 
+  function checked(scope, apply) {
+    const row = read(scope);
+    if (row.phase === "closed") return null;
+    const at = now();
+    if (at >= row.last_used + lifetime) {
+      // Keep the expiry decision even if the wall clock later moves back.
+      next(row, "closed", row.last_used);
+      return null;
+    }
+    requireState(at >= row.last_used);
+    return apply(row, at);
+  }
+
   function current(scope, apply) {
-    const result = storage.transactionSync(() => {
-      const row = read(scope);
-      requireState(row.phase !== "closed");
-      const at = now();
-      if (at >= row.last_used + lifetime) {
-        // Keep the expiry decision even if the wall clock later moves back.
-        next(row, "closed", row.last_used);
-        return null;
-      }
-      requireState(at >= row.last_used);
-      return apply(row, at);
-    });
+    const result = storage.transactionSync(() => checked(scope, apply));
     // Throwing inside transactionSync would roll back the expiry.
     requireState(result !== null);
     return result;
@@ -104,11 +110,15 @@ export function unnamedProfile(storage, clock = Date.now) {
     // Private reconciliation after a restart needs the revision, never a
     // snapshot handle. A read must not renew a task or mark a guest ready.
     status(scope) {
-      return current(scope, (row) => ({
-        phase: row.phase,
-        revision: row.revision,
-        expiresAt: row.last_used + lifetime,
-      }));
+      return current(scope, summary);
+    },
+    // The task coordinator must tell a never-started browser from a terminal
+    // one and commit expiry across both tables before it rejects a command.
+    inspect(scope) {
+      return storage.transactionSync(() => {
+        if (!sql.exec("SELECT 1 FROM unnamed_profile").toArray().length) return { phase: "new" };
+        return checked(scope, summary) ?? { phase: "closed" };
+      });
     },
     use(scope, revision) {
       return transition(scope, revision, "active", (row, at) => next(row, "active", at));

@@ -118,8 +118,8 @@ export function operations(storage) {
         return { accepted: true, ...view(following, { id, phase: "accepted" }) };
       });
     },
-    // Commit this transition before any guest I/O. Only the successful
-    // caller may send the command once, with transport retries disabled.
+    // Commit this transition before sending the operation to the guest. Only
+    // the successful caller may send it once. Disable transport retries.
     dispatch: (scope, id) => change(scope, id, { accepted: "dispatched" }),
     complete: (scope, id) => change(scope, id, { dispatched: "completed" }),
     cancel: (scope, id) => change(scope, id, { accepted: "cancelled", dispatched: "unknown" }),
