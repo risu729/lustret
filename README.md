@@ -10,6 +10,9 @@ An [offline verifier](managed/) checks a proposed managed Pateat release
 before installation. The [task coordinator](runtime/temporary-task.mjs)
 binds each browser operation to one temporary profile. It permits the
 same task to resume after an idle stop for 24 hours from the last use.
+For a [named profile](runtime/named.mjs), one task holds the lease through
+startup, use, saving and confirmed shutdown. A later task can reuse a
+compatible snapshot.
 These components have local tests. There is no deployed service yet.
 
 The [design review](docs/research/lustret.md) distinguishes initial targets

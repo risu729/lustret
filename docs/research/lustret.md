@@ -237,6 +237,49 @@ suffixes, its ASCII and Unicode forms, affected sibling sites and storage
 classes. Reject an empty target, a public suffix or an uncertain scope. Never
 broaden a failed deletion silently.
 
+### Named profiles
+
+Authorized clients, conversations and scheduled jobs can share a known
+profile of the same owner. A name does not select vault permissions,
+settings or a network. Keep tabs, files and operation receipts task-local.
+The first version permits one task at a time. See
+[concurrent use](https://github.com/risu729/lustret/issues/12) for later work.
+
+The private [SQLite lease](../../runtime/named.mjs) uses a separate
+namespace keyed by the verified owner and canonical profile ID. Acquire
+with the observed idle revision. A successful acquisition returns a new
+run number and consumes the previous restore pointer in one transaction.
+A different image or profile compatibility key starts a fresh generation
+under the same name. A lost reply cannot replay a restore.
+
+Keep the original task, authorization, run and pending transition revision
+outside the guest. Check them after each external call. Never attach the
+latest revision to a delayed callback. Only allow browser commands during
+the active phase. Drain outstanding work and verify Chrome's clean exit
+before saving. A verified save remains private until the controller confirms
+shutdown of that run. On uncertain shutdown or profile invalidation, discard
+any pending save and quarantine the run until shutdown can be verified.
+Only the trusted controller can perform teardown with the original scope
+after task access ends. A task timeout alone cannot release the profile.
+
+Persist an authoritative revocation independently of these callbacks.
+If a save or stop won the race, an invalidation with the old revision
+fails. Keep restores and traffic disabled until the controller reconciles
+the affected run, checks the latest authorization and invalidates any
+remaining copy. A rejected callback cannot establish that this was done.
+
+On 2026-12-21 UTC a loopback trial with Node 26.15.1, Miniflare
+5.20261216.0 and workerd 1.20261216.1 used SQLite-backed Durable Objects.
+One of 32 synthetic tasks acquired the profile. After clean release, one
+of the other 31 received the compatible handle. During each occupied
+phase all 32 competing acquisitions failed. Five runtime restarts covered
+pending save, idle, interrupted launch and quarantine. Late callbacks
+failed and invalidation before release removed the saved handle. A
+different compatibility key returned a fresh launch. The
+[offline tests](../../runtime/named.test.mjs)
+exercise the same transitions on disk. The trial simulated lifecycle events.
+It did not start Containers, stop a real guest or create provider snapshots.
+
 ### Unnamed profiles
 
 Save an unnamed profile only when inactivity triggers a clean stop. Allow
