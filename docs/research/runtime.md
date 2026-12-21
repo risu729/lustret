@@ -190,19 +190,30 @@ trusted button click after the expected value is visible.
 | `http-normal` | Return the result. | Click succeeded. |
 | `http-timeout` | Delay the result by 200 ms against a 30 ms deadline. | Tool error with unknown outcome. |
 | `http-disconnect` | Hold the completed HTTP reply and abort the client fetch after 30 ms. | Client timeout and connection closed before the response write. |
+| `http-restart` | Kill the click controller before it records completion. | Unknown outcome. A new controller refused replay. |
 
-In all three trials, one page load and one guest click produced one
+In all four trials, one page load and one guest click produced one
 acknowledgment. No automatic retry arrived during the 250 ms observation
 window. The adapter rejected a deliberate duplicate with a fresh request
 ID. A separate read confirmed the marker and each run returned the same
-15,716-byte PNG. All three browsers closed normally.
+15,716-byte PNG. All four browsers closed normally.
 
-The adapter admits `navigate`, `fill` and `click` once each per trial. It
-records each tool name in memory before dispatch. This tests lost replies
-after a successful click. It cannot distinguish two different clicks or
-establish what happens during a browser timeout, a crash or a restart.
-The endpoint exists only during the trial. The relay itself still has
-no MCP HTTP route.
+The first three trials admit `navigate`, `fill` and `click` once each by
+tool name in memory. In the fourth, the adapter delegates click admission to
+[a separate process](fixtures/browser-controls/http-controller.mjs). It
+retains the operation ID across two distinct HTTP request IDs. The
+[operation record](../../runtime/operations.mjs) lives in a SQLite file
+under the temporary mount. The first process commits dispatch. After the
+page receives the click the adapter sends `SIGKILL` and verifies process
+exit. A second process reopens the file, marks the dispatched operation
+unknown and refuses the same operation and input. The page marker and image
+are separate observations. Neither silently clears the unknown outcome.
+
+Only the click controller restarts. The HTTP adapter, browser and temporary
+mount stay alive. The adapter uses fixed arguments, a synthetic task and no
+remote credentials. This test cannot establish guest recovery, Cloudflare
+durability, Portal behavior or deduplication of different scripts. The
+endpoint exists only for the trial. The relay has no MCP HTTP route.
 
 ### Repeat the HTTP trials
 
@@ -235,12 +246,12 @@ with a 95-second bound per invocation. Discard the temporary SDK and
 browser inputs afterwards. Keep images, profiles and logs out of Git.
 
 ```bash
-for mode in http-normal http-timeout http-disconnect; do
+for mode in http-normal http-timeout http-disconnect http-restart; do
   ./isolated.sh "$chrome" "$mode" "$scratch" "$sdk"
 done
 ```
 
-Compare `imageBytes` and `sha256` in the three `observed` records to
+Compare `imageBytes` and `sha256` in the four `observed` records to
 check whether the page images agree.
 
 ## Session lifecycle to test

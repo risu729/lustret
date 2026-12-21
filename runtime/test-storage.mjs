@@ -1,0 +1,45 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+// Run the production statements on disk. Model transactionSync with the same
+// commit-on-return and rollback-on-throw behavior, including on expiry.
+export function sqlite(t) {
+  const root = mkdtempSync(join(tmpdir(), "task-"));
+  const file = join(root, "task.sqlite");
+  let db;
+  t.after(() => {
+    db?.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function open() {
+    db?.close();
+    db = new DatabaseSync(file);
+    return nodeStorage(db);
+  }
+  return { open, read: (query) => db.prepare(query).all() };
+}
+
+export function nodeStorage(db) {
+  return {
+    sql: {
+      exec(query, ...values) {
+        const rows = db.prepare(query).all(...values);
+        return { toArray: () => rows };
+      },
+    },
+    transactionSync(run) {
+      db.exec("BEGIN");
+      try {
+        const result = run();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+}

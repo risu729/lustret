@@ -1,58 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { unnamedProfile } from "./unnamed.mjs";
+
+import { sqlite } from "./test-storage.mjs";
 
 const day = 86_400_000;
 const scope = Object.freeze({ owner: "alice", task: "one", authorization: "first" });
 const denied = /Unavailable temporary profile/u;
 
-// Run the production statements on disk. Model transactionSync with the same
-// commit-on-return and rollback-on-throw behavior, including on expiry.
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "unnamed-"));
-  const file = join(root, "task.sqlite");
-  let db;
+  const db = sqlite(t);
   let at = 100;
-  t.after(() => {
-    db?.close();
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  function open() {
-    db?.close();
-    db = new DatabaseSync(file);
-    const storage = {
-      sql: {
-        exec(query, ...values) {
-          const rows = db.prepare(query).all(...values);
-          return { toArray: () => rows };
-        },
-      },
-      transactionSync(run) {
-        db.exec("BEGIN");
-        try {
-          const result = run();
-          db.exec("COMMIT");
-          return result;
-        } catch (error) {
-          db.exec("ROLLBACK");
-          throw error;
-        }
-      },
-    };
-    return unnamedProfile(storage, () => at);
-  }
-
   return {
-    open,
+    open: () => unnamedProfile(db.open(), () => at),
     time: (value) => {
       at = value;
     },
-    pointer: () => db.prepare("SELECT snapshot FROM unnamed_profile").get().snapshot,
+    pointer: () => db.read("SELECT snapshot FROM unnamed_profile")[0].snapshot,
   };
 }
 

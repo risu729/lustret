@@ -1,6 +1,6 @@
 // Loopback-only research probe. The driver must run in isolated.sh.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, fork, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
@@ -56,8 +56,9 @@ class Guest {
 }
 
 export async function experiment(mode) {
-  assert(["normal", "timeout", "disconnect"].includes(mode));
+  assert(["normal", "timeout", "disconnect", "restart"].includes(mode));
   const metrics = {
+    controllers: 0,
     launches: 0,
     dispatched: {},
     pages: 0,
@@ -71,6 +72,8 @@ export async function experiment(mode) {
     busy = false,
     stopped = false;
   const onceOnly = new Set(["navigate", "fill", "click"]);
+  let operation = null;
+  if (mode === "restart") onceOnly.delete("click");
   async function apply(name) {
     if (stopped) return text("Guest stopped", true);
     if (onceOnly.has(name) && metrics.dispatched[name]) return text("Already dispatched", true);
@@ -78,9 +81,28 @@ export async function experiment(mode) {
     if (name !== "navigate" && !guest) return text("Open the fixture first", true);
     if (name === "click" && !metrics.dispatched.fill) return text("Fill the fixture first", true);
     busy = true;
-    // Record admission before any write to the guest. Never clear it on an error.
-    metrics.dispatched[name] = (metrics.dispatched[name] ?? 0) + 1;
+    let controller, exited;
     try {
+      if (mode === "restart" && name === "click") {
+        // The adapter retains the operation ID across HTTP requests. Only the
+        // child process can authorize a dispatch, using the on-disk record.
+        controller = fork("/controls/http-controller.mjs");
+        metrics.controllers++;
+        exited = once(controller, "exit");
+        const ready = once(controller, "message");
+        controller.send(operation);
+        const [reply] = await Promise.race([ready, exited]);
+        assert.equal(typeof reply.id, "string");
+        if (operation !== null) assert.equal(reply.id, operation);
+        operation = reply.id;
+        if (reply.dispatch === false) {
+          assert.deepEqual(await exited, [0, null]);
+          return text("Already dispatched", true);
+        }
+        assert.equal(reply.dispatch, true);
+      }
+      // Count actual guest requests independently of the controller.
+      metrics.dispatched[name] = (metrics.dispatched[name] ?? 0) + 1;
       if (!guest) {
         metrics.launches++;
         guest = new Guest(metrics);
@@ -88,6 +110,12 @@ export async function experiment(mode) {
       const result = await guest.send(name);
       if (name === "screenshot")
         return { content: [{ type: "image", data: result, mimeType: "image/png" }] };
+      if (controller) {
+        assert.equal(metrics.receipts, 1);
+        assert(controller.kill("SIGKILL"));
+        assert.deepEqual(await exited, [null, "SIGKILL"]);
+        return text("Outcome unknown. Check the marker. Do not resend.", true);
+      }
       if (mode === "timeout" && name === "click") {
         // Fault injection: the page saw the click, then its reply missed our deadline.
         assert.equal(metrics.receipts, 1);
@@ -100,6 +128,8 @@ export async function experiment(mode) {
       stopped = true;
       return text("Guest operation failed. Do not resend.", true);
     } finally {
+      if (controller && controller.exitCode === null && controller.signalCode === null)
+        controller.kill("SIGKILL");
       busy = false;
     }
   }
