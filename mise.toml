@@ -6,6 +6,7 @@ min_version = "2026.12.11"
 bun = "1.5.0"
 node = "26.15.1"
 go = "1.27.5"
+golangci-lint = "2.16.0"
 rust = { version = "1.99.0", profile = "minimal", components = "rustfmt" }
 "npm:renovate" = { version = "45.44.5", trust_policy_excludes = [
   "@yarnpkg/libzip@3.2.2",
@@ -49,6 +50,7 @@ run = "node --test runtime/*.test.mjs"
 [tasks.test-guest]
 description = "Test browser packaging, image inspection and managed releases locally."
 run = """
+go -C guest/supervisor test ./...
 node --test guest/*.test.mjs managed/*.test.mjs
 python3 -B -m unittest discover -s guest -p "test_*.py"
 """

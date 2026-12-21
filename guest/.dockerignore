@@ -11,5 +11,8 @@
 !tigrisfs/apply.sh
 !tigrisfs/build.sh
 !tigrisfs/wire_test.go
+!supervisor/go.mod
+!supervisor/main.go
+!supervisor/main_test.go
 !debian.sh
 !install-debian.sh

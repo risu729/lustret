@@ -3,9 +3,44 @@
 The [Dockerfile](Dockerfile) builds the Linux x64 browser component.
 It includes Google Chrome Stable, CJK fonts, the native browse CLI and
 relay, the matching local Chrome extension and the TigrisFS binary.
-The guest supervisor, filesystem mounts, profile restore, managed sign-in
-and deployment are separate integration work. This component has no
-entrypoint that starts a session.
+The [process supervisor](supervisor/main.go) can start and close one
+browser. The image has no automatic session entrypoint. Relay coordination,
+filesystem mounts, profile restoration, managed sign-in and deployment
+still require integration.
+
+## Starting and closing Chrome
+
+Run `/opt/lustret/supervisor` as the guest user, with private stdin and
+stdout. Start only when the controller owns the lease and has installed
+the approved extensions, set up isolated storage and blocked site traffic
+pending authorization. The supervisor uses the fixed directory
+`/home/guest/profile`. It rejects a symlink, an unexpected owner, group or
+other permissions, Chrome locks and a debugging port file. It never removes
+such files. The controller must ensure exclusive ownership before launch.
+
+1. Expect `started` on a line after Chrome reports its pinned version. The
+   two private pipe commands are `Browser.getVersion` and `Browser.close`.
+   No caller can supply flags, URLs or debugging commands. Check extension
+   and relay readiness separately before enabling traffic.
+2. Drain the task, close its tabs, then write `close` followed by LF to
+   stdin. The supervisor checks the reply, process exit, pipe EOF and
+   absence of locks. Startup and shutdown each have a 15-second bound on
+   the browser exchange. The caller bounds the entire run.
+3. Require the complete output `started\nclosed\n` **and** exit code zero.
+   Lost input before the command triggers an attempted close and a failure.
+   A signal, timeout or abnormal exit cannot authorize saving. Discard the
+   guest on failure and keep its [lease](../runtime/named.mjs) until
+   shutdown is confirmed. Successful Chrome exit alone says nothing about
+   remaining guest processes, mounts or the contents of a snapshot.
+
+The [Go tests](supervisor/main_test.go) use synthetic children. In a
+loopback-only Linux trial on 2026-12-21 UTC, Chrome Stable 159.0.8154.112
+started five times on one disposable profile. All three requested closes
+returned both lines and status zero. EOF and invalid input returned status
+one without a close acknowledgment. All five runs rejected a competing
+start and left a normal exit preference and no singleton links. This trial
+used the local Chrome package and Go 1.27.5. It did not create a Cloudflare
+guest or test a live account.
 
 ## Build and test
 
@@ -16,6 +51,7 @@ use a normal user with Python 3.11 or later, bubblewrap, unprivileged
 user namespaces and the shared libraries needed by Chrome on the host.
 
 ```sh
+go -C guest/supervisor test ./...
 node --test guest/*.test.mjs
 python3 -B -m unittest discover -s guest -p 'test_*.py'
 docker build --platform linux/amd64 --pull --no-cache -t lustret-browser:test guest

@@ -31,11 +31,21 @@ FROM scratch AS tigrisfs-input
 COPY --chmod=0444 tigrisfs.lock /
 COPY --chmod=0555 tigrisfs/apply.sh tigrisfs/build.sh tigrisfs/wire_test.go /tigrisfs/
 
-FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS tigrisfs
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS compiler
 ENV HOME=/tmp/build GOPATH=/tmp/build/go
 USER nobody
 RUN mkdir -m 0700 "$HOME"
 WORKDIR /tmp/build
+
+FROM compiler AS supervisor
+ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off
+COPY --chmod=0444 supervisor/go.mod supervisor/main.go supervisor/main_test.go chrome.lock ./
+RUN --network=none go test ./... \
+    && read -r name version <chrome.lock \
+    && test "$name" = google-chrome-stable \
+    && go build -trimpath -buildvcs=false -ldflags "-s -w -X main.product=Chrome/${version%-*}" -o supervisor .
+
+FROM compiler AS tigrisfs
 RUN --mount=type=bind,from=tigrisfs-input,target=/recipe \
     bash /recipe/tigrisfs/build.sh fetch
 RUN --network=none --mount=type=bind,from=tigrisfs-input,target=/recipe \
@@ -52,6 +62,7 @@ FROM chrome AS browser
 RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,target=/scripts \
     --mount=type=bind,from=browse-package,source=/home/guest,target=/checked \
+    --mount=type=bind,from=supervisor,source=/tmp/build/supervisor,target=/supervisor \
     --mount=type=bind,from=tigrisfs,source=/tmp/build/output,target=/filesystem \
     bash /scripts/install.sh
 USER 10001
