@@ -48,4 +48,6 @@ jobs:
             --iidfile "${image}" guest
           id="$(cat "${image}")"
           bash guest/check-image.sh "${id}" --hosted
-          bash guest/check-updates.sh "${id}"
+          status="$(bash guest/check-updates.sh "${id}")"
+          echo "Debian package status is ${status}"
+          test "${status}" = current

@@ -84,7 +84,9 @@ covers all installed packages, including transitive dependencies.
 It permits new dependencies and rejects removals and held upgrades.
 Treat a nonzero exit as an error and keep the last verified image.
 CI runs the same probe after the isolated browser check, using the same
-image ID. The probe does not schedule a build or publish anything.
+image ID. A freshly built image must report `current`. If an update lands
+during the build, rerun it. The probe does not schedule a build or publish
+anything.
 
 The runtime build and probe fetch Debian indexes over HTTPS. The
 disposable download stage bootstraps `ca-certificates` from the base
@@ -123,14 +125,15 @@ Test the standalone stage with BuildKit, independently of Chrome.
 docker build --platform linux/amd64 --target tigrisfs --no-cache --progress=plain guest
 ```
 
-The upstream tests cover the default, `--no-100-continue` and explicit
-false. [The wire test](tigrisfs/wire_test.go) uses the upstream S3 client
-with anonymous requests and an HTTP/1.1 loopback receiver that withholds
-the interim response. It checks the header, first byte delay, body size
-and digest on small and large PUTs and a multipart upload. The build
-leaves the flag off. Enabling it can send a body before the server
-rejects the headers. The tests do not mount FUSE or contact a storage
-service.
+The build requires a passing result for both named Go tests and all seven cases.
+A renamed or skipped case stops the build even if the test process exits
+successfully. The upstream tests cover the default, `--no-100-continue` and
+explicit false. [The wire test](tigrisfs/wire_test.go) uses the upstream S3
+client with anonymous requests and an HTTP/1.1 loopback receiver that withholds
+the interim response. It checks the header, first byte delay, body size and
+digest on small and large PUTs and a multipart upload. The build leaves the flag
+off. Enabling it can send a body before the server rejects the headers. The
+tests do not mount FUSE or contact a storage service.
 
 ## What the checks cover
 

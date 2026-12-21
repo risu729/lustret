@@ -59,7 +59,14 @@ guest_go() {
 }
 guest_go mod verify
 guest_go test -trimpath -mod=readonly -count=1 -timeout=120s -v \
-	-run '^(TestS3No100Continue|TestLustretWire)$' ./core/cfg
+	-run '^(TestS3No100Continue|TestLustretWire)$' ./core/cfg | tee test.log
+# A filter matching no tests still returns success. Check the named cases too.
+for name in TestS3No100Continue{,/default,/disabled,/explicit_false} TestLustretWire{,/small,/default,/opt-in,/multipart}; do
+	if ! grep -Fq -- "--- PASS: ${name} (" test.log; then
+		echo "Missing TigrisFS test result for ${name}" >&2
+		exit 1
+	fi
+done
 
 version="${tag#v}-lustret.${change:0:7}"
 mkdir bin
