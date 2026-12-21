@@ -4,7 +4,8 @@ Lustret is a browser service for Model Context Protocol clients. It will
 start Chrome on demand, reuse named browser profiles and support sign-in
 through [Pateat](https://github.com/risu729/pateat).
 
-Development starts with isolated browser experiments and synthetic data.
+The [Linux browser image](guest/) packages Chrome Stable and the matching
+browse extension and relay. Tests run against isolated synthetic profiles.
 There is no deployed service yet.
 
 The [design review](docs/research/lustret.md) distinguishes initial targets

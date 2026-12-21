@@ -1,0 +1,9 @@
+*
+!chrome.lock
+!chrome.sh
+!browse.lock
+!browse.mjs
+!pack.sh
+!browse.sh
+!prepare.mjs
+!install.sh
