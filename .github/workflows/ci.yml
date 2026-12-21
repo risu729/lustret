@@ -48,3 +48,4 @@ jobs:
             --iidfile "${image}" guest
           id="$(cat "${image}")"
           bash guest/check-image.sh "${id}" --hosted
+          bash guest/check-updates.sh "${id}"

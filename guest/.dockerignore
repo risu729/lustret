@@ -7,3 +7,9 @@
 !browse.sh
 !prepare.mjs
 !install.sh
+!tigrisfs.lock
+!tigrisfs/apply.sh
+!tigrisfs/build.sh
+!tigrisfs/wire_test.go
+!debian.sh
+!install-debian.sh
