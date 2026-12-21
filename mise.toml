@@ -46,7 +46,7 @@ depends = ["check", "test", "test-guest"]
 description = "Test browser packaging, image inspection and managed releases locally."
 run = """
 node --test guest/*.test.mjs managed/*.test.mjs
-python3 -B -m unittest discover -s guest -p 'test_*.py'
+python3 -B -m unittest discover -s guest -p "test_*.py"
 """
 
 [tasks.test]
