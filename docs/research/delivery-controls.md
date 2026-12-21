@@ -180,6 +180,13 @@ Interrupting either the first or last write in workerd produced no normal
 EOF and released the locks. A guest might already have received bytes
 or even completed an install when authorization ends. Discard it.
 
+The [asset fixture](fixtures/assets/README.md) repeats these checks with
+the [guest launcher](../../runtime/guest.mjs). It also verifies both
+argument lists, the requested identities, pipe options and signal,
+and simulated failures before the installer starts. The two local
+runtimes produced 41 observations in total, including refusals for
+status 2 and 127. The fixture runs no Linux guest commands.
+
 ### Chrome and the two installation directories
 
 On 2026-12-21 UTC we used the pinned Chrome Stable on Linux with a
@@ -215,6 +222,14 @@ The installer ran as 10002 and Chrome as 10001 with read-only mounts for
 the managed files. Both had zero effective capabilities and
 `NoNewPrivs=1`. Verify the real container separately. These synthetic
 extensions held no grants and had no access to a vault.
+
+The [installer fixture](fixtures/managed/README.md) repeated the five
+launches and six refusals through the actual `role pateat` executable.
+Both roles had matching real, effective, saved and filesystem IDs,
+no supplementary groups, five zero capability masks and
+`NoNewPrivs=1`. The nested namespaces supplied those restrictions.
+The trial did not exercise the image's `setpriv` transition, run
+`role supervisor` or prove ownership separation in a single Container.
 
 ## Catalog cost
 
