@@ -88,12 +88,14 @@ class Layers(unittest.TestCase):
     def test_opaque_directory_keeps_siblings_and_same_or_newer_entries(self):
         root = "opt/google/chrome"
         folder = f"{root}/extensions"
+        directory = tarfile.TarInfo(folder)
+        directory.type = tarfile.DIRTYPE
         marker = f"{folder}/.wh..wh..opq"
         source = image(
             order=["base", "opaque", "newer"],
             newer=archive({f"{folder}/new.json": b"new"}),
             opaque=archive({f"{folder}/same.json": b"same", marker: b""}),
-            base=archive({f"{root}/extensions-old/id.json": b"old"}),
+            base=archive({folder: directory, f"{root}/extensions-old/id.json": b"old"}),
         )
         audit(source, self.stage)
         self.assertEqual((self.stage / folder / "new.json").read_bytes(), b"new")
@@ -102,6 +104,31 @@ class Layers(unittest.TestCase):
             (self.stage / root / "extensions-old/id.json").read_bytes(), b"old"
         )
         self.assertFalse((self.stage / marker).exists())
+
+    def test_opaque_directory_conflicts_with_a_regular_file_in_either_order(self):
+        for path in (
+            "opt/lustret/browse.crx",
+            "opt/google/chrome/chrome",
+            "usr/local/bin/browse",
+        ):
+            file = (path, b"file")
+            marker = (f"{path}/.wh..wh..opq", b"")
+            base = archive([file])
+            opaque = archive([marker])
+            cases = {
+                "base first": image(base=base, opaque=opaque),
+                "opaque first": image(
+                    order=["base", "opaque"], opaque=opaque, base=base
+                ),
+                "file first": image(layer=archive([file, marker])),
+                "marker first": image(layer=archive([marker, file])),
+            }
+            for case, source in cases.items():
+                with (
+                    self.subTest(path=path, case=case),
+                    self.assertRaises((FileExistsError, ValueError)),
+                ):
+                    audit(source, self.stage / path / case)
 
     def test_opaque_parent_hides_older_entries_even_if_saved_first(self):
         path = "opt/lustret/sub/entry"

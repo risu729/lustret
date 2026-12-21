@@ -87,7 +87,10 @@ def main():
     try:
         exercise(trial, extension)
     except (RuntimeError, OSError, AssertionError):
-        diagnose_startup()
+        try:
+            diagnose_startup()
+        except OSError:
+            print("Isolated blank page unavailable", flush=True)
         raise
 
 

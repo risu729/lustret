@@ -83,7 +83,15 @@ def inspect_layer(layer, stage):
         # An opaque directory masks children of earlier layers only. Its
         # own contents can precede the marker, and the manifest can arrive last.
         if path.name == ".wh..wh..opq" and entry.isfile() and entry.size == 0:
-            opaque.add(path.parent)
+            folder = path.parent
+            if folder.is_relative_to(WRAPPER):
+                raise ValueError("A whiteout treats the browser wrapper as a directory")
+            if selected(folder):
+                # A marker implies a directory, even without a directory
+                # member. Make it conflict with a file in either archive order.
+                (stage / folder).mkdir(parents=True, exist_ok=True)
+                parents.update(folder.parents)
+            opaque.add(folder)
             continue
         check_path(path, entry)
         # Keep empty directories as well. A directory and file at one
