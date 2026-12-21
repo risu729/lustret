@@ -98,6 +98,16 @@ class Layers(unittest.TestCase):
                 self.stage,
             )
 
+    def test_empty_directory_and_regular_file_are_ambiguous_in_either_order(self):
+        path = "opt/lustret/browse.crx"
+        entry = tarfile.TarInfo(path)
+        entry.type = tarfile.DIRTYPE
+        file = archive({path: b"before"})
+        directory = archive({path: entry})
+        for i, pair in enumerate(((file, directory), (directory, file))):
+            with self.subTest(i=i), self.assertRaises(FileExistsError):
+                audit(image(first=pair[0], second=pair[1]), self.stage / str(i))
+
     def test_unrelated_deletions_are_allowed(self):
         audit(
             image(

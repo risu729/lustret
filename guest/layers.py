@@ -79,6 +79,10 @@ def inspect_layer(layer, stage):
             "home/guest/.config/google-chrome"
         ):
             raise ValueError("A layer contains signing, relay or profile state")
+        # Keep empty directories as well. A directory and file at one
+        # selected path must conflict regardless of the archive order.
+        if entry.isdir() and selected(path):
+            (stage / path).mkdir(parents=True, exist_ok=True)
         if entry.isfile():
             inspect_file(layer.extractfile(entry), path, entry, stage)
 
