@@ -129,13 +129,13 @@ Recheck the frame and document after navigation or layout changes. Cover
 popups, nested cross-origin frames, DOM and accessibility views, canvas
 and coordinate input. Prefer events and observable conditions for waiting.
 
-Authenticate before resolving any handle. Issue unpredictable task and
-operation IDs. Bind each operation to its normalized input and task. A retry
-of the same ID with matching arguments can fetch status. Reject different
-arguments or expired IDs. Persist acceptance and the next ID together,
-then record dispatch before calling the guest. Avoid storing raw scripts
-and responses to implement replay. Associate tabs with the current run and
-files with the task. Avoid global listing of other tasks.
+Authenticate before resolving any handle. Issue unpredictable task and operation
+IDs. Bind each operation to its normalized input and task. A retry of the same
+ID with matching arguments can fetch status. Reject different arguments or
+expired IDs. Persist acceptance and the next ID together, then record dispatch
+before sending the operation to the guest. Avoid storing raw scripts and
+responses to implement replay. Associate tabs with the current run and files
+with the task. Avoid global listing of other tasks.
 
 A ledger and a site submission cannot commit atomically. If a client times
 out or disconnects, check the operation. The site may have accepted it even
@@ -277,6 +277,20 @@ operation also survived a runtime restart. The trial did not test the
 task authority, an abrupt host failure, Container shutdown or actual
 snapshot retention.
 
+The [private task coordinator](../../runtime/temporary-task.mjs) commits
+operation admission and profile changes in the same SQLite transaction.
+Opening a task does not create a profile. A replay cannot extend its
+lifetime or receive a restore pointer. A stop waits for all outstanding
+operations, and a pending save blocks new commands even if the client
+already knows the next ID. The runtime must verify that the guest is ready
+before committing dispatch. A disconnect leaves the task busy. The
+runtime can report an interruption only after it has disabled the old
+controller and confirmed that the same guest can be used safely. Otherwise
+end the task. An interrupted restore permanently closes the task. Expiry
+and explicit closure retire the next operation ID and clear the pointer
+together. The [tests](../../runtime/temporary-task.test.mjs) simulate
+storage failures during both admission and dispatch.
+
 ## Verification and later work
 
 Start with synthetic local operations. Then verify the fixed guest, Linux
@@ -291,8 +305,9 @@ client transcripts, snapshots and CI artifacts. Exclude secrets, full URLs,
 request bodies, page data, screenshots and file names from routine logs. An
 application retention setting does not control clients.
 
-Track live human takeover and possible concurrent use of the same profile
-as separate follow-ups. Keep acceptance of ordinary downloads, compatibility
+Track [live human takeover](https://github.com/risu729/lustret/issues/11)
+and [concurrent profile use](https://github.com/risu729/lustret/issues/12)
+separately. Keep acceptance of ordinary downloads, compatibility
 with Pateat, automatic updates, exit isolation, cancellation and recovery
 in the initial design review. A tool that is still missing an acceptance
 test should not be marked complete.
