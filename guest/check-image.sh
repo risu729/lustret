@@ -51,8 +51,8 @@ if [[ $# == 2 ]]; then
 		-p "BindReadOnlyPaths=${stage}/trial:/trial" \
 		-p "TemporaryFileSystem=/work:${private} /tmp:${private} /run:${private} /dev/shm:${private}" \
 		-p "TemporaryFileSystem=/etc/opt:${private} /opt/google/chrome/extensions:${private}" \
-		-p 'InaccessiblePaths=-/dev/mqueue -/dev/hugepages' \
-		-p 'ReadWritePaths=/work /tmp /run /dev/shm /etc/opt /opt/google/chrome/extensions' \
+		-p 'InaccessiblePaths=-+/dev/hugepages' \
+		-p 'ReadWritePaths=+/work +/tmp +/run +/dev/shm +/etc/opt +/opt/google/chrome/extensions' \
 		-- /usr/bin/env -i HOME=/work PATH=/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR=/work \
 		TRIAL_PARENT_NETWORK="${network}" /usr/bin/python3 -BEs /trial/installed.py </dev/null
 	exit
