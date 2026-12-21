@@ -1,7 +1,7 @@
+import { openInstaller } from "./guest.mjs";
 import { packageReceipt } from "../managed/receipt.mjs";
 
 const path = "https://assets.invalid/pateat-managed.crx";
-const program = "/opt/lustret/pateat";
 
 function check(ok) {
   if (!ok) throw new Error("Unavailable managed package");
@@ -55,16 +55,7 @@ export async function prepareManaged({ assets, container, release, signal }) {
   async function prepare() {
     const { version, id, sha256, size } = packageReceipt(release);
     const args = [version, id, sha256, String(size)];
-    function exec(mode) {
-      lifetime.signal.throwIfAborted();
-      return container.exec([program, mode, ...args], {
-        user: "10002:10002",
-        signal: lifetime.signal,
-        stdout: "ignore",
-        stderr: "ignore",
-        ...(mode === "install" ? { stdin: "pipe" } : {}),
-      });
-    }
+    const exec = (mode) => openInstaller(container, mode, args, lifetime.signal);
 
     const probe = await exec("check");
     const status = await probe.exitCode;

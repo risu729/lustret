@@ -179,6 +179,14 @@ Chrome as a non-root user with a dedicated data directory. The earlier
 [timing environment](runtime.md) and [sandbox observations](persistence.md)
 establish different facts. Treat the guest as one trust boundary.
 
+The [private launch path](../../guest/README.md#running-a-guest-command)
+now requests a non-root role, drops capabilities and checks the Linux
+process status before starting either the package installer or the Chrome
+supervisor. These checks run in the guest. Verify the real deployment
+before relying on them. A new process launched independently can still
+receive capabilities from the platform. Keep the same restrictions on
+every future command and on restored guests.
+
 The
 [browse tool selector](https://github.com/anomalyco/browse/blob/v0.5.1/README.md#tools)
 limits advertised tools. Inspect what scripts can actually reach, including the

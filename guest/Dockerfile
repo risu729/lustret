@@ -2,6 +2,7 @@ FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a63
 ARG DEBIAN_FRONTEND=noninteractive
 RUN test "$(dpkg --print-architecture)" = amd64 \
     && useradd --create-home --uid 10001 --user-group --shell /usr/sbin/nologin guest \
+    && test "$(id -g guest)" = 10001 \
     && useradd --no-create-home --uid 10002 --user-group --shell /usr/sbin/nologin installer \
     && test "$(id -g installer)" = 10002
 
@@ -43,11 +44,14 @@ FROM compiler AS supervisor
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off
 # Create the destination as the compiler first. A directory created by
 # COPY with the source files' 0444 mode cannot be traversed.
-RUN --network=none mkdir -p cmd/pateat
+RUN --network=none mkdir -p cmd/pateat cmd/role internal/receipt
 COPY --chmod=0444 supervisor/go.mod supervisor/main.go supervisor/main_test.go chrome.lock ./
 COPY --chmod=0444 supervisor/cmd/pateat/main.go supervisor/cmd/pateat/main_test.go ./cmd/pateat/
+COPY --chmod=0444 supervisor/cmd/role/main.go supervisor/cmd/role/main_test.go ./cmd/role/
+COPY --chmod=0444 supervisor/internal/receipt/receipt.go ./internal/receipt/
 RUN --network=none go test ./... \
     && go build -trimpath -buildvcs=false -ldflags="-s -w" -o pateat ./cmd/pateat \
+    && go build -trimpath -buildvcs=false -ldflags="-s -w" -o role ./cmd/role \
     && read -r name version <chrome.lock \
     && test "$name" = google-chrome-stable \
     && go build -trimpath -buildvcs=false -ldflags "-s -w -X main.product=Chrome/${version%-*}" -o supervisor .
@@ -71,6 +75,7 @@ RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=browse-package,source=/home/guest,target=/checked \
     --mount=type=bind,from=supervisor,source=/tmp/build/supervisor,target=/supervisor \
     --mount=type=bind,from=supervisor,source=/tmp/build/pateat,target=/pateat \
+    --mount=type=bind,from=supervisor,source=/tmp/build/role,target=/role \
     --mount=type=bind,from=tigrisfs,source=/tmp/build/output,target=/filesystem \
     bash /scripts/install.sh
 USER 10001
