@@ -172,6 +172,77 @@ done
 test "$failed" -eq 0
 ```
 
+## Streamable HTTP on loopback
+
+On 2026-12-21 UTC a
+[research adapter](fixtures/browser-controls/http-adapter.mjs) served JSON at
+`POST /mcp` on a random loopback port inside the isolated runner. The
+[client](fixtures/browser-controls/http-trial.mjs) and server used MCP
+2026-07-28. Discovery, listing, a premature snapshot and 13 invalid requests
+left Chrome and browse stopped. Only `navigate` starts the
+[guest](fixtures/browser-controls/http_guest.py). It opens one test tab through
+`browse mcp --tools plain`. The remaining tools are `snapshot`, `fill`, `click`
+and `screenshot`. None takes arguments. The synthetic page acknowledges a
+trusted button click after the expected value is visible.
+
+| Trial | After the acknowledgment | Caller observation |
+| --- | --- | --- |
+| `http-normal` | Return the result. | Click succeeded. |
+| `http-timeout` | Delay the result by 200 ms against a 30 ms deadline. | Tool error with unknown outcome. |
+| `http-disconnect` | Hold the completed HTTP reply and abort the client fetch after 30 ms. | Client timeout and connection closed before the response write. |
+
+In all three trials, one page load and one guest click produced one
+acknowledgment. No automatic retry arrived during the 250 ms observation
+window. The adapter rejected a deliberate duplicate with a fresh request
+ID. A separate read confirmed the marker and each run returned the same
+15,716-byte PNG. All three browsers closed normally.
+
+The adapter admits `navigate`, `fill` and `click` once each per trial. It
+records each tool name in memory before dispatch. This tests lost replies
+after a successful click. It cannot distinguish two different clicks or
+establish what happens during a browser timeout, a crash or a restart.
+The endpoint exists only during the trial. The relay itself still has
+no MCP HTTP route.
+
+### Repeat the HTTP trials
+
+Use the
+[same Chrome and browse inputs](fixtures/delivery/README.md#prepare-the-inputs)
+and stay in the delivery directory. Use Node.js 26.15.1 and npm 11.21.3. Before
+the offline trial, prepare the published TypeScript SDK
+[client](https://www.npmjs.com/package/@modelcontextprotocol/client/v/2.6.0),
+[core](https://www.npmjs.com/package/@modelcontextprotocol/core/v/2.6.0)
+and [server](https://www.npmjs.com/package/@modelcontextprotocol/server/v/2.6.0)
+in a fresh temporary directory. The registry cutoff limits transitive
+packages to releases available at the time of the trial.
+
+```bash
+set -eu
+sdk=$(mktemp -d)
+(
+  cd "$sdk"
+  HOME="$sdk" npm install --prefix "$sdk" --registry=https://registry.npmjs.org/ \
+    --ignore-scripts --no-audit --no-fund --no-save --no-package-lock \
+    --no-update-notifier --before=2026-12-21T15:00:00Z \
+    @modelcontextprotocol/client@2.6.0 @modelcontextprotocol/core@2.6.0 \
+    @modelcontextprotocol/server@2.6.0
+)
+```
+
+The runner mounts Node and the temporary modules read-only. Only
+loopback is available to the client, server and browser. Run serially
+with a 95-second bound per invocation. Discard the temporary SDK and
+browser inputs afterwards. Keep images, profiles and logs out of Git.
+
+```bash
+for mode in http-normal http-timeout http-disconnect; do
+  ./isolated.sh "$chrome" "$mode" "$scratch" "$sdk"
+done
+```
+
+Compare `imageBytes` and `sha256` in the three `observed` records to
+check whether the page images agree.
+
 ## Session lifecycle to test
 
 1. Allocate a task identifier before preparing an input file. Keep profile

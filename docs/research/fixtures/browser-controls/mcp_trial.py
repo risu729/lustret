@@ -190,11 +190,20 @@ def client(extension, plain):
                 raise
 
 
+def plain_edit(mcp, tab, operation):
+    assert mcp.plain
+    if operation == "fill":
+        mcp.tool("fill", tab=tab, selector="#project", value="Moss 42")
+    else:
+        assert operation == "click"
+        mcp.tool("click", tab=tab, selector="#check")
+
+
 def fill_and_check(mcp, tab):
     assert "Check project" in mcp.observe(tab)
     if mcp.plain:
-        mcp.tool("fill", tab=tab, selector="#project", value="Moss 42")
-        mcp.tool("click", tab=tab, selector="#check")
+        plain_edit(mcp, tab, "fill")
+        plain_edit(mcp, tab, "click")
     else:
         mcp.tool(
             "execute",
@@ -212,6 +221,10 @@ def open_receipt(mcp, tab):
     else:
         mcp.tool("execute", tab=tab, code="await page.click('#next')")
     assert "Receipt for Moss 42" in mcp.observe(tab)
+    return screenshot(mcp, tab)
+
+
+def screenshot(mcp, tab):
     if mcp.plain:
         content = mcp.tool("screenshot", tab=tab)
     else:
