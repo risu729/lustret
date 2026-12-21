@@ -193,6 +193,14 @@ read one username each and sent no partial comparison. Neither series counts
 provider syncs. Keep these historical references separate from the
 [current selection contract](lustret-pateat.md#how-much-data-does-selection-need).
 
+The subsequent
+[Recludat comparison](https://github.com/risu729/recludat/blob/e8171c4865b7e1372151c3fe5710f8cb968bfed5/docs/research/managed-comparison.md)
+counted syncs separately. After the first search of 129 synthetic items,
+comparing 32 login names with catalog reuse cut additional metadata pages from
+192 to zero and SDK snapshot opens from 96 to 32. Both paths still made 96 mock
+provider syncs. Only the experimental batch reduced that count to two. These
+counts describe one connection and do not measure browser latency.
+
 ## TigrisFS update
 
 For the later [HTTP control](expect-continue.md), the

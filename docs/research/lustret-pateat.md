@@ -17,6 +17,22 @@ and performs operations on secret material. Lustret should expose browser
 operations to callers. It needs neither the management MCP tools nor an
 owner enrollment flow.
 
+## Package and integration trials
+
+The [Pateat package migration](https://github.com/risu729/pateat/pull/2175) pins
+both
+[Recludat packages](https://github.com/risu729/recludat/tree/v1.0.1#npm-packages)
+to 1.0.1. The ordinary extension uses the provider locally. The managed adapter
+uses the client and its standalone WASM with an injected transport. Pateat still
+matches URLs and selects accounts. Neither npm package provides the
+authenticated connection between a running browser and the vault.
+
+The [catalog session](https://github.com/risu729/pateat/pull/2185) can
+reuse a verified catalog in memory for one connection. It checks the
+revision before reuse and rechecks the selected operation. Integration
+still needs to account for every enabled connection before relying on a
+sole match, a default or an empty result.
+
 ## Startup and subsequent reads
 
 Use a single-use grant **on every controlled Chrome
@@ -68,7 +84,7 @@ silently select another account.
 
 Authorization for the connected vault and the amount transferred on one lookup
 are independent decisions. The
-[current client](https://github.com/risu729/recludat/blob/3437ed91e35f8d35548443c55e89f31d9cfb500c/client/connection.mjs#L40-L74)
+[client in the original trial](https://github.com/risu729/recludat/blob/3437ed91e35f8d35548443c55e89f31d9cfb500c/client/connection.mjs#L40-L74)
 collects every metadata page for a connection. Pateat checks a catalog during
 selection and checks again before use. Secret results are requested
 individually. The
@@ -85,7 +101,7 @@ also checks an 8,192-byte request limit when correlating a reply. Enforce
 transport byte limits independently. Advance by actual page length. Require a
 single key and data generation, no omissions or duplicates and a complete
 response for every relevant connection. In a mixed vault, the
-[current provider](https://github.com/risu729/recludat/blob/3437ed91e35f8d35548443c55e89f31d9cfb500c/workers/provider.mjs#L38-L56)
+[provider in that trial](https://github.com/risu729/recludat/blob/3437ed91e35f8d35548443c55e89f31d9cfb500c/workers/provider.mjs#L38-L56)
 can report unsupported records to management while refusing an incomplete Pateat
 catalog.
 
@@ -135,12 +151,19 @@ guest. Page scripts and observers may still see values entered into a page.
 
 ## Automatic delivery without a cross-repository writer
 
-The current
+The original
 [extension release workflow](https://github.com/risu729/pateat/blob/5e4411fe3c292f4f15e23b2a496dd28daac04b8a/.github/workflows/release.yml)
 uses a release PR and publishes a ZIP and checksums. The
 [release procedure](https://github.com/risu729/pateat/blob/5e4411fe3c292f4f15e23b2a496dd28daac04b8a/docs/delivery.md#L301-L337)
 distinguishes release authorization from routine PR merging. A ZIP alone
 cannot establish the managed extension's signed ID or its update path.
+
+The
+[Pateat packer](https://github.com/risu729/pateat/blob/b8eaeedb467585664f2e7c77fb84ec733ee83170/docs/delivery.md#managed-extension-packaging)
+and [Lustret verifier](../../managed/README.md#evidence-and-release-checks) have
+since been tested together with synthetic releases. The packer is separate from
+the release workflow. The offline checks do not establish publisher identity or
+activate a browser session.
 
 Build both flavors at the same commit, version and tag. The ordinary ZIP
 retains its ID. For the managed CRX, generate a fresh key once per release
