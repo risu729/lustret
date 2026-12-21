@@ -310,7 +310,9 @@ reference on the next check. Leave the stored bytes to
 [Cloudflare's normal expiry](https://developers.cloudflare.com/containers/guides/snapshots/#understand-retention),
 30 days after creation or the last restore. No deletion service is required.
 
-The [local tests](../../runtime/unnamed.test.mjs) exercise SQLite across
+The [Chrome restart trial](persistence.md#temporary-profile-resumption)
+combines isolated browser launches with the coordinator and a simulated
+clock. The [local tests](../../runtime/unnamed.test.mjs) exercise SQLite across
 restarts with synthetic handles. A separate local trial on December 22 JST
 used Node 26.15.1, Miniflare 5.20261216.0 and workerd 1.20261216.1 with
 a SQLite Durable Object. Eight concurrent resumes yielded one success.
