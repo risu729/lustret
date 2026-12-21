@@ -1,0 +1,161 @@
+// Private task storage. The caller must authenticate the owner, resolve the
+// original task and load its current authorization generation before each call.
+// Never accept the clock, scope, snapshot ID or lifecycle events from a tool.
+const lifetime = 24 * 60 * 60 * 1000;
+
+function valid(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 256;
+}
+
+function requireState(ok) {
+  if (!ok) throw new Error("Unavailable temporary profile");
+}
+
+// Use one SQLite-backed storage instance per task. This table has a single
+// row for an unnamed profile and never stores Chrome data or credentials.
+export function unnamedProfile(storage, clock = Date.now) {
+  const { sql } = storage;
+  sql.exec(`CREATE TABLE IF NOT EXISTS unnamed_profile (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
+    phase TEXT NOT NULL CHECK (phase IN ('active','saving','idle','restoring','closed')),
+    revision INTEGER NOT NULL, last_used INTEGER NOT NULL,
+    snapshot TEXT,
+    CHECK ((phase = 'idle') = (snapshot IS NOT NULL))
+  )`);
+
+  function now() {
+    const at = clock();
+    requireState(Number.isSafeInteger(at) && at >= 0 && Number.isSafeInteger(at + lifetime));
+    return at;
+  }
+
+  function read({ owner, task, authorization }) {
+    requireState(valid(owner) && valid(task) && valid(authorization));
+    const [row] = sql
+      .exec(
+        "SELECT * FROM unnamed_profile WHERE owner = ? AND task = ? AND authorization = ?",
+        owner,
+        task,
+        authorization,
+      )
+      .toArray();
+    requireState(row);
+    return row;
+  }
+
+  // The revision changes even for two actions in the same millisecond. Only
+  // the task coordinator holds it. Delayed callbacks cannot save a later run.
+  function next(row, phase, used, snapshot = null) {
+    const revision = row.revision + 1;
+    requireState(Number.isSafeInteger(revision));
+    sql.exec(
+      "UPDATE unnamed_profile SET revision = ?, phase = ?, last_used = ?, snapshot = ? WHERE singleton = 1",
+      revision,
+      phase,
+      used,
+      snapshot,
+    );
+    return revision;
+  }
+
+  function current(scope, apply) {
+    const result = storage.transactionSync(() => {
+      const row = read(scope);
+      requireState(row.phase !== "closed");
+      const at = now();
+      if (at >= row.last_used + lifetime) {
+        // Keep the expiry decision even if the wall clock later moves back.
+        next(row, "closed", row.last_used);
+        return null;
+      }
+      requireState(at >= row.last_used);
+      return apply(row, at);
+    });
+    // Throwing inside transactionSync would roll back the expiry.
+    requireState(result !== null);
+    return result;
+  }
+
+  function transition(scope, revision, phase, apply) {
+    return current(scope, (row, at) => {
+      requireState(row.revision === revision && row.phase === phase);
+      return apply(row, at);
+    });
+  }
+
+  return {
+    // Call only on a newly admitted browser operation. Task status, polling
+    // and container background work never count as use.
+    start({ owner, task, authorization }) {
+      requireState(valid(owner) && valid(task) && valid(authorization));
+      return storage.transactionSync(() => {
+        requireState(!sql.exec("SELECT 1 FROM unnamed_profile").toArray().length);
+        sql.exec(
+          "INSERT INTO unnamed_profile VALUES (1, ?, ?, ?, 'active', 1, ?, NULL)",
+          owner,
+          task,
+          authorization,
+          now(),
+        );
+        return 1;
+      });
+    },
+    // Private reconciliation after a restart needs the revision, never a
+    // snapshot handle. A read must not renew a task or mark a guest ready.
+    status(scope) {
+      return current(scope, (row) => ({
+        phase: row.phase,
+        revision: row.revision,
+        expiresAt: row.last_used + lifetime,
+      }));
+    },
+    use(scope, revision) {
+      return transition(scope, revision, "active", (row, at) => next(row, "active", at));
+    },
+    // Only a quiescent idle stop may enter the snapshot path. Close and
+    // revocation must use end(), including during a save.
+    beginIdleStop(scope, revision) {
+      return transition(scope, revision, "active", (row) => next(row, "saving", row.last_used));
+    },
+    // Report only a verified snapshot after clean Chrome shutdown and
+    // confirmed guest stop. A delayed save cannot extend the deadline.
+    saved(scope, revision, snapshot) {
+      requireState(valid(snapshot));
+      return transition(scope, revision, "saving", (row) =>
+        next(row, "idle", row.last_used, snapshot),
+      );
+    },
+    // Consume the pointer before restoring. A crash cannot make this copy
+    // available for another attempt. The next run needs a fresh idle save.
+    resume(scope, revision) {
+      return transition(scope, revision, "idle", (row, at) => ({
+        snapshot: row.snapshot,
+        revision: next(row, "restoring", at),
+      }));
+    },
+    // A fresh, admitted browser command starts the restore. Its completion
+    // alone never extends the deadline. Recheck before enabling traffic.
+    restored(scope, revision) {
+      return transition(scope, revision, "restoring", (row) => next(row, "active", row.last_used));
+    },
+    // An authoritative task end always wins over a stale timer or save.
+    // Keep the tombstone so an old task cannot call start() a second time.
+    end(scope) {
+      return storage.transactionSync(() => {
+        // A close can arrive before the first admitted command reaches us.
+        // The task authority has already resolved the original scope.
+        const { owner, task, authorization } = scope;
+        requireState(valid(owner) && valid(task) && valid(authorization));
+        sql.exec(
+          "INSERT INTO unnamed_profile VALUES (1, ?, ?, ?, 'closed', 1, 0, NULL) ON CONFLICT(singleton) DO NOTHING",
+          owner,
+          task,
+          authorization,
+        );
+        const row = read(scope);
+        if (row.phase !== "closed") next(row, "closed", row.last_used);
+      });
+    },
+  };
+}

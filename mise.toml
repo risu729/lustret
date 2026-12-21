@@ -40,7 +40,11 @@ lockfile_platforms = [
 
 [tasks.ci]
 description = "Run the repository checks used on pull requests."
-depends = ["check", "test", "test-guest"]
+depends = ["check", "test", "test-guest", "test-runtime"]
+
+[tasks.test-runtime]
+description = "Test private task transitions against local SQLite."
+run = "node --test runtime/*.test.mjs"
 
 [tasks.test-guest]
 description = "Test browser packaging, image inspection and managed releases locally."
