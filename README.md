@@ -6,8 +6,11 @@ through [Pateat](https://github.com/risu729/pateat).
 
 The [Linux browser image](guest/) packages Chrome Stable and the matching
 browse extension and relay. Tests run against isolated synthetic profiles.
-An [offline verifier](managed/) checks a proposed managed Pateat release
-before installation. The [task coordinator](runtime/temporary-task.mjs)
+An [offline verifier](managed/) checks a proposed managed Pateat release.
+Before Chrome starts, the [launch helper](runtime/managed-package.mjs)
+checks the local copy and streams a missing or changed package to the
+[guest installer](guest/README.md#installing-managed-pateat).
+The [task coordinator](runtime/temporary-task.mjs)
 binds each browser operation to one temporary profile. It permits the
 same task to resume after an idle stop for 24 hours from the last use.
 For a [named profile](runtime/named.mjs), one task holds the lease through

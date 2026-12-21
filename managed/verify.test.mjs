@@ -105,7 +105,7 @@ function release(bytes = crx, v = version) {
 test("the receipt binds the canonical pin, both release files and the signing ID", () => {
   const input = release();
   const receipt = verifyManaged(input);
-  assert.deepEqual(receipt, { version, id, sha256: digest(crx) });
+  assert.deepEqual(receipt, { version, id, sha256: digest(crx), size: crx.length });
   assert.ok(Object.isFrozen(receipt));
   const [ordinary, managed] = input.checksums.split("\n");
   assert.deepEqual(
@@ -118,6 +118,7 @@ test("the receipt binds the canonical pin, both release files and the signing ID
     version: next,
     id,
     sha256: digest(bytes),
+    size: bytes.length,
   });
 });
 

@@ -9,11 +9,41 @@ as_guest=(setpriv --reuid guest --regid guest --init-groups --no-new-privs env H
 "${as_guest[@]}" bash /tmp/pack.sh /checked
 
 install -D -m 0555 /checked/browse /opt/lustret/browse
-install -m 0555 /supervisor /opt/lustret/supervisor
+install -m 0555 /supervisor /pateat /opt/lustret/
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
 install -D -m 0555 /scripts/browse.sh /usr/local/bin/browse
 install -m 0444 out/browse.crx out/extension.id /opt/lustret/
-install -D -m 0444 -t /opt/google/chrome/extensions out/*.json
+install -d -m 0755 /opt/google/chrome/extensions
+install -m 0444 -t /opt/google/chrome/extensions out/*.json
+
+# Keep the image's browse descriptor read-only. Chrome also scans this
+# separate system directory, writable only to the package installer.
+descriptors=/usr/share/google-chrome/extensions
+packages=/var/lib/lustret/pateat
+install -d -m 0755 /usr/share/google-chrome /var/lib/lustret
+install -d -o installer -g installer -m 0755 "${descriptors}" "${packages}"
+as_installer=(setpriv --reuid installer --regid installer --clear-groups --no-new-privs)
+for directory in "${descriptors}" "${packages}"; do
+	"${as_guest[@]}" test ! -w "${directory}"
+	"${as_installer[@]}" test -w "${directory}"
+done
+"${as_installer[@]}" test ! -w /opt/google/chrome/extensions
+"${as_installer[@]}" test ! -w /opt/lustret
+
+# Exercise the actual UID, fixed paths and mode checks. Remove only this
+# disposable pair in the same build step, before the layer is committed.
+id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+digest=$(printf x | sha256sum | cut -d' ' -f1)
+pin=(1.0.0 "${id}" "${digest}" 1)
+helper=("${as_installer[@]}" /opt/lustret/pateat)
+result=0
+"${helper[@]}" check "${pin[@]}" || result=$?
+test "${result}" = 3
+printf x | "${helper[@]}" install "${pin[@]}"
+"${helper[@]}" check "${pin[@]}"
+"${as_guest[@]}" test -r "${descriptors}/${id}.json"
+"${as_guest[@]}" test -r "${packages}/${digest}.crx"
+rm -- "${descriptors}/${id}.json" "${packages}/${digest}.crx"
 
 version="$("${as_guest[@]}" /usr/local/bin/browse --version)"
 expected="$(cat /checked/version)"

@@ -65,6 +65,30 @@ class Layers(unittest.TestCase):
                 )
                 audit(source, self.stage)
 
+    def test_managed_directories_start_empty(self):
+        for directory in (
+            "usr/share/google-chrome/extensions",
+            "var/lib/lustret/pateat",
+        ):
+            folder = tarfile.TarInfo(directory)
+            folder.type = tarfile.DIRTYPE
+            audit(image(guest=archive({directory: folder})), self.stage)
+            for name in ("id.json", "release.crx", ".pending-1"):
+                file = f"{directory}/{name}"
+                with (
+                    self.subTest(path=file),
+                    self.assertRaisesRegex(ValueError, "managed"),
+                ):
+                    audit(
+                        image(
+                            original=archive({file: b"retained"}),
+                            deleted=archive({f"{directory}/.wh.{name}": b""}),
+                        ),
+                        self.stage,
+                    )
+            with self.assertRaisesRegex(ValueError, "managed"):
+                audit(image(guest=archive({directory: b"wrong type"})), self.stage)
+
     def test_deletion_cannot_leave_a_stale_trial_copy(self):
         cases = {
             "opt/lustret/browse.crx": "opt/lustret/.wh.browse.crx",

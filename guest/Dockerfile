@@ -1,7 +1,9 @@
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS base
 ARG DEBIAN_FRONTEND=noninteractive
 RUN test "$(dpkg --print-architecture)" = amd64 \
-    && useradd --create-home --uid 10001 --user-group --shell /usr/sbin/nologin guest
+    && useradd --create-home --uid 10001 --user-group --shell /usr/sbin/nologin guest \
+    && useradd --no-create-home --uid 10002 --user-group --shell /usr/sbin/nologin installer \
+    && test "$(id -g installer)" = 10002
 
 FROM base AS download
 # Both disposable child stages reuse these signed indexes. Select current
@@ -40,7 +42,9 @@ WORKDIR /tmp/build
 FROM compiler AS supervisor
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off
 COPY --chmod=0444 supervisor/go.mod supervisor/main.go supervisor/main_test.go chrome.lock ./
+COPY --chmod=0444 supervisor/cmd/pateat/main.go supervisor/cmd/pateat/main_test.go ./cmd/pateat/
 RUN --network=none go test ./... \
+    && go build -trimpath -buildvcs=false -ldflags="-s -w" -o pateat ./cmd/pateat \
     && read -r name version <chrome.lock \
     && test "$name" = google-chrome-stable \
     && go build -trimpath -buildvcs=false -ldflags "-s -w -X main.product=Chrome/${version%-*}" -o supervisor .
@@ -63,6 +67,7 @@ RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,target=/scripts \
     --mount=type=bind,from=browse-package,source=/home/guest,target=/checked \
     --mount=type=bind,from=supervisor,source=/tmp/build/supervisor,target=/supervisor \
+    --mount=type=bind,from=supervisor,source=/tmp/build/pateat,target=/pateat \
     --mount=type=bind,from=tigrisfs,source=/tmp/build/output,target=/filesystem \
     bash /scripts/install.sh
 USER 10001

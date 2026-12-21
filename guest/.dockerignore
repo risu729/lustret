@@ -14,5 +14,7 @@
 !supervisor/go.mod
 !supervisor/main.go
 !supervisor/main_test.go
+!supervisor/cmd/pateat/main.go
+!supervisor/cmd/pateat/main_test.go
 !debian.sh
 !install-debian.sh

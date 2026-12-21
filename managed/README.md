@@ -26,10 +26,36 @@ Buffers. The proposed combined release contract requires the following.
   Limits are 1,024 entries, 512 characters per path,
   128 MiB combined uncompressed data and a 64 KiB manifest.
 
-The call returns a frozen `{ version, id, sha256 }` or throws. A fresh
+The call returns a frozen `{ version, id, sha256, size }` or throws.
+`size` is the exact length of the signed CRX in bytes. A fresh
 signing key cannot establish publisher identity. This check provides no
 proof of source revision, release provenance or final browser compatibility.
 It does not fetch, publish, install or activate a release.
+
+## Before Chrome starts
+
+Keep this receipt and the verified CRX together in one trusted deployment.
+The [private launch helper](../runtime/managed-package.mjs) takes that
+receipt, an asset binding, the leased guest and a signal for lease loss
+or timeout. A receipt from a browser tool, profile or guest is never valid
+input. The [shared parser](receipt.mjs) checks only its shape and limits.
+
+1. Call the [guest installer](../guest/README.md#installing-managed-pateat)
+   in `check` mode. An exact local match finishes without a fetch.
+2. On exit 3, read only `/pateat-managed.crx` from the private binding.
+   The synthetic origin `assets.invalid` is local to the binding.
+   Require an unencoded, complete 200 response without redirects. Check
+   any declared length. Stream at most the verified length to `install`
+   and close its input only after matching that length and seeing EOF.
+3. Wait for both transfer and successful guest exit. On cancellation or
+   any other failure, discard the guest and keep the lease until shutdown
+   is confirmed. An interrupted install may have changed the filesystem.
+
+Recheck ownership, compatibility and revocation before starting Chrome.
+Check actual extension readiness separately. Deployment wiring, the
+denial of direct public requests for the asset, host authorization and
+the managed release still require integration. See the
+[local trials](../docs/research/delivery-controls.md#getting-the-managed-crx-to-the-guest).
 
 ## Evidence and release checks
 
