@@ -82,6 +82,17 @@ executables, wrapper, CRX and installation descriptor. The test checks first
 pairing and reconnection after a clean restart. Pairing state and the test
 profile stay on a private temporary filesystem.
 
+### Hosted image check
+
+On GitHub-hosted Ubuntu 26.04 the nested bubblewrap trial reached Chrome
+but failed to initialize its sandbox. On 24.04 bubblewrap failed to set up
+loopback. The hosted check requests a transient systemd service with a private
+root, network, process tree, IPC and devices. The runner uses sudo only to
+ask the service manager to create the unit. The test runs under the runner
+UID with no capabilities and no new privileges. It checks the mounts and
+loopback isolation before launching Chrome. The local command continues to
+use bubblewrap. Both checks keep Chrome's sandbox enabled.
+
 ### Local verification on 2026-12-21 UTC
 
 A Linux amd64 build used the trixie-slim digest

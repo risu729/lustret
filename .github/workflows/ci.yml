@@ -43,12 +43,8 @@ jobs:
         shell: bash
         run: |-
           set -euo pipefail
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get update --error-on=any
-            sudo apt-get install -y --no-install-recommends bubblewrap
-          fi
           image="${RUNNER_TEMP}/lustret-build.id"
           docker build --platform linux/amd64 --pull --no-cache \
             --iidfile "${image}" guest
           id="$(cat "${image}")"
-          bash guest/check-image.sh "${id}"
+          bash guest/check-image.sh "${id}" --hosted
