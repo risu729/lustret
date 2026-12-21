@@ -16,6 +16,10 @@ def run(trial, mode):
         storage(trial)
     elif mode in ("mcp", "mcp-plain"):
         run_mcp(trial, plain=mode == "mcp-plain")
+    elif mode == "http-guest":
+        from http_guest import run_guest
+
+        run_guest(trial)
     else:
         path = Path("/work/fixtures")
         path.mkdir(mode=0o700)

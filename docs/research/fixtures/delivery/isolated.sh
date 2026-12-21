@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 usage() {
-	echo 'Usage: isolated.sh CHROME_DIR EXPERIMENT [BROWSE_DIR]' >&2
+	echo 'Usage: isolated.sh CHROME_DIR EXPERIMENT [BROWSE_DIR [SDK_DIR]]' >&2
 	exit 2
 }
 [[ ${EUID} != 0 && $# -ge 2 ]] || usage
@@ -14,16 +14,27 @@ script=$(realpath -e -- "$0")
 fixture=$(dirname -- "${script}")
 extra=()
 bound=75s
+driver=(/usr/bin/python3 -BEs /trial/trial.py "$2")
 case "$2" in
+http-normal | http-timeout | http-disconnect)
+	[[ $# == 4 ]] || usage
+	node=$(node -p 'process.execPath')
+	node=$(realpath -e -- "${node}")
+	modules=$(realpath -e -- "$4/node_modules")
+	extra=(--ro-bind "${node}" /node --ro-bind "${modules}" /node_modules)
+	driver=(/node /controls/http-trial.mjs "${2#http-}")
+	;;
 pair | mcp | mcp-plain | blob | attachment | attribute | trace-attachment | trace-attribute | click[123] | short[123] | unpaced[123])
 	[[ $# == 3 ]] || usage
-	browse=$(realpath -e -- "$3")
-	[[ -x "${browse}/browse" && -f "${browse}/extension/manifest.json" ]] || usage
-	extra=(--ro-bind "${browse}/browse" /browse --ro-bind "${browse}/extension" /extension)
 	;;
 rotate | probe | passive | reload | cookies | storage) [[ $# == 2 ]] || usage ;;
 *) usage ;;
 esac
+if [[ $# -ge 3 ]]; then
+	browse=$(realpath -e -- "$3")
+	[[ -x "${browse}/browse" && -f "${browse}/extension/manifest.json" ]] || usage
+	extra+=(--ro-bind "${browse}/browse" /browse --ro-bind "${browse}/extension" /extension)
+fi
 
 case "$2" in
 pair | rotate | probe | passive | reload) ;;
@@ -44,4 +55,4 @@ exec timeout -k 5s "${bound}" bwrap \
 	--tmpfs /opt/google/chrome/extensions --perms 0700 --tmpfs /work \
 	--chdir /work --setenv HOME /work --setenv PATH /usr/bin:/bin \
 	--setenv LANG C.UTF-8 --setenv XDG_RUNTIME_DIR /work \
-	--setenv TRIAL_PARENT_NETWORK "${network}" /usr/bin/python3 -BEs /trial/trial.py "$2" </dev/null
+	--setenv TRIAL_PARENT_NETWORK "${network}" "${driver[@]}" </dev/null
