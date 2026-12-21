@@ -1,5 +1,75 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>risu729/renovate-config#3.26.2"],
-  "enabled": false
+  "packageRules": [
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["deb"],
+      "matchPackageNames": ["google-chrome-stable"],
+      "matchFileNames": ["guest/chrome.lock"],
+      "allowedVersions": "/^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+$/",
+      "minimumReleaseAge": "0 days"
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-release-attachments"],
+      "matchPackageNames": ["anomalyco/browse"],
+      "matchFileNames": ["guest/browse.lock"],
+      "allowedVersions": "/^v[0-9]+\\.[0-9]+\\.[0-9]+$/",
+      "pinDigests": true,
+      "ignoreUnstable": true
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-tags"],
+      "matchPackageNames": ["tigrisdata/tigrisfs"],
+      "matchFileNames": ["guest/tigrisfs.lock"],
+      "allowedVersions": "/^v[0-9]+\\.[0-9]+\\.[0-9]+$/",
+      "ignoreUnstable": true,
+      "pinDigests": true
+    },
+    {
+      "description": "Review every update while required branch checks are being established.",
+      "matchPackageNames": ["*"],
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^guest\\/chrome\\.lock$/"],
+      "matchStrings": [
+        "^google-chrome-stable (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]+)\\n?$"
+      ],
+      "datasourceTemplate": "deb",
+      "depNameTemplate": "google-chrome-stable",
+      "packageNameTemplate": "google-chrome-stable",
+      "registryUrlTemplate": "https://dl.google.com/linux/chrome/deb?suite=stable&components=main&binaryArch=amd64",
+      "versioningTemplate": "deb"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^guest\\/browse\\.lock$/"],
+      "matchStrings": [
+        "^anomalyco/browse (?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+) (?<currentDigest>[a-f0-9]{64})\\n?$"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "packageNameTemplate": "anomalyco/browse",
+      "depNameTemplate": "anomalyco/browse",
+      "versioningTemplate": "semver",
+      "autoReplaceStringTemplate": "anomalyco/browse {{{newValue}}} {{{newDigest}}}\n"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^guest\\/tigrisfs\\.lock$/"],
+      "matchStrings": [
+        "^tigrisdata/tigrisfs (?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+) (?<currentDigest>[a-f0-9]{40})\\n?$"
+      ],
+      "datasourceTemplate": "github-tags",
+      "packageNameTemplate": "tigrisdata/tigrisfs",
+      "depNameTemplate": "tigrisdata/tigrisfs",
+      "versioningTemplate": "semver",
+      "autoReplaceStringTemplate": "tigrisdata/tigrisfs {{{newValue}}} {{{newDigest}}}\n"
+    }
+  ]
 }

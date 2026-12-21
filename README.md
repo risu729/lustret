@@ -13,6 +13,26 @@ The [design review](docs/research/lustret.md) distinguishes initial targets
 from proposals. See the [measurements and reproduction code](docs/research/)
 for the underlying trials.
 
+## Development
+
+Install [mise](https://mise.jdx.dev/), Git and Python 3.11 or newer on Linux.
+Review the [tool configuration](mise.toml) before trusting it.
+
+```sh
+mise trust
+mise install --locked
+mise run fix
+mise run ci
+```
+
+The local install sets up [hk](hk.pkl) for staged files. `mise run fix`
+applies formatters and automatic fixes. `mise run ci` checks the tracked
+files and runs the offline tests, including the loopback fixtures. The
+[CI workflow](.github/workflows/ci.yml) also builds and checks the
+[browser image](guest/) when its inputs change.
+
+## Licensing
+
 Original work is available under the [MIT License](LICENSE). The TigrisFS patch
 includes
 [third-party code and notices](docs/research/fixtures/tigrisfs/).

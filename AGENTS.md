@@ -4,9 +4,9 @@ Use English for repository artifacts. Keep accepted behavior, experimental
 observations and proposals distinct. Update the relevant design or measurement
 record with the change. Include failures, versions and limitations.
 
-Run the [offline tests](docs/research/fixtures/#additional-tests) before
-review. Check new commits for both author and committer attribution before
-publishing. Dependency updates are disabled during setup.
+Run `mise install --locked`, `mise run fix` and `mise run ci` before review.
+Commit through the installed hook. Check new commits for both author and
+committer attribution before publishing.
 
 Use isolated synthetic profiles for tests. Keep profiles, keys, login data,
 private routes, traces and real account identifiers out of the repository,
