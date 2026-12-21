@@ -1,6 +1,6 @@
 # Lustret browser service design review
 
-December 21, 2026 JST. This is a design review for
+December 22, 2026 JST. This is a design review for
 [Lustret](https://github.com/risu729/lustret). The project has no deployed
 browser service at this checkpoint. The interfaces below are candidates.
 [Browser measurements](./) cover individual components.
@@ -116,11 +116,12 @@ separately.
 | `execute` | Accept a task, operation ID, script and optional tab. Choose the profile and route on first use. Return bounded results, tab handles, artifacts and the next operation ID. |
 | `status` | Recover progress, outcome and next usable ID without extending the lease or starting a guest. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
-| `keep_open`, `close_session` | Request a bounded extension or drain and save asynchronously. |
+| `keep_open`, `close_session` | Request a bounded extension or close the task. Explicit close ends access to an unnamed profile. |
 | `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |
 
-These are candidate operations. Whether an unnamed task can resume after an
-idle stop and whether completed files survive closing a task remain open.
+These are candidate operations. An unnamed profile can resume only after a
+[clean idle stop](#unnamed-profiles). Whether completed files survive closing
+a task remains open.
 The public tool count, a separate site-state
 reset operation and the mechanism for confirming one are open. Always include
 a short text result. Pair screenshots with the tab, viewport and scale.
@@ -199,8 +200,9 @@ duplicate delivery, retries and the Container inactivity deadline.
    recordings and task files outside the writable root filesystem from startup.
    Treat persisted site sessions as sensitive profile data. Inspect history,
    crash artifacts and pending background submissions before reuse.
-3. Save the stopped browser's disk state while the guest manager is still
-   alive. Commit only the current owner's verified generation. Release the
+3. When saving is allowed, capture the stopped browser's disk state while the
+   guest manager is still alive. Commit only the current owner's verified
+   generation. Release the
    lease after stopping the guest. Reject late saves and stale callbacks.
    [Snapshot chains](storage.md) can retain parent dependencies. Benchmark
    a fresh baseline before changing images or retiring long chains.
@@ -224,14 +226,45 @@ suffixes, its ASCII and Unicode forms, affected sibling sites and storage
 classes. Reject an empty target, a public suffix or an uncertain scope. Never
 broaden a failed deletion silently.
 
-Keep authorization to restore outside the snapshot. Separate the time access
-ends from the time stored bytes disappear. Check platform
-[retention](https://developers.cloudflare.com/containers/platform/limits/)
-and
-[snapshot lifecycle](https://developers.cloudflare.com/containers/guides/snapshots/).
-If normal expiry meets the requirement, measure that path first. A requirement
-for prompt physical erasure would need a supported deletion operation, evidence
-of completion and separate authority review.
+### Unnamed profiles
+
+Save an unnamed profile only when inactivity triggers a clean stop. Allow
+the same authorized task to resume it for **24 hours from the last browser
+operation**. A new task gets a fresh profile. This restriction does not
+change how named profiles are shared. An open form, its contents and
+session cookies may be lost. There is no promise of exact tab recovery.
+
+The private coordinator resolves the owner, task and current authorization
+generation before every operation. A task is identified by its authorized
+handle. Neither the tab nor the conversation title grants access. Never let a
+tool choose these internal identities, a snapshot ID, a clock or an idle event.
+Keep the authority to restore outside the snapshot.
+
+The [SQLite transitions](../../runtime/unnamed.mjs) record an admitted
+browser operation as use. Polls, shutdown, saving and restore completion
+cannot extend the deadline. During a clean idle stop the coordinator
+records the pending save, then commits the verified snapshot handle after
+the guest stops. It consumes that handle before starting a restore and
+checks the run again before enabling traffic. Reject late callbacks. If
+an interrupted restore cannot be reconciled, end that task. A crash
+cannot authorize another attempt with the consumed copy.
+
+Explicit close and revocation invalidate the task even before the first
+operation or during a save or restore. End it using its original authorization
+generation. At the deadline, refuse access and discard the restore
+reference on the next check. Leave the stored bytes to
+[Cloudflare's normal expiry](https://developers.cloudflare.com/containers/guides/snapshots/#understand-retention),
+30 days after creation or the last restore. No deletion service is required.
+
+The [local tests](../../runtime/unnamed.test.mjs) exercise SQLite across
+restarts with synthetic handles. A separate local trial on December 22 JST
+used Node 26.15.1, Miniflare 5.20261216.0 and workerd 1.20261216.1 with
+a SQLite Durable Object. Eight concurrent resumes yielded one success.
+Close raced with start, save completion, resume and restore completion
+eight times each. All 32 trials ended closed. Closing before the first
+operation also survived a runtime restart. The trial did not test the
+task authority, an abrupt host failure, Container shutdown or actual
+snapshot retention.
 
 ## Verification and later work
 

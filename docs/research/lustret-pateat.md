@@ -133,11 +133,13 @@ bytes, round trips, peak memory and end-to-end latency. The
 [local observations](delivery-controls.md#catalog-cost) separate provider
 work from transport costs.
 
-A choice prompt can result from multiple candidates, an explicit policy
-to ask every time or a stop condition. A generic ambiguous result cannot
-by itself authorize delegated selection. Keep such cases separate. Even
-a valid selection cannot turn permission to fill into permission to submit.
-The mechanism for resolving a genuine tie remains open.
+Use Pateat's configured default when its existing rules resolve a unique
+choice. If multiple candidates remain or policy requires a person to
+choose every time, stop and report that a choice is needed. Never accept a
+login name through the browser tool or return other candidate labels.
+[Delegated choice](https://github.com/risu729/pateat/issues/2190) is future
+work. A valid selection cannot turn permission to fill into permission
+to submit.
 
 Keep selection handles and labels inside the extension. Return only the needed
 value, current eligible code or bound assertion through the private path. Verify
