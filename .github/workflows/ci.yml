@@ -1,0 +1,50 @@
+name: CI
+'on':
+  pull_request: {}
+  push:
+    branches:
+      - main
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  checks:
+    name: CI Check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Install tools
+        uses: jdx/mise-action@v5.6.2
+        with:
+          version: 2026.12.14
+      - name: Check repository
+        shell: bash
+        run: mise run ci
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Check browser image inputs
+        id: image
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |-
+          bash .github/scripts/image-scope.sh "${BASE}" >> "${GITHUB_OUTPUT}"
+      - name: Build and test the browser in isolation
+        if: ${{ steps.image.outputs.required != 'false' }}
+        shell: bash
+        run: |-
+          set -euo pipefail
+          image="${RUNNER_TEMP}/lustret-build.id"
+          docker build --platform linux/amd64 --pull --no-cache \
+            --iidfile "${image}" guest
+          id="$(cat "${image}")"
+          bash guest/check-image.sh "${id}" --hosted

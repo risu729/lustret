@@ -4,7 +4,7 @@ import json
 import re
 import sys
 import tarfile
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path, PurePosixPath
 
 PRIVATE = re.compile(rb"(?m)^-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----[\n\r]")
@@ -35,14 +35,14 @@ def affects_trial(path):
 
 
 def check_path(path, entry):
-    # Saved layers need not arrive in manifest order. Permit only additive
-    # regular files for the trial. Never stage a file hidden in the final image.
     if path.name.startswith(".wh."):
         target = path.parent
         if path.name != ".wh..wh..opq":
             target = path.parent / path.name.removeprefix(".wh.")
         if affects_trial(target):
-            raise ValueError("A whiteout changes the browser files")
+            raise ValueError(
+                "An explicit or invalid whiteout affects the browser files"
+            )
     elif affects_trial(path):
         if entry.isdir() and path != WRAPPER:
             return
@@ -70,30 +70,52 @@ def inspect_file(stream, path, entry, stage):
 
 
 def inspect_layer(layer, stage):
+    opaque = set()
+    parents = set()
     for entry in layer:
         path = PurePosixPath(entry.name)
         if path.is_absolute() or ".." in path.parts:
             raise ValueError("Unsafe image path")
-        check_path(path, entry)
         if path.name in STATE or path.is_relative_to(
             "home/guest/.config/google-chrome"
         ):
             raise ValueError("A layer contains signing, relay or profile state")
+        # An opaque directory masks children of earlier layers only. Its
+        # own contents can precede the marker, and the manifest can arrive last.
+        if path.name == ".wh..wh..opq" and entry.isfile() and entry.size == 0:
+            folder = path.parent
+            if folder.is_relative_to(WRAPPER):
+                raise ValueError("A whiteout treats the browser wrapper as a directory")
+            if selected(folder):
+                # A marker implies a directory, even without a directory
+                # member. Make it conflict with a file in either archive order.
+                (stage / folder).mkdir(parents=True, exist_ok=True)
+                parents.update(folder.parents)
+            opaque.add(folder)
+            continue
+        check_path(path, entry)
         # Keep empty directories as well. A directory and file at one
         # selected path must conflict regardless of the archive order.
         if entry.isdir() and selected(path):
             (stage / path).mkdir(parents=True, exist_ok=True)
         if entry.isfile():
             inspect_file(layer.extractfile(entry), path, entry, stage)
+        if selected(path):
+            parents.update(path.parents)
+    return opaque, parents
 
 
 def audit(source, stage):
-    inspected = set()
-    expected = []
+    inspected = {}
+    names = set()
+    expected = None
     with tarfile.open(fileobj=source, mode="r|*") as image:
         for item in image:
             if not item.isfile():
                 continue
+            if item.name in names:
+                raise ValueError("Duplicate saved file name")
+            names.add(item.name)
             stream = image.extractfile(item)
             if item.name == "manifest.json":
                 (manifest,) = json.load(stream)
@@ -101,14 +123,29 @@ def audit(source, stage):
                 continue
             # Docker interleaves JSON and layer archives. The manifest can
             # arrive last, so require every layer to have been read at EOF.
-            try:
-                with tarfile.open(fileobj=stream, mode="r|*") as layer:
-                    inspect_layer(layer, stage)
-            except tarfile.ReadError:
-                continue
-            inspected.add(item.name)
-    if not expected or set(expected) != inspected:
+            with ExitStack() as stack:
+                try:
+                    layer = stack.enter_context(
+                        tarfile.open(fileobj=stream, mode="r|*")
+                    )
+                except tarfile.ReadError:
+                    continue
+                inspected[item.name] = inspect_layer(layer, stage)
+    if (
+        not isinstance(expected, list)
+        or not expected
+        or set(expected) != inspected.keys()
+    ):
         raise ValueError("Incomplete layer audit")
+    if len(expected) != len(inspected):
+        raise ValueError("Duplicate layer in image manifest")
+    # Apply opaque markers in image order, independent of tar member order.
+    prior_parents = set()
+    for name in expected:
+        opaque, parents = inspected[name]
+        if opaque & prior_parents:
+            raise ValueError("An opaque whiteout hides an earlier browser entry")
+        prior_parents.update(parents)
     print(f"Checked {len(inspected)} layers")
 
 

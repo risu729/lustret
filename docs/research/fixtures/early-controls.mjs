@@ -108,8 +108,8 @@ test("Keep body-reading, forwarding and feature trials separate", () => {
   }
   const forward = records.filter((r) => r.test === "forward");
   assert.equal(forward.length, 52);
-  for (const r of forward.filter((r) => r.mode === "read")) {
-    assert.equal(r.interim === "yes", r.runtime === "local" || r.path === "direct");
+  for (const row of forward.filter((r) => r.mode === "read")) {
+    assert.equal(row.interim === "yes", row.runtime === "local" || row.path === "direct");
   }
   const probe = records.filter((r) => r.test === "probe");
   assert.equal(probe.length, 10);

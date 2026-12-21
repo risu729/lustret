@@ -49,8 +49,8 @@ function checkIsolation() {
       .trim()
       .split("\n")
       .map((line) => {
-        const [, path, type, options] = line.split(" ");
-        return [path, [type, options.split(",")]];
+        const [, path, type, mountOptions] = line.split(" ");
+        return [path, [type, mountOptions.split(",")]];
       }),
   );
   for (const path of ["/tmp", "/work", "/run", "/dev/shm"])
@@ -65,7 +65,7 @@ function checkIsolation() {
     assert(mounts.get(path)[1].includes("ro"));
   const interfaces = networkInterfaces();
   assert.deepEqual(
-    Object.keys(interfaces).sort(),
+    Object.keys(interfaces).toSorted(),
     virtual ? ["fixture0", "fixture1", "lo"] : ["lo"],
   );
   if (virtual) {
@@ -381,7 +381,7 @@ async function altSvcTrial(proxied, disableQUIC) {
     try {
       const page = await browser.newPage();
       const versions = [];
-      for (let n = 0; n < 3; n++) {
+      async function visit(n) {
         const response = await page.goto("https://" + h3 + ":" + port + "/" + n, { timeout: 5000 });
         assert.equal(await response.text(), proxied ? "proxy" : "direct");
         assert.match(response.headers()["alt-svc"], /^h3=/);
@@ -389,6 +389,10 @@ async function altSvcTrial(proxied, disableQUIC) {
           await page.evaluate(() => performance.getEntriesByType("navigation")[0].nextHopProtocol),
         );
         await pause(200);
+      }
+      for (let n = 0; n < 3; n++) {
+        // oxlint-disable-next-line no-await-in-loop -- Each navigation reuses the preceding Alt-Svc response on the same page.
+        await visit(n);
       }
       record(browser, {
         proxied,
@@ -416,11 +420,21 @@ async function altSvcTrial(proxied, disableQUIC) {
 const iterations = batch === "smoke" ? 1 : counts.get(suite);
 for (let i = 0; i < iterations; i++) {
   if (suite === "proxy" || suite === "pilot") {
-    for (const mode of ["normal", "down", "502"]) await proxyTrial(mode);
+    for (const mode of ["normal", "down", "502"]) {
+      // oxlint-disable-next-line no-await-in-loop -- Finish each proxy mode before measuring the next one.
+      await proxyTrial(mode);
+    }
   } else if (suite === "alt-svc") {
-    for (const proxied of [false, true])
-      for (const disabled of [false, true]) await altSvcTrial(proxied, disabled);
+    for (const proxied of [false, true]) {
+      for (const disabled of [false, true]) {
+        // oxlint-disable-next-line no-await-in-loop -- Isolate each browser's UDP observations from other trials.
+        await altSvcTrial(proxied, disabled);
+      }
+    }
   } else {
-    for (const flag of [true, false]) await stunTrial(flag);
+    for (const flag of [true, false]) {
+      // oxlint-disable-next-line no-await-in-loop -- Complete the paired STUN trials in the recorded flag order.
+      await stunTrial(flag);
+    }
   }
 }

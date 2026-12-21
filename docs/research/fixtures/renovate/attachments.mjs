@@ -149,14 +149,13 @@ const targeted = await applyPackageRules({ ...merged, ...lookup });
 assert.equal(targeted.minimumReleaseAge, "0 days");
 assert.equal(targeted.automerge, true);
 assert.equal(targeted.automergeType, "pr");
-for (const change of [
-  { packageName: "risu729/another" },
-  { manager: "github-actions" },
-  { packageFile: "elsewhere.lock" },
-]) {
+async function checkDefaultAge(change) {
   const other = await applyPackageRules({ ...merged, ...lookup, ...change });
   assert.equal(other.minimumReleaseAge, "1 day");
 }
+await checkDefaultAge({ packageName: "risu729/another" });
+await checkDefaultAge({ manager: "github-actions" });
+await checkDefaultAge({ packageFile: "elsewhere.lock" });
 console.log(
   "Shared preset 3.26.1: attachments age 1 day -> 0 days only on selected dependency, file and manager. PR automerge enabled on that match.",
 );

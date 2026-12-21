@@ -44,7 +44,7 @@ test("Cookie scope, other storage and restart across three sets of fresh profile
     "siblingSame",
     "targetEmbedded",
   ];
-  const all = [...broad, "foreignElsewhere", "foreignOnSite", "unrelated"].sort();
+  const all = [...broad, "foreignElsewhere", "foreignOnSite", "unrelated"].toSorted();
   const states = ["cache", "cookie", "db", "local", "page", "session", "sw"];
   for (const run of [1, 2, 3]) {
     const batch = records.filter((r) => r.run === run);
@@ -152,7 +152,7 @@ test("45 calls, 18 verified attachments and five upstream navigation controls", 
         calls.map((row) => row.position),
         [1, 2, 3, 4, 5],
       );
-      assert.deepEqual(calls.map((row) => row.action).sort(), Object.keys(replies).sort());
+      assert.deepEqual(calls.map((row) => row.action).toSorted(), Object.keys(replies).toSorted());
     }
     for (const [action, expected] of Object.entries(replies)) {
       const calls = group.filter((row) => row.action === action);

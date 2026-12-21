@@ -65,7 +65,7 @@ export function verifyPlatform(version, metadata) {
 export function verifyManifest(version, manifest) {
   // Also catch new capability sources such as optional permissions,
   // content scripts, an update URL or an embedded extension key.
-  assert.deepEqual(Object.keys(manifest).sort(), [
+  assert.deepEqual(Object.keys(manifest).toSorted(), [
     "action",
     "background",
     "description",

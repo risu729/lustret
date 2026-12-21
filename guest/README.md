@@ -23,7 +23,8 @@ docker run --rm --network none lustret-browser:test /opt/google/chrome/chrome --
 bash guest/check-image.sh lustret-browser:test
 ```
 
-Use the same image for testing and private use. A clean rebuild checks
+The default user is `guest` (UID 10001). Use the same image for testing
+and private use. A clean rebuild checks
 current package indexes and creates a fresh browse extension ID.
 Do not share the image, any layer containing Chrome or the build cache
 through public artifacts. No account or cloud credential is required.
@@ -64,18 +65,33 @@ through public artifacts. No account or cloud credential is required.
 ## What the checks cover
 
 The image build checks both executable versions without networking.
-[The image check](check-image.sh) inspects the actual local image by ID.
-It scans every saved layer for private key headers and known signing,
-relay and profile paths, including entries deleted by a later layer.
-It stages only regular browser files. Ambiguous replacements, deletion
-markers affecting the selected paths or their ancestors, and symbolic links
-there stop the trial. This avoids running a file hidden by a later layer.
-The check copies the selected files to a temporary directory and uses
-the [shared delivery trial](../docs/research/fixtures/delivery/) in a
-fresh network namespace. The host provides the libraries. Chrome and the
-relay use the image's executables, wrapper, CRX and installation descriptor.
-The test checks first pairing and reconnection after a clean restart.
-Pairing state and the test profile stay on a private temporary filesystem.
+[The image check](check-image.sh) inspects the actual local image by ID. It
+scans every saved layer for private key headers and known signing, relay and
+profile paths, including entries deleted by a later layer. It stages only
+regular browser files. Ambiguous replacements, duplicate layers, explicit
+deletions and symbolic links affecting those files or their ancestors stop the
+trial. A Docker
+[opaque directory marker](https://github.com/opencontainers/image-spec/blob/v1.1.1/layer.md#opaque-whiteout)
+can accompany files added in its own layer. Reject it if it hides an earlier
+browser entry, using manifest order even when the layers arrive out of order.
+This avoids running a file hidden by a later layer. The check copies the
+selected files to a temporary directory and uses the
+[shared delivery trial](../docs/research/fixtures/delivery/) in a fresh network
+namespace. The host provides the libraries. Chrome and the relay use the image's
+executables, wrapper, CRX and installation descriptor. The test checks first
+pairing and reconnection after a clean restart. Pairing state and the test
+profile stay on a private temporary filesystem.
+
+### Hosted image check
+
+On GitHub-hosted Ubuntu 26.04 the nested bubblewrap trial reached Chrome
+but failed to initialize its sandbox. On 24.04 bubblewrap failed to set up
+loopback. The hosted check requests a transient systemd service with a private
+root, network, process tree, IPC and devices. The runner uses sudo only to
+ask the service manager to create the unit. The test runs under the runner
+UID with no capabilities and no new privileges. It checks the mounts and
+loopback isolation before launching Chrome. The local command continues to
+use bubblewrap. Both checks keep Chrome's sandbox enabled.
 
 ### Local verification on 2026-12-21 UTC
 

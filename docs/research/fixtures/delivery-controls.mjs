@@ -17,7 +17,7 @@ function records(name, count) {
 }
 
 function median(rows, key) {
-  const sorted = rows.map((row) => Number(row[key])).sort((a, b) => a - b);
+  const sorted = rows.map((row) => Number(row[key])).toSorted((a, b) => a - b);
   assert(sorted.every((n) => n > 0 && Number.isFinite(n)));
   const middle = Math.floor(sorted.length / 2);
   return (sorted[middle] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2;
