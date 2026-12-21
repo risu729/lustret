@@ -73,7 +73,7 @@ assert.deepEqual(seen, [base + "main/binary-amd64/Packages.gz", base + "InReleas
 const release = data.releases
   .map((x) => x.version)
   .filter((x) => deb.isGreaterThan(x, from))
-  .sort(deb.sortVersions.bind(deb))
+  .toSorted(deb.sortVersions.bind(deb))
   .at(-1);
 assert.equal(release, "159.0.8154.112-1");
 const rules = await applyPackageRules({ ...cfg, packageFile, ...dep, manager: "regex" });

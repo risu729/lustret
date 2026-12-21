@@ -12,7 +12,9 @@ concurrency:
 jobs:
   checks:
     name: CI Check
-    runs-on: ubuntu-26.04
+    # The isolated Chrome trial needs nested user namespaces. On 26.04 the
+    # image built, but Chrome exited before its first protocol response.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read

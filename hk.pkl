@@ -9,6 +9,7 @@ local picked =
       "oxfmt"
       "github-actions"
       "shell"
+      "hadolint"
       "tombi"
       "rumdl"
       "ruff"
@@ -24,5 +25,11 @@ local picked =
   )
 
 steps = (picked) {
+  // These fixtures compile only in their upstream test modules. There is
+  // no local Cargo or Go project for Clippy, cargo-deny or golangci-lint.
+  ["gofmt"] = helpers.builtins().go_fmt
+  ["rustfmt"] = helpers.builtins().rustfmt
+  ["ruff"] = helpers.ruffWith(new helpers.RuffOptions { target = "py311" })
+  ["oxlint"] = helpers.oxlintWith(helpers.workerLint)
   ["rumdl"] = helpers.markdown(helpers.prose, List())
 }

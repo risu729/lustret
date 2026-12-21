@@ -21,6 +21,7 @@ await compare("uri-totp", async ({ prepared, enrollment }) => {
     const parts = [];
     for (let offset = 0; offset < n; offset += step) {
       const selection = step === n ? undefined : { op: "catalog", offset };
+      // oxlint-disable-next-line no-await-in-loop -- Measure one page at a time and close its provider before opening the next.
       const { provider, data } = await openVerified(
         openSnapshot,
         mock.record,
@@ -32,6 +33,7 @@ await compare("uri-totp", async ({ prepared, enrollment }) => {
         for (const [ix, item] of provider.items.entries()) {
           const cipher = data.ciphers[offset + ix];
           assert.equal(cipher.id.toLowerCase(), item.id);
+          // oxlint-disable-next-line no-await-in-loop -- Keep per-item processing serial for the comparison with the baseline.
           const metadata = { ...item, ...(await cipherFieldEvidence(cipher)) };
           parts.push(JSON.stringify(metadata));
           processed++;
@@ -46,7 +48,9 @@ await compare("uri-totp", async ({ prepared, enrollment }) => {
     assert.equal(processed, n);
     r[step === n ? "whole" : "paged"] = { ms, opens, processed };
   }
-  for (const step of order ? [64, n] : [n, 64]) await measure(step);
+  const [first, second] = order ? [64, n] : [n, 64];
+  await measure(first);
+  await measure(second);
   r.metadataMatches = true;
   console.log(JSON.stringify(r));
 });

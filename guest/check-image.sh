@@ -10,7 +10,7 @@ script="$(realpath -e -- "$0")"
 guest="$(dirname -- "${script}")"
 fixtures="${guest}/../docs/research/fixtures/delivery"
 image="$(docker image inspect --format '{{.Id}} {{.Os}} {{.Architecture}} {{.Config.User}}' -- "$1")"
-[[ ${image} =~ ^(sha256:[a-f0-9]{64})\ linux\ amd64\ guest$ ]]
+[[ ${image} =~ ^(sha256:[a-f0-9]{64})\ linux\ amd64\ 10001$ ]]
 id="${BASH_REMATCH[1]}"
 stage="$(mktemp -d)"
 trap 'rm -rf -- "${stage}"' EXIT

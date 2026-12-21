@@ -23,7 +23,8 @@ docker run --rm --network none lustret-browser:test /opt/google/chrome/chrome --
 bash guest/check-image.sh lustret-browser:test
 ```
 
-Use the same image for testing and private use. A clean rebuild checks
+The default user is `guest` (UID 10001). Use the same image for testing
+and private use. A clean rebuild checks
 current package indexes and creates a fresh browse extension ID.
 Do not share the image, any layer containing Chrome or the build cache
 through public artifacts. No account or cloud credential is required.
