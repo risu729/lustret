@@ -44,6 +44,28 @@ the tab. Page execution, an active chat and the site's server-side session are
 separate. Close unneeded tabs and select the correct exit before restoration can
 generate any network requests.
 
+## Temporary profile resumption
+
+On 2026-12-21 UTC the [idle trial](fixtures/idle/) ran Chrome Stable
+159.0.8154.112 with Go 1.27.5, Node 26.15.1, Python 3.13.5 and bubblewrap
+0.12.0. Nine launches yielded six clean closes, one lost input stream
+and two interrupted runs. Three of five staged profile copies became
+available. Expiry and revocation during a save prevented the other two.
+A normal exit preference survived input loss even though the supervisor
+refused to acknowledge a clean close.
+
+At 86,399,999 ms after admission, the same task consumed the saved handle
+and the browser kept a synthetic preference. Another task received a
+fresh profile. At 86,400,000 ms after the new admission, the task could
+no longer resume, even after a database restart and clock rollback.
+
+The controller supplied the time, authorization and inactivity events.
+It copied just the profile in temporary memory after the guest wrapper
+exited. A Cloudflare Container may need to capture the stopped browser
+while the guest manager is still running and publish the handle only
+after guest shutdown. This trial measured neither provider snapshots
+and retention nor the recovery of a login, tab or form.
+
 ## Time to the first useful action
 
 Same child snapshot, new standard-1 guest, restore enabled. Median ms across
