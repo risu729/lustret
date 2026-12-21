@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { constants, createHash, createPublicKey, createVerify } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { limit, packageReceipt } from "./receipt.mjs";
 
 const inspector = fileURLToPath(new URL("./manifest.py", import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -58,18 +59,15 @@ export function verifyManaged({ pin, checksums, zip, crx }) {
   const match = /^risu729\/pateat v(\d{1,5}\.\d{1,5}\.\d{1,5}) ([a-f0-9]{64})\n$/u.exec(pin);
   requireValid(match);
   const [, version, digest] = match;
-  requireValid(
-    version !== "0.0.0" &&
-      version.split(".").every((n) => String(Number(n)) === n && Number(n) <= 65535),
-  );
   requireValid(Buffer.isBuffer(zip) && zip.length > 0);
-  requireValid(Buffer.isBuffer(crx) && crx.length > 0 && crx.length <= 25 * 1024 * 1024);
+  requireValid(Buffer.isBuffer(crx) && crx.length > 0 && crx.length <= limit);
   const snapshot = Buffer.from(crx);
   requireValid(sha256(snapshot) === digest);
   const ordinary = `${sha256(zip)}  pateat-${version}-chrome.zip\n`;
   const managed = `${digest}  pateat-${version}-managed.crx\n`;
   requireValid(checksums === ordinary + managed || checksums === managed + ordinary);
   const { archive, id } = signedArchive(snapshot);
+  const receipt = packageReceipt({ version, id, sha256: digest, size: snapshot.length });
   execFileSync("/usr/bin/python3", ["-I", "-B", "-S", inspector, version], {
     env: {},
     input: archive,
@@ -77,5 +75,5 @@ export function verifyManaged({ pin, checksums, zip, crx }) {
     timeout: 10_000,
     killSignal: "SIGKILL",
   });
-  return Object.freeze({ version, id, sha256: digest });
+  return receipt;
 }

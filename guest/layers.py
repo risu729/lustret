@@ -22,6 +22,10 @@ STATE = {
 
 BROWSER = (PurePosixPath("opt/google/chrome"), PurePosixPath("opt/lustret"))
 WRAPPER = PurePosixPath("usr/local/bin/browse")
+MANAGED = (
+    PurePosixPath("usr/share/google-chrome/extensions"),
+    PurePosixPath("var/lib/lustret/pateat"),
+)
 
 
 def selected(path):
@@ -76,6 +80,11 @@ def inspect_layer(layer, stage):
         path = PurePosixPath(entry.name)
         if path.is_absolute() or ".." in path.parts:
             raise ValueError("Unsafe image path")
+        # A release belongs to the launch. Even an earlier layer must
+        # contain only the empty installation directories.
+        for root in MANAGED:
+            if path.is_relative_to(root) and (path != root or not entry.isdir()):
+                raise ValueError("A layer contains managed extension state")
         if path.name in STATE or path.is_relative_to(
             "home/guest/.config/google-chrome"
         ):

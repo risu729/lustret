@@ -149,6 +149,73 @@ and unpacking roughly 211 MiB into 6,450 files. The workload and source
 differ. Measure the asset binding, guest placement, cold path, local
 verification and Chrome activation before comparing startup times.
 
+### Local asset and cancellation checks
+
+On 2026-12-21 UTC we ran the [transfer](../../runtime/managed-package.mjs)
+on Linux with Node 26.15.1, Miniflare 5.20261216.0 and two versions of
+workerd. Serve a synthetic binary at `/pateat-managed.crx` through an
+`ASSETS` binding with the Worker first. Reject direct requests there.
+Use a test guest with a writable stream that checks every chunk, counts
+closes and reports a chosen exit status. Compare the digest independently.
+
+| workerd | Compatibility date | Bytes | Writes | Result |
+| --- | --- | ---: | ---: | --- |
+| 1.20261216.1 | 2026-12-15 | 1,048,793 | 257 | Exact, one EOF |
+| 1.20261217.1 | 2026-12-17 | 1,048,793 | 257 | Exact, one EOF |
+| 1.20261217.1 | 2026-12-17 | 26,214,400 | 6,400 | Exact, one EOF |
+
+Both dates worked without additional flags. Responses omitted
+`Content-Length` and `Content-Encoding`. A local hit skipped the binding.
+A missing asset returned 404 and never started installation. Short and
+long bodies, a rejected write and a failed guest all blocked startup.
+All 15 direct requests returned 404. There were no external requests.
+This used a real local binding and a simulated exec channel. It does
+not measure a production upload limit, guest transfer speed or placement.
+
+The initial [Node test](../../runtime/managed-package.test.mjs) for
+lease loss during the final write exposed a race. After cancellation,
+resolving the write could still close stdin normally. The sender now
+checks for cancellation before each write and immediately before close.
+Interrupting either the first or last write in workerd produced no normal
+EOF and released the locks. A guest might already have received bytes
+or even completed an install when authorization ends. Discard it.
+
+### Chrome and the two installation directories
+
+On 2026-12-21 UTC we used the pinned Chrome Stable on Linux with a
+disposable profile, fresh keys and three synthetic MV3 extensions. Keep
+A in `/opt/google/chrome/extensions`. Put B1 in
+`/usr/share/google-chrome/extensions`, restart, replace B1 with B2,
+restart and then remove B2. Each of two independent runs returned
+A and B1 twice, A and B2 twice, then A alone. All ten launches closed
+cleanly. We verified the expected worker markers, IDs and versions in
+18 replies. The other 12 probes returned no valid reply, even when the
+old file remained on disk. A missing reply after startup cannot rule out
+earlier execution of withdrawn code.
+
+Repeat with the [guest installer](../../guest/supervisor/cmd/pateat/main.go)
+compiled offline with Go 1.27.5. Generate the two managed CRXs with
+different signing keys and compare each worker's reply with its ID,
+version and a fresh challenge. The first probe budget of seven seconds
+from launch missed A under load even though both install events arrived.
+Wait for both events before beginning active probes. The first event wait
+reached 11.99 seconds in the final run. These timings are specific to a
+contended, single-CPU fixture.
+
+All five launches then closed cleanly. Initial install, replacement and
+a simulated approved rollback returned 3, 0 and 0 for check, install
+and recheck. Two unchanged restarts needed only the first check, which
+returned 0. A stayed in place. B1 answered on launches one, two and five.
+B2 answered on three and four. The installer refused a collision with A,
+truncation, changed bytes, trailing data, an extra temporary hard link
+and a missing package. No refused case launched Chrome.
+
+The test mapped one unprivileged host user into separate user namespaces.
+The installer ran as 10002 and Chrome as 10001 with read-only mounts for
+the managed files. Both had zero effective capabilities and
+`NoNewPrivs=1`. Verify the real container separately. These synthetic
+extensions held no grants and had no access to a vault.
+
 ## Catalog cost
 
 At the

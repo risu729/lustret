@@ -6,7 +6,40 @@ relay, the matching local Chrome extension and the TigrisFS binary.
 The [process supervisor](supervisor/main.go) can start and close one
 browser. The image has no automatic session entrypoint. Relay coordination,
 filesystem mounts, profile restoration, managed sign-in and deployment
-still require integration.
+still require integration. The managed CRX is supplied at launch.
+
+## Installing managed Pateat
+
+The [private controller](../runtime/managed-package.mjs) invokes
+[`/opt/lustret/pateat`](supervisor/cmd/pateat/main.go) as UID and GID
+10002 while Chrome is stopped. Under an exclusive launch lease it passes
+`check` or `install`, the version, extension ID, SHA-256 and byte count
+from the [verified release](../managed/README.md). These arguments
+cannot select a directory, URL or command.
+
+- The image supplies browse in `/opt/google/chrome/extensions`. The
+  installer owns `/usr/share/google-chrome/extensions` and
+  `/var/lib/lustret/pateat`. Neither belongs in the saved browser profile.
+  The build tests access as the guest and installer, exercises both
+  commands with one dummy byte and removes that pair in the same step.
+  The [layer check](layers.py) rejects leftover files in either directory,
+  even when a later layer removes them.
+- `check` returns 0 for the exact pair, 3 for empty directories or a
+  consistent other release with a different ID, version and digest.
+  Treat any other result as a launch failure. Each release uses its own
+  key. Only the controller can authorize a rollback.
+- `install` locks the descriptor directory, checks the prior state again
+  and reads stdin. It stages the checked bytes and the descriptor before
+  publishing either file, removes the previous pair and verifies the
+  result. Publication spans two directories. A crash can leave a partial
+  installation. Discard that guest without trying to repair it in place.
+
+The two UIDs let the image check normal Linux file permissions. The
+[Container exec API](https://developers.cloudflare.com/containers/api/durable-object-container/#exec)
+documents root capabilities even for other UIDs under Durable Object
+scheduling. Treat the whole guest as trusted. Verify the
+[runtime restrictions](../docs/research/lustret.md#isolation-and-recovery)
+before allowing any managed startup grant.
 
 ## Starting and closing Chrome
 

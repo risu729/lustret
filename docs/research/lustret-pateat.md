@@ -197,6 +197,14 @@ and checks completion before starting Chrome. Recheck cached bytes on each
 launch. Keep running guests pinned. A Pateat-only update leaves the guest
 image digest alone.
 
+The [private launch helper](../../runtime/managed-package.mjs) and
+[installer](../../guest/README.md#installing-managed-pateat) now implement the
+local check and bounded transfer. The
+[trials](delivery-controls.md#getting-the-managed-crx-to-the-guest) separate
+browser behavior from the delivery mechanism. They leave the release source,
+production bindings, process restrictions and authorization of the running
+extension to the integration stage.
+
 Install the CRX locally through
 [Linux external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions#linux).
 Update the external version and remove the old ID's installation record before
