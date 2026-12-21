@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# A unified diff prefixes indented Go context with a single space.
+docs/research/fixtures/tigrisfs/no-100-continue.patch whitespace=-space-before-tab

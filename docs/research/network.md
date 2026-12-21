@@ -1,0 +1,124 @@
+# Browser egress and relay placement
+
+Cloudflare Containers tests, 2026-12-14 and 15 JST. These tests used controlled
+destinations. The results apply to the tested transports and deployment.
+End-user IP addresses, routes, credentials and logs are excluded.
+
+## Which traffic reached the handler?
+
+On Linux standard-1, register
+[outbound handlers](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
+for HTTP and HTTPS. Independently vary direct Internet availability. For each
+family, compare a hostname and a previously resolved address. Verify the
+protocol and exit at the receiving end. The probes used TCP DNS for example.com,
+STUN over UDP and python3-aioquic 1.2.0 with an owned HTTP/3 endpoint.
+
+| Configuration | HTTPS over TCP | TCP DNS | STUN | HTTP/3 |
+| --- | --- | --- | --- | --- |
+| Direct, Internet enabled | Direct IPv4 and IPv6 | Both answered | Both answered | Both 200 |
+| HTTP and HTTPS intercepted, Internet enabled | Worker | Both answered | Both direct | Both direct |
+| Same interception, Internet disabled | Worker | Both failed | Both failed | Both failed |
+| Restricted CONNECT relay, Internet disabled | Explicitly proxied request succeeded, direct failed | Both failed | Both failed | Both failed |
+
+A synthetic DNS response can coexist with a blocked connection. Test the
+destination. A forced Chrome QUIC attempt failed even in the direct control, so
+the QUIC conclusion comes from the independent client. A successful HTTP handler
+alone cannot establish a complete egress restriction.
+
+### HTTPS interception and CONNECT
+
+The intercepted HTTPS test terminated TLS. A client without the test CA rejected
+the certificate. With the test CA in a disposable Chrome trust store, an owned
+endpoint could observe scheme, host, method, path, query, a synthetic header,
+body length and cookie presence. Chrome WSS and Node WS received
+acknowledgements. A request log cannot reconstruct tab selection, cached
+navigation, SPA transitions or MCP failures. Keep timing and coarse outcome
+counters at the relevant layer. Never retain headers, cookies, query values or
+bodies in routine traces.
+
+An HTTP proxy's successful CONNECT response establishes a TCP tunnel. The
+browser then negotiates TLS with the site. The test used a dedicated WebSocket
+to carry that tunnel to a Worker and
+[Workers VPC](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/).
+The TCP binding did not start site TLS. Ordinary HTTP needs separate handling.
+Bound the permitted destinations, internal address access, outstanding bytes,
+deadlines and cancellation on both ends.
+
+### Interpreting WARP and virtual network choices
+
+A selected virtual network, a DNS answer, a successful tunnel status and the
+exit visible to an origin are four different observations.
+
+- In a Linux container, WARP registration and network selection could be read
+  back. The connection action returned success but status stayed disconnected,
+  with packet filter application errors. Trace indicated neither WARP nor
+  Gateway, and UDP traffic remained direct. Proxy mode was unavailable for that
+  account type. This is a failed trial on one setup.
+- With a virtual network carrying an IPv4 default route, an IPv4 echo matched
+  the explicit tunnel. An IPv6-only target still used the default Cloudflare
+  IPv6 exit. The explicit tunnel returned destination unavailable. For a
+  required exit, fail closed if the tunnel is unavailable. Forcing the guest to
+  IPv4 cannot control a later hostname lookup by the Worker.
+- A temporary hostname route was tested before creation, during propagation,
+  once active and after removal. With the hostname intact, both a default
+  network binding and an explicit default virtual network matched the tunnel for
+  HTTPS fetch and HTTP over TCP once active. Both reverted after removal. Fresh
+  requests initially retained the prior path in both transitions. The explicit
+  tunnel served as the stable control. This says nothing about unrelated
+  hostnames.
+- A client-side Split Tunnel exclusion selects the device's local path. An
+  in-tunnel deny policy has a different effect. Check the routes and Access
+  targets for every virtual network. One private host needed an explicit target
+  on the second network even though the default route already reached its
+  network. Verify disjoint CIDR exclusions by testing the addresses just inside
+  and outside every boundary. A gap in an exclusion list can send an unrelated
+  range toward the network's default route.
+
+## Public WSS versus intercepted WS
+
+In each configuration, alternate two routes to the same handler, authorization
+and destination. Four batches of six pairs, dropping the first pair per batch,
+left 20 pairs. Each socket carried a fresh site TLS connection, a 64-byte
+response and then 1 MiB over the same connection. Median ms, public →
+intercepted. Columns are cumulative except the 1 MiB increment. Different
+deployments used different images and placements.
+
+| Policy and exit | Open | TLS | 64 B | Next 1 MiB | Total | Intercept faster overall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| default, tunnel | 40 → 11.2 | 808.95 → 746.5 | 1120.7 → 1111.15 | 998.5 → 963.75 | 2101.85 → 1981 | 15/20 |
+| durable_object, tunnel | 20.45 → 10.75 | 367.3 → 345.1 | 465.2 → 492.7 | 375.6 → 366.85 | 842.15 → 885.2 | 9/20 |
+| durable_object, network | 33.35 → 11.65 | 87.05 → 87.5 | 125.7 → 103.05 | 143.8 → 68.7 | 288.5 → 184.7 | 15/20 |
+
+Echo-only controls gave 87.6 → 11.5 ms open and 14.45 → 12.4 ms for ten small
+round trips on default. For durable_object the corresponding pairs were 60.15 →
+8.75 and 11.8 → 20.05. The upgrade consistently improved. Full site latency
+could increase.
+
+A separate default/basic Node 22 Alpine trial with direct Internet disabled
+completed a socket upgrade, 1 MiB echo, then a TLS transfer through the
+restricted relay. An initial instance assignment error and one timeout preceded
+success. These are API experiments. See
+[kogane transport](https://github.com/risu729/kogane/issues/1976) for the actual
+collectors.
+
+## Scheduling is a separate migration
+
+Compare
+[scheduling policies](https://developers.cloudflare.com/containers/guides/migrate-to-durable-object-scheduling-policy/)
+separately from the relay. Account for a new application, Durable Object class
+and namespace. Check instance size, placement and concurrency caps
+independently. A
+[location hint](https://developers.cloudflare.com/durable-objects/reference/data-location/)
+on first resolution does not move an existing object or constrain
+[container placement](https://developers.cloudflare.com/containers/concepts/placement/).
+Record the actual location if available and mark missing data unknown. Ingress
+colo is a different observation.
+
+A stable ID can serialize work. Unique run IDs require a separate shared
+admission limit. For multiple deadlines store the pending events and arm the
+earliest [alarm](https://developers.cloudflare.com/durable-objects/api/alarms/).
+One object has one alarm slot. The handler must persist its next deadline and
+tolerate repeat delivery. Do not replace a pending alarm on every constructor
+call. Recheck pending work after external I/O. Waking the object cannot restore
+an in-memory browser. See
+[the scheduling discussion](https://github.com/risu729/kogane/issues/1977).

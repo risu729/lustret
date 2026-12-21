@@ -1,0 +1,61 @@
+series,trial,mode,step,version,evidence,observed,ms
+initial,1,passive,install,1.0.0,install_1.0.0,1.0.0,2013
+initial,1,passive,upgrade,,,1.0.0,5378
+initial,1,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,480
+initial,2,passive,install,1.0.0,install_1.0.0,1.0.0,2036
+initial,2,passive,upgrade,,,1.0.0,5159
+initial,2,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,429
+initial,3,passive,install,1.0.0,install_1.0.0,1.0.0,1761
+initial,3,passive,upgrade,,,1.0.0,5352
+initial,3,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,494
+initial,4,passive,install,1.0.0,install_1.0.0,1.0.0,2097
+initial,4,passive,upgrade,,,1.0.0,5270
+initial,4,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,457
+initial,5,passive,install,1.0.0,install_1.0.0,1.0.0,1925
+initial,5,passive,upgrade,,,1.0.0,5743
+initial,5,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,524
+initial,1,reload,install,1.0.0,install_1.0.0,1.0.0,1946
+initial,1,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,1.0.0 2.0.0,751
+initial,1,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,364
+initial,2,reload,install,1.0.0,install_1.0.0,1.0.0,1857
+initial,2,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,637
+initial,2,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,425
+initial,3,reload,install,1.0.0,install_1.0.0,1.0.0,1829
+initial,3,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,647
+initial,3,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,391
+initial,4,reload,install,1.0.0,install_1.0.0,1.0.0,1916
+initial,4,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,669
+initial,4,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,353
+initial,5,reload,install,1.0.0,install_1.0.0,1.0.0,1980
+initial,5,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,1.0.0 2.0.0,652
+initial,5,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,379
+repeat,1,passive,install,1.0.0,install_1.0.0,1.0.0,1889
+repeat,1,passive,upgrade,,,1.0.0,5292
+repeat,1,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,437
+repeat,2,passive,install,1.0.0,install_1.0.0,1.0.0,2169
+repeat,2,passive,upgrade,,,1.0.0,5666
+repeat,2,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,484
+repeat,3,passive,install,1.0.0,install_1.0.0,1.0.0,1859
+repeat,3,passive,upgrade,,,1.0.0,5319
+repeat,3,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,462
+repeat,4,passive,install,1.0.0,install_1.0.0,1.0.0,1958
+repeat,4,passive,upgrade,,,1.0.0,5374
+repeat,4,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,413
+repeat,5,passive,install,1.0.0,install_1.0.0,1.0.0,1849
+repeat,5,passive,upgrade,,,1.0.0,5287
+repeat,5,passive,restart,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,382
+repeat,1,reload,install,1.0.0,install_1.0.0,1.0.0,2011
+repeat,1,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,1.0.0 2.0.0,635
+repeat,1,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,334
+repeat,2,reload,install,1.0.0,install_1.0.0,1.0.0,1882
+repeat,2,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,1.0.0 2.0.0,665
+repeat,2,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,441
+repeat,3,reload,install,1.0.0,install_1.0.0,1.0.0,1942
+repeat,3,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,607
+repeat,3,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,339
+repeat,4,reload,install,1.0.0,install_1.0.0,1.0.0,1829
+repeat,4,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,1327
+repeat,4,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,359
+repeat,5,reload,install,1.0.0,install_1.0.0,1.0.0,1755
+repeat,5,reload,upgrade,2.0.0,install_1.0.0 startup_1.0.0 update_2.0.0,2.0.0,684
+repeat,5,reload,restart,2.0.0,install_1.0.0 startup_1.0.0 startup_2.0.0 update_2.0.0,2.0.0,534

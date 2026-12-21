@@ -1,0 +1,58 @@
+run,method,scope,seeded,after,restart
+1,control,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated
+1,cookies,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated
+1,all,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated
+1,extension,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite unrelated,foreignElsewhere foreignOnSite unrelated
+1,control,site,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,control,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,control,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,cdp-cookies,site,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+1,cdp-cookies,otherPort,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+1,cdp-cookies,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,cdp-site,site,cache cookie db local page session sw,cookie page,cookie
+1,cdp-site,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,cdp-site,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,extension-cookies,site,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+1,extension-cookies,otherPort,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+1,extension-cookies,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,extension-site,site,cache cookie db local page session sw,cookie page,cookie
+1,extension-site,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+1,extension-site,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,control,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated
+2,cookies,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated
+2,all,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated
+2,extension,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite unrelated,foreignElsewhere foreignOnSite unrelated
+2,control,site,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,control,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,control,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,cdp-cookies,site,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+2,cdp-cookies,otherPort,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+2,cdp-cookies,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,cdp-site,site,cache cookie db local page session sw,cookie page,cookie
+2,cdp-site,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,cdp-site,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,extension-cookies,site,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+2,extension-cookies,otherPort,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+2,extension-cookies,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,extension-site,site,cache cookie db local page session sw,cookie page,cookie
+2,extension-site,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+2,extension-site,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,control,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated
+3,cookies,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated
+3,all,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget targetDomain targetEmbedded unrelated
+3,extension,cookies,foreignElsewhere foreignOnSite parent shared sharedSame sibling siblingSame subtarget target targetDomain targetEmbedded targetHttpOnly targetPath targetSame unrelated,foreignElsewhere foreignOnSite unrelated,foreignElsewhere foreignOnSite unrelated
+3,control,site,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,control,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,control,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,cdp-cookies,site,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+3,cdp-cookies,otherPort,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+3,cdp-cookies,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,cdp-site,site,cache cookie db local page session sw,cookie page,cookie
+3,cdp-site,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,cdp-site,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,extension-cookies,site,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+3,extension-cookies,otherPort,cache cookie db local page session sw,cache db local page session sw,cache db local sw
+3,extension-cookies,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,extension-site,site,cache cookie db local page session sw,cookie page,cookie
+3,extension-site,otherPort,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw
+3,extension-site,otherHost,cache cookie db local page session sw,cache cookie db local page session sw,cache cookie db local sw

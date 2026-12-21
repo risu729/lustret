@@ -7,4 +7,11 @@ through [Pateat](https://github.com/risu729/pateat).
 Development starts with isolated browser experiments and synthetic data.
 There is no deployed service yet.
 
-Original work is available under the [MIT License](LICENSE).
+The [design review](docs/research/lustret.md) distinguishes initial targets
+from proposals. See the [measurements and reproduction code](docs/research/)
+for the underlying trials.
+
+Original work is available under the [MIT License](LICENSE). The TigrisFS patch
+includes
+[third-party code and notices](docs/research/fixtures/tigrisfs/).
+Browser binaries and extension packages are not distributed here.

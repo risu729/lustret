@@ -1,0 +1,275 @@
+# Lustret browser service design review
+
+December 21, 2026 JST. This is a design review for
+[Lustret](https://github.com/risu729/lustret). The project has no deployed
+browser service at this checkpoint. The interfaces below are candidates.
+[Browser measurements](./) cover individual components.
+
+## Scope
+
+Run Linux Chrome Stable on demand in Cloudflare Containers. A fixed image
+provides a reproducible base. Keep Chrome alive between calls in a task.
+A compatible Container snapshot can cache a named profile. An incompatible
+profile starts a new generation under the same name. The selected file system
+is FUSE with a pinned TigrisFS fix. See [file transfer](lustret-files.md)
+for the parts that still need an end-to-end test.
+
+A caller authorized to use the browser may reuse a known profile name across
+conversations, clients and jobs for the same owner. Only one task at a time
+can use it. Tasks retain separate tabs, files and execution state. A fresh
+unnamed profile is available for one task. Pateat applies its existing login
+settings to both kinds. No extra per-site or per-job allowlist is planned.
+Normal pages stay visible during login. When an action requires a person,
+return the reason and stop. Passing the live screen to a person is later work.
+
+[Managed Pateat](lustret-pateat.md) owns login. The browser API has no vault
+tools, enrollment operations or arbitrary vault RPC. Browser development,
+including synthetic login tests, can proceed independently of Recludat MCP.
+
+A new generation may need a fresh sign-in. Let Pateat follow its ordinary
+login policy, including supported MFA. Respect client and service rules and
+stop when owner interaction is required. A successful login never authorizes
+an unrelated submission or purchase.
+
+## Candidate boundaries
+
+| Component | Responsibility | Keep outside this component |
+| --- | --- | --- |
+| Access and the MCP Portal | Authorize the owner and select the upstream server | Browser state, credentials for visited sites |
+| HTTPS Worker | Discover tools and forward bounded browser requests | Raw storage, guest administration, VPC access and vault bindings |
+| Private runtime | Own the task, exclusive profile lease, lifecycle, execution and transfer records | Public routes, caller-supplied shell commands, arbitrary service bindings |
+| Container | Chrome, the browse extension and relay, managed Pateat and task mounts | Durable provider keys, account-wide credentials, other tasks' files |
+| Private adapters | Handle one purpose per interface, such as delivering a run grant or committing a transfer | General HTTP forwarding to privileged services |
+
+The split describes authority. It does not prescribe a separate Worker or
+Durable Object for each row. A public Worker compromise could still operate a
+logged-in browser. Limit what each private handler accepts, bound resource use,
+and provide a way to stop current runs and invalidate old handles outside
+the guest. Keep private routes, preview URLs and development subdomains off.
+
+Use the existing owner Access policy and managed OAuth. Validate the
+[signed assertion](https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/)
+at the Worker, including issuer, audience, expiry and owner subject. Check the
+[actual callback](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#upstream-oauth-callback-urls)
+before registration. Test upstream authorization, tool visibility, client
+grants and effective calls independently. A shared upstream owner credential
+does not identify a conversation, prove the request came through the Portal
+or distinguish someone who acquired another task's session reference. Test
+anonymous access outside any device or browser sign-in. See the
+[Portal experiments](https://github.com/risu729/handbook/blob/main/research/mcp/portal.md).
+
+## One external transport
+
+Target
+[MCP 2026-07-28 over Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+at `/mcp`. There is no requirement for an externally exposed stdio service or an
+older protocol version. Verify discovery, method and tool headers, metadata,
+origin, caching and cancellation on both sides of the actual Portal before
+claiming compatibility. If an intermediary requires a different version, record
+the failing exchange with synthetic data and revisit that boundary. Keep
+discovery and tool listing independent of Chrome startup, profile access and
+login. A stateless HTTP handler can use durable task state.
+
+The [timing study](runtime.md) used a short-lived browse CLI communicating over
+standard input and output **inside the guest**. This is one possible
+implementation of a local call. It does not determine the wire protocol for
+Lustret clients. To avoid MCP stdio inside the guest too, evaluate a private
+adapter for
+[the relay's local HTTP API](https://github.com/anomalyco/browse/blob/03878e2156992152473bb5ad8886de7d7aabb35c/rust/crates/browse-relay/src/serve.rs#L499-L568).
+It must pair and authenticate, allow only fixed operations, route cancellation
+to the same call, handle output limits and keep the relay inaccessible to pages.
+Compare it with the CLI. A custom persistent adapter saved about 5 ms for one
+tiny warm call. The v0.4.0 measurement does not establish the behavior of
+[v0.5.1](https://github.com/anomalyco/browse/releases/tag/v0.5.1), which
+[changed its script engine](https://github.com/anomalyco/browse/blob/v0.5.1/rust/crates/browse-script/src/lib.rs).
+If using the CLI, fix the binary, arguments, working directory and environment.
+Pass JSON on stdin, drain both outputs with bounds, match request IDs, keep
+stdin open for the response and check process termination.
+
+The
+[Portal](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/)
+negotiates its upstream and downstream versions independently. For the
+[Agents handler](https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/#compatibility-with-legacy-clients),
+test `legacy: "reject"` and explicitly validate the requested version. Compare
+`MCP-Protocol-Version`, `Mcp-Method` and applicable `Mcp-Name` with the
+[request body and metadata](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/5f5440bb26a62e2cf3440b92da5a667efa03b267/docs/specification/2026-07-28/basic/transports/streamable-http.mdx#L253-L295).
+Serve `server/discover` and `tools/list` with suitable cache scope and TTL. Do
+not require a prior discovery call. Exercise cancellation by disconnecting the
+response stream and ensure old initialization requests are rejected.
+
+In a separate in-memory test with Node 24.22.3 and
+`@modelcontextprotocol/server` 2.6.0, the handler accepted 2026-07-28 only.
+Legacy initialization and missing or mismatched method, tool name or version did
+not invoke the tool. Watching after return misclassified 9/9 successful SSE,
+auto and JSON calls as cancelled. Removing the listener on completion reduced
+that to 0/9. The active handler detected 12/12 request aborts and SSE read
+cancellations. See
+[the cancellation study](https://github.com/risu729/handbook/blob/main/research/mcp/cancellation.md).
+Verify propagation through the actual Portal, Worker, Durable Object and guest
+separately.
+
+## What a caller needs
+
+| Proposed call | Expected behavior |
+| --- | --- |
+| `open_session` | Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
+| `execute` | Accept a task, operation ID, script and optional tab. Choose the profile and route on first use. Return bounded results, tab handles, artifacts and the next operation ID. |
+| `status` | Recover progress, outcome and next usable ID without extending the lease or starting a guest. |
+| `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
+| `keep_open`, `close_session` | Request a bounded extension or drain and save asynchronously. |
+| `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |
+
+These are candidate operations. Whether an unnamed task can resume after an
+idle stop and whether completed files survive closing a task remain open.
+The public tool count, a separate site-state
+reset operation and the mechanism for confirming one are open. Always include
+a short text result. Pair screenshots with the tab, viewport and scale.
+Recheck the frame and document after navigation or layout changes. Cover
+popups, nested cross-origin frames, DOM and accessibility views, canvas
+and coordinate input. Prefer events and observable conditions for waiting.
+
+Authenticate before resolving any handle. Issue unpredictable task and
+operation IDs. Bind each operation to its normalized input and task. A retry
+of the same ID with matching arguments can fetch status. Reject different
+arguments or expired IDs. Persist acceptance and the next ID together,
+then record dispatch before calling the guest. Avoid storing raw scripts
+and responses to implement replay. Associate tabs with the current run and
+files with the task. Avoid global listing of other tasks.
+
+A ledger and a site submission cannot commit atomically. If a client times
+out or disconnects, check the operation. The site may have accepted it even
+if the CLI stopped. Keep an unresolved outcome visible after cancellation,
+a new operation ID, a session restart or a profile restore. Require evidence
+from the destination before retrying. Apply the same rule to delayed
+background work. New scripts or another profile can still repeat an action.
+Neither script inspection nor a successful login establishes authorization
+to submit, delete, spend or publish. Recheck the target and the owner's
+scope before consequential actions.
+
+Compare the
+[cancellation results](https://github.com/risu729/handbook/blob/main/research/mcp/cancellation.md)
+with the target transport. Reserve time for the response within the
+[Portal's request limit](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#known-limitations).
+The portal ceiling was 60 seconds at the time of the study. A 45-second response
+budget is a test candidate. Keep long transfers and profile saves independently
+observable. Reconcile lost completion messages using durable state and a bounded
+deadline. Killing the client or returning from a Worker request cannot prove
+guest shutdown.
+
+## Isolation and recovery
+
+The
+[Container exec API](https://developers.cloudflare.com/containers/api/durable-object-container/#exec)
+can grant substantial Linux capabilities even when a user is specified. Check
+supplementary groups, capabilities, `NoNewPrivs`, actual access to file
+descriptors and mounts and the renderer sandbox for each process role. Run
+Chrome as a non-root user with a dedicated data directory. The earlier
+[timing environment](runtime.md) and [sandbox observations](persistence.md)
+establish different facts. Treat the guest as one trust boundary.
+
+The
+[browse tool selector](https://github.com/anomalyco/browse/blob/v0.5.1/README.md#tools)
+limits advertised tools. Inspect what scripts can actually reach, including the
+[debugger's child targets](https://developer.chrome.com/docs/extensions/reference/api/debugger),
+network events, console, recording, temporary files and page scripts. Exercise
+redirects, extension contexts, service workers, guest loopback and private
+pipes. A regular expression over script text cannot enforce isolation. Do not
+expose raw CDP, a shell, unrestricted files, privileged tabs, relay
+configuration or other extensions. Ordinary pages can still observe typed values
+and make authenticated requests. Review
+[browse's security assumptions](https://github.com/anomalyco/browse/blob/v0.5.1/README.md#security).
+
+Choose one lease authority per owner and logical profile. Keep routing,
+image and caller out of the lock key. Separate temporary and named profiles.
+Acquire a fresh run generation before external I/O and check ownership after
+each asynchronous step. Serialize execution while allowing status and cancel.
+Reject competing tasks while starting, draining, saving or stopping. After
+restart, reconcile the lease with the live guest. If shutdown cannot be
+verified, quarantine that run. When using a Durable Object, account for
+[one alarm per object](https://developers.cloudflare.com/durable-objects/api/alarms/),
+duplicate delivery, retries and the Container inactivity deadline.
+
+1. Restore a compatible snapshot or open a clean generation. Check versions,
+   authorization, settings and revocation before enabling site traffic.
+   Invalidate the previous automatic restore pointer before allowing changes.
+   A crash after logout must never resurrect the earlier signed-in state.
+2. Close tasks to new calls and resolve outstanding transfers. Retire run
+   credentials, close tabs, quit Chrome cleanly, stop the relay and unmount task
+   storage. Keep run and transfer credentials, provider keys, control state,
+   recordings and task files outside the writable root filesystem from startup.
+   Treat persisted site sessions as sensitive profile data. Inspect history,
+   crash artifacts and pending background submissions before reuse.
+3. Save the stopped browser's disk state while the guest manager is still
+   alive. Commit only the current owner's verified generation. Release the
+   lease after stopping the guest. Reject late saves and stale callbacks.
+   [Snapshot chains](storage.md) can retain parent dependencies. Benchmark
+   a fresh baseline before changing images or retiring long chains.
+
+Distinguish closing a task, clearing a site's data, resetting the whole profile,
+denying restore and revoking the session on the remote site. Cookies are only
+one part of a site's login state. Account for origin and partitioned storage,
+IndexedDB, CacheStorage, service workers, pending sync, open documents,
+in-memory tokens and Pateat automatically signing in again. Stop relevant
+network and login activity before a reset. Specify effects on siblings, other
+profiles and shared jobs, then test recovery after restart. Check the initial
+copy of session storage from an opener separately from tab restoration. Include
+HTTP caches, site permissions, extension state and a late response setting a
+cookie. [Initial tests](local-controls.md) and
+[later controls](browser-controls.md) found different cookie deletion scopes and
+surviving storage classes. Neither a dedicated cleanup extension nor a separate
+deletion service is an accepted requirement. Compare a bounded browser operation
+and a clean profile with the desired scope before adding either. For a
+selected-origin operation, show the actual registrable domain including private
+suffixes, its ASCII and Unicode forms, affected sibling sites and storage
+classes. Reject an empty target, a public suffix or an uncertain scope. Never
+broaden a failed deletion silently.
+
+Keep authorization to restore outside the snapshot. Separate the time access
+ends from the time stored bytes disappear. Check platform
+[retention](https://developers.cloudflare.com/containers/platform/limits/)
+and
+[snapshot lifecycle](https://developers.cloudflare.com/containers/guides/snapshots/).
+If normal expiry meets the requirement, measure that path first. A requirement
+for prompt physical erasure would need a supported deletion operation, evidence
+of completion and separate authority review.
+
+## Verification and later work
+
+Start with synthetic local operations. Then verify the fixed guest, Linux
+permissions, signed extension lifecycle, recovery and
+[egress and transfers](lustret-files.md). Test
+[managed login](lustret-pateat.md) and actual Portal clients separately. Measure
+cold starts, latency under contention, interruptions and bytes per task. Compare
+coverage for interactive and scheduled clients. Test rollback, revocation and
+log retention before considering a limited account trial. Use synthetic markers
+to check Worker logs, relay output, exceptions, crash data, traces, Gateway,
+client transcripts, snapshots and CI artifacts. Exclude secrets, full URLs,
+request bodies, page data, screenshots and file names from routine logs. An
+application retention setting does not control clients.
+
+Track live human takeover and possible concurrent use of the same profile
+as separate follow-ups. Keep acceptance of ordinary downloads, compatibility
+with Pateat, automatic updates, exit isolation, cancellation and recovery
+in the initial design review. A tool that is still missing an acceptance
+test should not be marked complete.
+
+### Load and cost checks
+
+Measure actual active seconds, vCPU-seconds, bytes, storage lifetime and cleanup
+backlog. For one
+[standard-1 Container](https://developers.cloudflare.com/containers/platform/pricing/)
+with 4 GiB memory, 8 GB disk and up to 0.5 vCPU, the December 2026 example rates
+give `3600 × (4 × 0.0000025 + 8 × 0.00000007 + used_vCPU × 0.000020)` USD per
+active hour. That is about
+0.038–0.074 USD before included usage. Twenty five-minute tasks per day for
+30 days would total 50 hours and cost 1.90–3.70 USD
+at those rates. This excludes the base plan, Workers, Durable Objects, logs,
+egress including traffic to storage,
+[R2](https://developers.cloudflare.com/r2/pricing/) and any change to snapshot
+pricing. Verify the
+[announced R2 change](https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/)
+and current limits before budgeting. Placement hints do not guarantee where the
+guest runs or where data is stored.
+
+[Browser research](./) ·
+[Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)

@@ -1,0 +1,43 @@
+{
+  "snapshot": {
+    "description": "Fresh standard-1 managed Debian image with sync completed, alternating no application data and 32 MiB urandom. API ms excludes DO metadata persistence.",
+    "samples": [
+      {
+        "addedMiB": 0,
+        "apiBytes": 464,
+        "ms": 6974,
+        "persistMs": 0
+      },
+      {
+        "addedMiB": 32,
+        "apiBytes": 33564431,
+        "ms": 7472,
+        "persistMs": 0
+      },
+      {
+        "addedMiB": 0,
+        "apiBytes": 464,
+        "ms": 5746,
+        "persistMs": 0
+      },
+      {
+        "addedMiB": 32,
+        "apiBytes": 33564431,
+        "ms": 7299,
+        "persistMs": 0
+      },
+      {
+        "addedMiB": 0,
+        "apiBytes": 464,
+        "ms": 5990,
+        "persistMs": 0
+      },
+      {
+        "addedMiB": 32,
+        "apiBytes": 33564431,
+        "ms": 7400,
+        "persistMs": 0
+      }
+    ]
+  }
+}

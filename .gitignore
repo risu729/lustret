@@ -1,0 +1,11 @@
+/.build/
+node_modules/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+hk.local.pkl
+mise.local.toml
+mise.local.lock

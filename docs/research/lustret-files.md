@@ -1,0 +1,148 @@
+# Browser file transfer and egress
+
+December 21, 2026 JST. [Lustret](lustret.md) needs files to cross two
+boundaries. MCP clients transfer data to and from a task. Chrome attaches
+or saves a file inside the guest. Success on one side proves little about
+the other. The following checks use synthetic data.
+
+## Upstream status
+
+| Boundary | Evidence | Consequence |
+| --- | --- | --- |
+| Client ↔ tool | The [experimental MCP Files draft](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/de5d3fb0e82cbc6ed3c5f2644704f6d81897106b/specification/draft/file-uploads.md) covers both directions. An [earlier trial](https://github.com/risu729/handbook/blob/main/research/mcp/files.md) passed directly but lost both capabilities through a Portal. | Retest the pinned revision and actual clients. Do not require that every client supports this draft. |
+| Guest → page | Browse merged [inline base64 uploads](https://github.com/anomalyco/browse/pull/372) and [chooser-trigger support](https://github.com/anomalyco/browse/pull/392). Check the [pinned release](https://github.com/anomalyco/browse/tree/v0.5.1). | Exercise `setInputFiles` on a file input and a button that triggers a chooser. Check the actual uploaded digest. The path-copy and inline limits are separate. |
+| Page → guest | [Issue 506](https://github.com/anomalyco/browse/issues/506) was open. [PR 559](https://github.com/anomalyco/browse/pull/559) closed without merging. The [event API](https://github.com/anomalyco/browse/blob/v0.5.1/rust/crates/browse-script/src/prelude.js#L631-L634) lacks a download wait. | Check newer releases first. A private control pipe coexisted with browse 0.5.1 on Stable for [27/27 local downloads](browser-controls.md). Test concurrent actions in the same frame, a real mount and object publication. |
+| Guest → object store | [FUSE and object tests](files.md) and the [HTTP investigation](expect-continue.md) covered parts of this chain separately. [TigrisFS PR 80](https://github.com/tigrisdata/tigrisfs/pull/80) and [workerd issue 7842](https://github.com/cloudflare/workerd/issues/7842) were open. | The [v1.2.8 flags](https://github.com/tigrisdata/tigrisfs/blob/v1.2.8/core/cfg/flags.go) lack the proposed switch. The [v1.2.8 control](delivery-controls.md#tigrisfs-update) verified patch application and a local receiver. Retest the deployed intermediary and keep the [earlier patch](fixtures/tigrisfs/) separate. |
+
+The draft's multi-step interaction can resume the same arguments with
+`requestState`. Check the status of
+[download targets for tasks](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/pull/25)
+and
+[server-to-server input](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/pull/11)
+before depending on either. Both were open at review time. The older Portal test
+returned `-32021` before either file transfer began.
+
+For browser input,
+[the pinned CLI](https://github.com/anomalyco/browse/blob/03878e2156992152473bb5ad8886de7d7aabb35c/README.md#L277-L282)
+documents a 50 MB aggregate path-copy limit and about 10 MB inline. Test a 32
+MiB input using a task path. The
+[event API](https://github.com/anomalyco/browse/blob/03878e2156992152473bb5ad8886de7d7aabb35c/rust/crates/browse-script/src/prelude.js#L631-L634)
+also lacks a file chooser wait.
+
+See [the later isolated browser controls](browser-controls.md) for the tested
+upload modes, ordinary downloads, Blob URLs and the ten-second wait on some
+click paths. The [earlier PDF control](controls.md#two-earlier-rclone-checks)
+used browse 0.4.0 with Labs off by default. Browser completion still needs a
+separate object commit and client delivery check.
+
+## Proposed transfer contract
+
+1. Reserve an input with filename, type, size and expected SHA-256.
+   The reservation can open a task without starting Chrome. Put exactly
+   that object, verify the bytes, then expose the input. Give a client
+   without native file support an explicit supported transfer method or
+   report that it cannot complete the operation.
+2. For output, keep the action, transfer status and download authorization
+   separate. Reserve a GET only for a committed task file. Bind credentials
+   to the owner, task, method, object, size, direction and deadline.
+   A short-lived transfer reference must not carry a Portal or MCP credential.
+   Reject other destinations, redirects, arbitrary URL fetches and replay.
+3. One candidate is a dedicated transfer origin with a required temporary
+   header. Test whether each client can actually send it. Keep it separate
+   from login and management origins. Apply no-store, attachment disposition,
+   binary content type, nosniff and a restrictive sandbox. Do not issue
+   ambient cookies or grant broad CORS access. Sanitize display names.
+   Approve any routing exception independently.
+4. Keep committed inputs read-only and outputs per run. Reconcile metadata
+   caches before using a newly supplied file. Isolate temporary paths.
+   [Additional file roots](https://github.com/anomalyco/browse/blob/v0.5.1/rust/crates/browse-relay/src/relay.rs#L1423-L1436)
+   can leave default temporary roots accessible. Check paths after
+   normalization, symlinks, copies and access across tasks. Expose neither
+   the user's archive nor the browser profile.
+5. Evaluate a private S3-compatible adapter using a scoped intercept and an R2
+   binding. Allow only necessary operations and prefixes. Bind a copy's source,
+   version and destination and every multipart ID to one run. Keep storage
+   credentials out of the guest. Start tests with 8 MiB parts and a 512 MiB
+   multipart-copy threshold. A conditional streaming copy still needs
+   source-version and size checks. Apply
+   [R2 limits](https://developers.cloudflare.com/r2/platform/limits/) and
+   enforce per-task byte budgets independently of headers.
+
+## When a download becomes usable
+
+- Observe [browser download events](local-controls.md) over a private control
+  pipe. Try `allowAndName`, join the initiating frame and document to the
+  current tab and operation, and use the GUID as the file identity. Reject
+  ambiguous attribution. The suggested name is display metadata.
+- Match completion, received bytes and the final file. The protocol can omit
+  the path. Open only the expected file in the restricted directory and check
+  its own `fsync`. Rename, close, directory sync, disappearance of an
+  intermediate name or a zero-byte placeholder each leave uncertainty.
+- Record the actual object commit, including key, size, version and ETag. Verify
+  independently by
+  [HEAD and conditional GET](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/).
+  Compare the final content digest. A multipart ETag does not establish file
+  integrity. A successful part is insufficient.
+- Publish an immutable file handle exactly once after these checks agree on
+  the task, run, generation, operation, GUID and object version. A real empty
+  file goes through the same checks. For explicit writes, screenshots or PDF
+  export, replace the browser download signal with that producer's completion.
+- Use completion events in the normal case. Reconcile missed or duplicated
+  events before releasing a task. Reject late completion after cancellation
+  or generation changes. Abort unfinished uploads and expire leftovers.
+  Keep completed-file retention separate from URL lifetime and profile lifetime.
+
+Test 0 bytes, 4, 32, 128, 129, 160 and 256 MiB and the first over-limit
+request. Include POST responses, Blob URLs, redirects, parallel same-name
+saves, equal lengths with different bytes, an input added after mount,
+a canceled transfer, 429/503 responses, a lost commit reply and a restart
+between completion and publication. Check actual Chrome → FUSE → private
+adapter → R2 explicitly. The component trials do not establish this path.
+
+## Which traffic can use which route?
+
+An [earlier test](network.md) found that HTTP and HTTPS interception with
+Internet access enabled still allowed direct TCP, UDP and HTTP/3. An
+IPv4 default route also left an IPv6-only destination using the platform's
+normal exit. Selecting a virtual network does not guarantee a public source
+address. Hostname routes can take precedence. The
+[local trials](browser-controls.md) also found that Chrome could keep using
+a backup proxy for other destinations after the primary recovered.
+
+With no explicit selection, use the default virtual network. Preserve the
+hostname for forwarded traffic to Workers VPC so existing per-host routes
+apply. Do not copy those rules into Lustret. If a caller selects one of the
+configured network names, prefer that network for relayed web traffic.
+Resolve names to configured bindings internally. Do not offer an exclusive
+exit mode. A page, API and CDN can use different routes. Direct traffic
+does not inherit the network selection.
+
+| Flow | Initial behavior | Failure boundary |
+| --- | --- | --- |
+| Forwardable HTTP, HTTPS and WebSocket connections | Prefer the configured path, keep end-to-end TLS and recheck the destination at the exit. Include frames and background requests. | Only try an allowed alternate route for a public destination after confirming a routing failure before the operation was sent. Never retry a denial, certificate error, site error or uncertain submission that way. |
+| Other public traffic | Allow direct public connectivity with standard Chrome QUIC, WebRTC and WebTransport settings. Browser QUIC and a tunnel's QUIC are independent. | Test IPv6, UDP, DNS, aliases, proxy exclusions, connection reuse and policy at connection time. Revisit individual transports if measurements show harm. |
+| Control, enrollment, Portal, file channels and internal destinations | Keep these unreachable from website traffic, including direct connections. Use dedicated authenticated internal operations. | Fail closed across all transports. Test redirects, subframes, background execution, debugger targets and unrelated processes. |
+| Proxy or tunnel infrastructure | Keep its required network connections separate from caller-controlled operations. | Check tunnel health and destination-visible routing independently. |
+| Image and extension acquisition | Verify immutable inputs outside browsing. | Retain a compatible release above revocation floors or refuse startup. |
+
+Blocking direct Internet access and disabling Chrome QUIC are useful isolation
+controls for comparison. A browser flag cannot block other processes. The
+initial behavior still requires demonstrable destination protection before
+deployment.
+
+With CONNECT, protect a management host as a whole. The proxy cannot inspect
+the path in the site's TLS connection. Enforce destination restrictions at
+the point of connection and test aliases, redirects, re-resolution, private
+ranges, loopback, link-local and metadata services. Account for guest-side
+bypasses and connection coalescing. Avoid a blanket TLS interception policy.
+Disallow caller-supplied tunnel IDs, raw proxy addresses and arbitrary ports.
+A profile's lease must remain unique even if the requested exit changes.
+
+For each route compare the DNS answer, actual connected address, exit
+observed by a controlled destination, TLS result and application response.
+Classify DNS, client TLS, upstream TLS, route, upstream HTTP, timeout and
+unknown failures separately. A CONNECT success does not prove a successful
+application request. Never replay a submission automatically through a
+different route.
+
+[Browser research](./)
