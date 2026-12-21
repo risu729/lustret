@@ -41,7 +41,7 @@ def require_isolated(*, controls=False):
     }
     for path in (str(WORK), str(CONFIG), "/etc/opt", "/tmp", "/dev/shm", "/run"):
         fs, flags = mounts[path]
-        assert fs == "tmpfs" and "rw" in flags
+        assert fs == "tmpfs" and "rw" in flags, f"Expected writable tmpfs at {path}"
     if controls:
         assert "ro" in mounts["/controls"][1]
     for path in ("/trial", "/opt/google/chrome"):
@@ -85,6 +85,7 @@ class Browser:
                 file_actions=[
                     (os.POSIX_SPAWN_DUP2, child_in, 3),
                     (os.POSIX_SPAWN_DUP2, child_out, 4),
+                    (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0),
                     (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0),
                 ],
             )

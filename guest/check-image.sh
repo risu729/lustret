@@ -35,6 +35,7 @@ if [[ $# == 2 ]]; then
 		ln -s "usr/${name}" "${root}/${name}"
 	done
 	cp "${fixtures}"/{trial,pair}.py "${guest}"/{installed.py,chrome.lock,browse.lock} "${stage}/trial/"
+	# A ReadWritePaths entry at the same path would supersede the tmpfs.
 	private="mode=0700,uid=${EUID},gid=${group}"
 	sudo -n /usr/bin/systemd-run --wait --collect --pipe --service-type=exec \
 		--uid="${EUID}" --gid="${group}" \
@@ -51,8 +52,7 @@ if [[ $# == 2 ]]; then
 		-p "BindReadOnlyPaths=${stage}/trial:/trial" \
 		-p "TemporaryFileSystem=/work:${private} /tmp:${private} /run:${private} /dev/shm:${private}" \
 		-p "TemporaryFileSystem=/etc/opt:${private} /opt/google/chrome/extensions:${private}" \
-		-p 'InaccessiblePaths=-+/dev/hugepages' \
-		-p 'ReadWritePaths=+/work +/tmp +/run +/dev/shm +/etc/opt +/opt/google/chrome/extensions' \
+		-p 'InaccessiblePaths=-+/dev/hugepages -+/run/systemd/journal' \
 		-- /usr/bin/env -i HOME=/work PATH=/usr/bin:/bin LANG=C.UTF-8 XDG_RUNTIME_DIR=/work \
 		TRIAL_PARENT_NETWORK="${network}" /usr/bin/python3 -BEs /trial/installed.py </dev/null
 	exit
