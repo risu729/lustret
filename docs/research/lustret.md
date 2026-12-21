@@ -147,6 +147,17 @@ Neither script inspection nor a successful login establishes authorization
 to submit, delete, spend or publish. Recheck the target and the owner's
 scope before consequential actions.
 
+The [private SQLite prototype](../../runtime/operations.mjs) serializes one
+operation per task. Status reports the oldest unresolved operation even after
+newer actions. Recovery cancels accepted work and marks dispatched work unknown.
+Identical input with a new ID stays blocked until the coordinator verifies the
+outcome independently. A previous ID only returns status, even after
+reconciliation. The [restart trial](runtime.md#streamable-http-on-loopback) uses
+a fixed button and a synthetic task. A real coordinator must supply the
+authenticated scope, check the current lease, bind normalized inputs, stop the
+old guest from acting and restrict who can report reconciliation. Neither the
+storage API nor the trial publishes a tool.
+
 Compare the
 [cancellation results](https://github.com/risu729/handbook/blob/main/research/mcp/cancellation.md)
 with the target transport. Reserve time for the response within the

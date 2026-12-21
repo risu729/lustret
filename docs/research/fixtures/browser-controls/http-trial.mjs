@@ -168,10 +168,11 @@ try {
     await assert.rejects(() => call("click"));
     assert.equal(clientTimeouts, 1);
   } else {
-    const clicked = await call("click", mode === "timeout");
+    const lost = mode === "timeout" || mode === "restart";
+    const clicked = await call("click", lost);
     assert.equal(
       clicked.text,
-      mode === "timeout" ? "Outcome unknown. Check the marker. Do not resend." : "clicked",
+      lost ? "Outcome unknown. Check the marker. Do not resend." : "clicked",
     );
   }
   assert.equal(metrics.receipts, 1);
@@ -194,7 +195,8 @@ try {
   assert.equal(clicks.length, 2);
   assert.notEqual(clicks[0].id, clicks[1].id);
   assert.equal(metrics.incomingClicks, 2);
-  assert.equal(metrics.held, mode === "normal" ? 0 : 1);
+  assert.equal(metrics.held, ["timeout", "disconnect"].includes(mode) ? 1 : 0);
+  assert.equal(metrics.controllers, mode === "restart" ? 2 : 0);
   assert.deepEqual(metrics.dispatched, {
     navigate: 1,
     snapshot: 2,
@@ -206,6 +208,7 @@ try {
   assert.equal(metrics.pages, 1);
   assert.equal(metrics.receipts, 1);
   report("observed", {
+    controllers: metrics.controllers,
     launches: metrics.launches,
     pages: metrics.pages,
     guest: metrics.dispatched,

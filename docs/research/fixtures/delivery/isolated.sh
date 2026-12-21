@@ -16,12 +16,17 @@ extra=()
 bound=75s
 driver=(/usr/bin/python3 -BEs /trial/trial.py "$2")
 case "$2" in
-http-normal | http-timeout | http-disconnect)
+http-normal | http-timeout | http-disconnect | http-restart)
 	[[ $# == 4 ]] || usage
 	node=$(node -p 'process.execPath')
 	node=$(realpath -e -- "${node}")
 	modules=$(realpath -e -- "$4/node_modules")
 	extra=(--ro-bind "${node}" /node --ro-bind "${modules}" /node_modules)
+	if [[ $2 == http-restart ]]; then
+		runtime=$(realpath -e -- "${fixture}/../../../../runtime")
+		extra+=(--ro-bind "${runtime}/operations.mjs" /runtime/operations.mjs)
+		extra+=(--ro-bind "${runtime}/test-storage.mjs" /runtime/test-storage.mjs)
+	fi
 	driver=(/node /controls/http-trial.mjs "${2#http-}")
 	;;
 pair | mcp | mcp-plain | blob | attachment | attribute | trace-attachment | trace-attribute | click[123] | short[123] | unpaced[123])
