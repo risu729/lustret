@@ -41,7 +41,7 @@ jobs:
         run: |-
           bash .github/scripts/image-scope.sh "${BASE}" >> "${GITHUB_OUTPUT}"
       - name: Build and test the browser in isolation
-        if: ${{ steps.image.outputs.required == 'true' }}
+        if: ${{ steps.image.outputs.required != 'false' }}
         shell: bash
         run: |-
           set -euo pipefail

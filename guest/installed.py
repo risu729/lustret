@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from pair import exercise
@@ -22,6 +23,43 @@ class Installed(Trial):
         ).strip()
         chrome = Path("/trial/chrome.lock").read_text().split()[1].split("-")[0]
         assert self.version == f"Google Chrome {chrome}"
+
+
+def diagnose_startup():
+    """Classify a blank-page failure without printing browser output."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as profile:
+        try:
+            result = subprocess.run(
+                [
+                    CHROME,
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--disable-background-networking",
+                    "--user-data-dir=" + profile,
+                    "--dump-dom",
+                    "about:blank",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            print("Isolated blank page timed out", flush=True)
+            return
+    category = "unknown" if result.returncode else "started"
+    for symptom, reason in (
+        (b"Failed to move to new namespace", "namespace"),
+        (b"No usable sandbox", "sandbox"),
+        (b"SUID sandbox helper binary", "sandbox helper"),
+        (b"error while loading shared libraries", "library"),
+        (b"chrome_crashpad_handler:", "crash handler"),
+    ):
+        if result.returncode and symptom in result.stderr:
+            category = reason
+            break
+    print(f"Isolated blank page exit {result.returncode} ({category})", flush=True)
 
 
 def main():
@@ -46,7 +84,11 @@ def main():
     assert (
         subprocess.check_output(["/browse", "--version"], text=True).strip() == version
     )
-    exercise(trial, extension)
+    try:
+        exercise(trial, extension)
+    except (RuntimeError, OSError, AssertionError):
+        diagnose_startup()
+        raise
 
 
 if __name__ == "__main__":

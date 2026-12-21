@@ -12,8 +12,9 @@ from layers import audit
 
 def archive(files, mode="w"):
     result = io.BytesIO()
+    members = files.items() if isinstance(files, dict) else files
     with tarfile.open(fileobj=result, mode=mode) as output:
-        for name, data in files.items():
+        for name, data in members:
             entry = tarfile.TarInfo(name)
             if isinstance(data, tarfile.TarInfo):
                 output.addfile(data)
@@ -23,8 +24,8 @@ def archive(files, mode="w"):
     return result.getvalue()
 
 
-def image(**layers):
-    names = list(layers)
+def image(*, order=None, **layers):
+    names = list(layers) if order is None else order
     manifest = json.dumps([{"Layers": names}]).encode()
     return io.BytesIO(
         archive({"config.json": b"{}", **layers, "manifest.json": manifest})
@@ -84,19 +85,89 @@ class Layers(unittest.TestCase):
                     self.stage / str(i),
                 )
 
-    def test_rejects_a_link_replacing_a_trial_ancestor(self):
-        path = "opt/google"
+    def test_opaque_directory_keeps_siblings_and_same_or_newer_entries(self):
+        root = "opt/google/chrome"
+        folder = f"{root}/extensions"
+        marker = f"{folder}/.wh..wh..opq"
+        source = image(
+            order=["base", "opaque", "newer"],
+            newer=archive({f"{folder}/new.json": b"new"}),
+            opaque=archive({f"{folder}/same.json": b"same", marker: b""}),
+            base=archive({f"{root}/extensions-old/id.json": b"old"}),
+        )
+        audit(source, self.stage)
+        self.assertEqual((self.stage / folder / "new.json").read_bytes(), b"new")
+        self.assertEqual((self.stage / folder / "same.json").read_bytes(), b"same")
+        self.assertEqual(
+            (self.stage / root / "extensions-old/id.json").read_bytes(), b"old"
+        )
+        self.assertFalse((self.stage / marker).exists())
+
+    def test_opaque_parent_hides_older_entries_even_if_saved_first(self):
+        path = "opt/lustret/sub/entry"
+        directory = tarfile.TarInfo(path)
+        directory.type = tarfile.DIRTYPE
+        for i, entry in enumerate((b"old", directory)):
+            with self.subTest(i=i), self.assertRaisesRegex(ValueError, "whiteout"):
+                audit(
+                    image(
+                        order=["base", "opaque"],
+                        opaque=archive({"opt/.wh..wh..opq": b""}),
+                        base=archive({path: entry}),
+                    ),
+                    self.stage / str(i),
+                )
+
+    def test_explicit_whiteouts_fail_even_with_no_older_entries(self):
+        for marker in ("opt/lustret/.wh.browse.crx", "opt/.wh.google", ".wh.usr"):
+            with (
+                self.subTest(marker=marker),
+                self.assertRaisesRegex(ValueError, "whiteout"),
+            ):
+                audit(image(layer=archive({marker: b""})), self.stage)
+
+    def test_opaque_marker_must_be_an_empty_regular_file(self):
+        path = "opt/lustret/.wh..wh..opq"
         link = tarfile.TarInfo(path)
         link.type = tarfile.SYMTYPE
         link.linkname = "other"
-        with self.assertRaisesRegex(ValueError, "entry"):
-            audit(
-                image(
-                    original=archive({"opt/google/chrome/chrome": b"before"}),
-                    later=archive({path: link}),
-                ),
-                self.stage,
-            )
+        for entry in (b"unexpected", link):
+            with (
+                self.subTest(entry=entry),
+                self.assertRaisesRegex(ValueError, "whiteout"),
+            ):
+                audit(image(layer=archive({path: entry})), self.stage)
+
+    def test_ambiguous_layer_order_is_rejected(self):
+        layer = ("base", archive({"tmp/unrelated": b"data"}))
+        manifest = ("manifest.json", b'[{"Layers":["base"]}]')
+        invalid = ("base", b"invalid")
+        cases = {
+            "repeated layer": [layer, layer, manifest],
+            "invalid first": [invalid, layer, manifest],
+            "invalid last": [layer, invalid, manifest],
+            "repeated manifest": [manifest, layer, manifest],
+        }
+        for case, members in cases.items():
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                audit(io.BytesIO(archive(members)), self.stage)
+        with self.assertRaises(ValueError):
+            audit(image(order=["base", "base"], base=layer[1]), self.stage)
+
+    def test_rejects_a_link_replacing_a_trial_ancestor(self):
+        path = "opt/google"
+        link = tarfile.TarInfo(path)
+        link.linkname = "other"
+        for i, kind in enumerate((tarfile.SYMTYPE, tarfile.LNKTYPE)):
+            link.type = kind
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "entry"):
+                audit(
+                    image(
+                        original=archive({"opt/google/chrome/chrome": b"before"}),
+                        later=archive({path: link}),
+                    ),
+                    self.stage / str(i),
+                )
 
     def test_empty_directory_and_regular_file_are_ambiguous_in_either_order(self):
         path = "opt/lustret/browse.crx"

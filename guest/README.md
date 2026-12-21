@@ -65,18 +65,22 @@ through public artifacts. No account or cloud credential is required.
 ## What the checks cover
 
 The image build checks both executable versions without networking.
-[The image check](check-image.sh) inspects the actual local image by ID.
-It scans every saved layer for private key headers and known signing,
-relay and profile paths, including entries deleted by a later layer.
-It stages only regular browser files. Ambiguous replacements, deletion
-markers affecting the selected paths or their ancestors, and symbolic links
-there stop the trial. This avoids running a file hidden by a later layer.
-The check copies the selected files to a temporary directory and uses
-the [shared delivery trial](../docs/research/fixtures/delivery/) in a
-fresh network namespace. The host provides the libraries. Chrome and the
-relay use the image's executables, wrapper, CRX and installation descriptor.
-The test checks first pairing and reconnection after a clean restart.
-Pairing state and the test profile stay on a private temporary filesystem.
+[The image check](check-image.sh) inspects the actual local image by ID. It
+scans every saved layer for private key headers and known signing, relay and
+profile paths, including entries deleted by a later layer. It stages only
+regular browser files. Ambiguous replacements, duplicate layers, explicit
+deletions and symbolic links affecting those files or their ancestors stop the
+trial. A Docker
+[opaque directory marker](https://github.com/opencontainers/image-spec/blob/v1.1.1/layer.md#opaque-whiteout)
+can accompany files added in its own layer. Reject it if it hides an earlier
+browser entry, using manifest order even when the layers arrive out of order.
+This avoids running a file hidden by a later layer. The check copies the
+selected files to a temporary directory and uses the
+[shared delivery trial](../docs/research/fixtures/delivery/) in a fresh network
+namespace. The host provides the libraries. Chrome and the relay use the image's
+executables, wrapper, CRX and installation descriptor. The test checks first
+pairing and reconnection after a clean restart. Pairing state and the test
+profile stay on a private temporary filesystem.
 
 ### Local verification on 2026-12-21 UTC
 
