@@ -125,7 +125,8 @@ These are candidate operations. An unnamed profile can resume only after a
 [clean idle stop](#unnamed-profiles). The owner chose on 2026-12-23 to keep
 completed files available for 24 hours after a task ends. Access then needs
 the owner's authorization and the original task reference. Issue short-lived
-links on demand. Discarding or revoking the task ends access at once.
+links on demand. Closing a task keeps this access. Discarding or revoking the
+task ends it at once. How a caller discards a task is open.
 
 The owner chose `execute` as the only tool for operating pages. The supporting
 tools are open, including whether the [site reset](#isolation-and-recovery) is a
@@ -424,8 +425,9 @@ test should not be marked complete.
 ### Load and cost checks
 
 The owner chose starting limits on 2026-12-23. Stop a browser after three
-minutes without use and allow up to five browsers at once. A task may request a
-bounded extension. Adjust these values after measuring real use.
+minutes without use and allow up to five browsers at once. Adjust these
+values after measuring real use. Letting a task request a bounded extension is
+a proposal.
 
 Measure actual active seconds, vCPU-seconds, bytes, storage lifetime and cleanup
 backlog. For one
