@@ -22,7 +22,7 @@ export function operations(storage) {
   )`);
   sql.exec(`CREATE TABLE IF NOT EXISTS operations (
     seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL,
-    phase TEXT NOT NULL CHECK (phase IN
+    repeats TEXT, phase TEXT NOT NULL CHECK (phase IN
       ('accepted','dispatched','completed','cancelled','unknown','reconciled'))
   )`);
   sql.exec("CREATE INDEX IF NOT EXISTS by_phase ON operations (phase, seq)");
@@ -47,7 +47,7 @@ export function operations(storage) {
   }
   function find(id) {
     check(typeof id === "string" && id.length === 36);
-    return first("SELECT id, phase, digest FROM operations WHERE id = ?", id);
+    return first("SELECT id, phase, digest, repeats FROM operations WHERE id = ?", id);
   }
   function busy() {
     return first("SELECT 1 FROM operations WHERE phase IN ('accepted','dispatched') LIMIT 1");
@@ -96,22 +96,31 @@ export function operations(storage) {
         return view(next, row);
       });
     },
-    accept(scope, id, digest) {
+    // Never repeat an unknown outcome by accident. A caller that has checked
+    // the page can name the latest matching operation in repeats. That one
+    // stays unknown. Naming it is a statement of intent, not evidence.
+    accept(scope, id, digest, repeats = null) {
       check(typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest));
       return current(scope, (next) => {
         const prior = find(id);
         if (prior) {
-          check(prior.digest === digest);
+          check(prior.digest === digest && prior.repeats === repeats);
           return { accepted: false, ...view(next, prior) };
         }
         check(id === next && !busy());
-        check(
-          !first("SELECT 1 FROM operations WHERE phase = 'unknown' AND digest = ? LIMIT 1", digest),
+        const unresolved = first(
+          "SELECT id FROM operations WHERE phase = 'unknown' AND digest = ? ORDER BY seq DESC LIMIT 1",
+          digest,
         );
+        const unknown = unresolved?.id ?? null;
+        // Tell the owner which operation to name. Status shows only the oldest.
+        if (repeats !== unknown)
+          throw Object.assign(new Error("Unavailable operation"), { unknown });
         sql.exec(
-          "INSERT INTO operations (id, digest, phase) VALUES (?, ?, 'accepted')",
+          "INSERT INTO operations (id, digest, repeats, phase) VALUES (?, ?, ?, 'accepted')",
           id,
           digest,
+          repeats,
         );
         const following = crypto.randomUUID();
         sql.exec("UPDATE operation_task SET next_id = ?", following);
