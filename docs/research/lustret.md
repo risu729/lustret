@@ -167,8 +167,11 @@ The [session](../../runtime/session.mjs) is the object of one task with an
 unnamed profile. It implements `open_session`, `execute`, `status`, `cancel` and
 `close_session` against an interface for the guest. The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
-browse. The Container around them, named profiles, files, the site reset and the
-Worker are missing.
+browse. Named profiles, files, the site reset and the Worker are missing. The
+[container adapter](../../runtime/container.mjs) starts, saves and stops the
+object's Container through
+[Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
+Only synthetic Containers have run it.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -183,6 +186,12 @@ Worker are missing.
   failed stop.
 - The idle time starts at the end of a script. `keepOpenMinutes` applies until
   the next one.
+- The Container starts without internet access. A prepare step registers the
+  network and installs managed Pateat before Chrome starts. Both are missing.
+- A restored unnamed profile runs in the image that it was saved from, for at
+  most a day after an update. The
+  [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
+  includes that image. If a changed controller cannot use it, the task ends.
 - Tab handles are random and die with the browser. Chrome can reuse its own tab
   numbers after a restart.
 - A start may take two minutes, a script ten and a save five. A script is then
