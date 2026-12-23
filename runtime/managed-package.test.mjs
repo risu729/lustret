@@ -4,8 +4,10 @@ import { setImmediate as turn } from "node:timers/promises";
 import { openSupervisor } from "./guest.mjs";
 import { prepareManaged } from "./managed-package.mjs";
 
-const prefix = [
+const commandFor = (user) => [
   "/usr/bin/setpriv",
+  `--reuid=${user}`,
+  `--regid=${user}`,
   "--clear-groups",
   "--bounding-set=-all",
   "--inh-caps=-all",
@@ -14,6 +16,7 @@ const prefix = [
   "--",
   "/opt/lustret/role",
 ];
+const prefix = commandFor(10002);
 
 const bytes = Uint8Array.of(7, 0, 128, 255);
 const release = Object.freeze({
@@ -82,8 +85,8 @@ test("the supervisor has one fixed role, two control pipes and no dynamic argume
   assert.throws(() => openSupervisor(container, signal), { name: "AbortError" });
   assert.deepEqual(calls, [
     [
-      [...prefix, "supervisor"],
-      { user: "10001:10001", cwd: "/", signal, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+      [...commandFor(10001), "supervisor"],
+      { user: "0:0", cwd: "/", signal, stdin: "pipe", stdout: "pipe", stderr: "ignore" },
     ],
   ]);
 });
@@ -108,7 +111,7 @@ test("only a missing package uses the fixed asset and guest commands", async () 
   const { version, id, sha256 } = release;
   const { signal } = f.commands[0].options;
   assert.ok(signal instanceof AbortSignal);
-  const options = { user: "10002:10002", cwd: "/", signal, stdout: "ignore", stderr: "ignore" };
+  const options = { user: "0:0", cwd: "/", signal, stdout: "ignore", stderr: "ignore" };
   const argv = (mode) => [...prefix, "pateat", mode, version, id, sha256, "4"];
   assert.deepEqual(f.commands, [
     { argv: argv("check"), options },

@@ -17,10 +17,12 @@ processes stay inside a single trusted guest.
 
 With Durable Object scheduling, the
 [Container exec API](https://developers.cloudflare.com/containers/api/durable-object-container/#exec)
-can grant root capabilities even to other UIDs. Use
+gives every process the capabilities of root, whatever its user. Local Docker
+gives them only to root. Each exec therefore starts
 [setpriv](https://manpages.debian.org/trixie/util-linux/setpriv.1.en.html)
-to clear supplementary groups, remove bounding, inheritable and ambient
-capabilities and forbid new privileges before starting either command.
+as root, which switches to the role's UID and GID, clears supplementary groups,
+removes bounding, inheritable and ambient capabilities and forbids new
+privileges before it starts the command.
 The [role check](supervisor/cmd/role/main.go) reads its own Linux status
 and requires all four UID and GID values to match the selected role,
 empty supplementary groups, five empty capability sets and

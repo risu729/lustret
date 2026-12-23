@@ -1,12 +1,15 @@
-// Run both built Workers together, with the names, exports and bindings of
-// their deployment configurations. The build and the upload's dry run do not
-// compare those with the code. Nothing starts a Container here.
+// Run both built Workers and the built image together, with the names, exports
+// and bindings of their deployment configurations. The build and the upload's
+// dry run do not compare those with the code.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
+import { docker, engine } from "./engine.mjs";
 
 const settings = {
   MCP_HOST: "mcp.example.test",
@@ -39,14 +42,13 @@ async function built(directory, handler = assert.fail) {
   };
 }
 
-test("the built Workers reach each other", { timeout: 60_000 }, async (t) => {
+async function connected(t) {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
   const [front, back] = await Promise.all([
     built("mcp", () => Response.json(keys)),
     built("runtime"),
   ]);
-  // Give the object the image names of its Container. No test starts one.
   const { Task } = back.config.exports;
   const guest = JSON.parse(
     await readFile(
@@ -59,18 +61,32 @@ test("the built Workers reach each other", { timeout: 60_000 }, async (t) => {
   );
   assert.equal(guest.schedulingPolicy, "durable-object");
   assert.deepEqual(guest.ssh, { enabled: false });
-  Task.container = {
-    images: Object.keys(guest.images).map((name) => ({
+  // A deployment names an image by its digest. Docker knows it only by its tag.
+  const images = await Promise.all(
+    Object.entries(guest.images).map(async ([name, { localReference: tag }]) => ({
       name,
-      image: `lustret-test@sha256:${"0".repeat(64)}`,
+      image: `lustret@${await docker("image", "inspect", "--format", "{{.Id}}", tag)}`,
+      tag,
     })),
-  };
-  const server = new Miniflare({
+  );
+  Task.container = { images: images.map(({ name, image }) => ({ name, image })) };
+
+  const directory = await mkdtemp(join(tmpdir(), "lustret-built-"));
+  const socket = join(directory, "docker.sock");
+  const relay = await engine(socket, new Map(images.map(({ image, tag }) => [image, tag])));
+  let server;
+  t.after(async () => {
+    try {
+      await server?.dispose();
+    } finally {
+      await relay.close().finally(() => rm(directory, { recursive: true }));
+    }
+  });
+  server = new Miniflare({
     cf: false,
-    containerEngine: "unix:///var/run/docker.sock",
+    containerEngine: `unix://${socket}`,
     workers: [front, back],
   });
-  t.after(() => server.dispose());
 
   const jwt = await new SignJWT({ type: "app" })
     .setProtectedHeader({ alg: "RS256", kid: "test" })
@@ -93,10 +109,47 @@ test("the built Workers reach each other", { timeout: 60_000 }, async (t) => {
   t.after(() => client.close());
   const use = async (name, args) => {
     const { content, isError } = await client.callTool({ name, arguments: args });
-    assert.equal(isError, false);
-    return JSON.parse(content[0].text);
+    assert.equal(isError, false, content[0].text);
+    return { ...JSON.parse(content[0].text), images: content.slice(1) };
   };
-  assert.deepEqual(await use("list_profiles", {}), { profiles: [] });
-  const { task: id } = await use("open_session", {});
-  assert.equal((await use("status", { task: id })).browser, "not_started");
+  const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
+  return { use, guests };
+}
+
+const limit = { timeout: 90_000 };
+
+test("a task opens without a Container", limit, async (t) => {
+  const { use, guests } = await connected(t);
+  assert.deepEqual((await use("list_profiles", {})).profiles, []);
+  const { task } = await use("open_session", {});
+  assert.equal((await use("status", { task })).browser, "not_started");
+  assert.deepEqual(guests(), []);
+});
+
+test("Chrome in the image serves one profile to two tasks", limit, async (t) => {
+  const { use, guests } = await connected(t);
+  async function visit(heading) {
+    const { task, next: operation } = await use("open_session", { profile: "shop" });
+    const { result, tabs, images } = await use("execute", {
+      task,
+      operation,
+      script: `await page.evaluate(() => {
+  document.title = "Order";
+  document.body.innerHTML = "<h1>${heading}</h1>";
+});
+return [await page.textContent("h1"), await page.screenshot()];`,
+    });
+    assert.equal(images[0].mimeType, "image/png");
+    assert.match(result.text, new RegExp(heading, "u"));
+    assert.equal(tabs.at(-1).title, "Order");
+    assert.equal((await use("list_profiles", {})).profiles[0].busy, true);
+    assert.equal((await use("close_session", { task })).closed, true);
+    assert.equal((await use("list_profiles", {})).profiles[0].busy, false);
+  }
+  await visit("First");
+  await visit("Second");
+  // The second one starts from the copy that the first one left.
+  const [[, first], [, second]] = guests();
+  assert.match(first, /^lustret@sha256:/u);
+  assert.match(second, /^workerd-container-snap-/u);
 });
