@@ -2,10 +2,12 @@ import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { ownerBrowsers } from "./browsers.mjs";
 import { containerGuest } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
+import { prepareManaged } from "./managed-package.mjs";
 import { connectSite } from "./network.mjs";
 import { session } from "./session.mjs";
 import { storage } from "./storage.mjs";
 import { transfer, transferLinks } from "./transfers.mjs";
+import { answerVault, vaultLaunches } from "./vault.mjs";
 
 // The only caller is the public Worker, which has checked the owner. The binding
 // carries these values, so no request can choose them.
@@ -73,25 +75,40 @@ export class Task extends DurableObject {
     waitUntil: (work) => this.ctx.waitUntil(work),
   });
 
+  // VAULT, PATEAT and ASSETS come together with the first managed release. PATEAT
+  // is its verified receipt. Without them Chrome starts without Pateat.
+  #vault = this.env.PATEAT && vaultLaunches(this.env.VAULT);
+
   #owned() {
     return this.ctx.exports.Browsers.getByName(owner);
   }
   guest() {
     const { container, exports, id } = this.ctx;
+    const { ASSETS: assets, PATEAT: release } = this.env;
     const task = id.name;
-    return containerGuest({
+    const guest = containerGuest({
       container,
       image: container.images.browser,
       instance: "standard-1",
-      // No managed Pateat yet.
-      async prepare({ container: started }) {
-        const { Files, Network } = exports;
+      prepare: async ({ container: started, signal }) => {
+        const { Files, Network, Vault } = exports;
         const own = Files({ props: { task } });
         await started.interceptOutboundHttp("network.lustret.internal", Network);
         await started.interceptOutboundHttp("files.lustret.internal", own);
+        if (!release) return;
+        await prepareManaged({ assets, container, release, signal });
+        const launch = await this.#vault.open();
+        await started.interceptOutboundHttp("pateat.invalid", Vault({ props: { task, launch } }));
       },
       record: (reported) => this.#files.record(reported),
     });
+    return {
+      ...guest,
+      stop: () => {
+        this.#vault?.close();
+        return guest.stop();
+      },
+    };
   }
   open(profile) {
     return this.#session.open({ owner, task: this.ctx.id.name, authorization, profile });
@@ -104,6 +121,21 @@ export class Task extends DurableObject {
   }
   allow(bytes) {
     return this.#files.allow(bytes);
+  }
+  askVault(launch, body) {
+    return this.#vault?.ask(launch, body) ?? null;
+  }
+}
+
+// Where managed Pateat asks for the owner's vault. The props name the launch, so
+// nothing in the guest can.
+export class Vault extends WorkerEntrypoint {
+  fetch(request) {
+    const { task, launch } = this.ctx.props;
+    return answerVault(request, {
+      extension: this.env.PATEAT.id,
+      ask: (body) => this.ctx.exports.Task.getByName(task).askVault(launch, body),
+    });
   }
 }
 

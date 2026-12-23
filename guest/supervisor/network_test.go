@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"io"
 	"log"
@@ -284,5 +285,44 @@ func TestTunnelStopsAtTheWindow(t *testing.T) {
 	_ = tunnel.socket.CloseNow()
 	if err := <-written; err == nil {
 		t.Fatal("a lost tunnel accepted the rest")
+	}
+}
+
+func TestVaultRequests(t *testing.T) {
+	var asked []string
+	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = append(asked, r.Method+" "+r.Host+r.URL.String()+" "+r.Header.Get("Origin")+" "+string(body))
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(runtime.Close)
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
+			if address != "pateat.invalid:80" {
+				t.Errorf("dialed %s", address)
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp", runtime.Listener.Addr().String())
+		},
+	}}
+	proxy := httptest.NewServer(newNetwork(networkURL, client))
+	t.Cleanup(proxy.Close)
+	through, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chrome := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(through)}}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://pateat.invalid/vault", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Origin", "chrome-extension://synthetic")
+	response, err := chrome.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	want := "POST pateat.invalid/vault chrome-extension://synthetic {}"
+	if response.StatusCode != http.StatusForbidden || len(asked) != 1 || asked[0] != want {
+		t.Errorf("got %d %q", response.StatusCode, asked)
 	}
 }

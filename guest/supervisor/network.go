@@ -23,6 +23,9 @@ const (
 	// The runtime hands requests for this name to the Network entrypoint. No
 	// packet with it leaves the machine.
 	networkURL = "http://network.lustret.internal/"
+	// Managed Pateat asks here for the owner's vault. The runtime checks who asks.
+	// Without a managed release nothing answers.
+	vaultHost = "pateat.invalid"
 	// Neither side sends more than this before the other has passed it on.
 	// Keep it equal to the window in runtime/network.mjs.
 	window = 256 << 10
@@ -175,10 +178,16 @@ type network struct {
 	address string
 	client  *http.Client
 	forward *httputil.ReverseProxy
+	vault   *httputil.ReverseProxy
 }
 
 func newNetwork(address string, client *http.Client) *network {
 	n := &network{address: address, client: client}
+	n.vault = &httputil.ReverseProxy{
+		Rewrite:   func(r *httputil.ProxyRequest) {},
+		Transport: client.Transport,
+		ErrorLog:  silent,
+	}
 	n.forward = &httputil.ReverseProxy{
 		// Rewrite adds no header that tells the site about a proxy. Undo what the
 		// library removes from a page's own request.
@@ -226,6 +235,10 @@ func (n *network) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
 		if r.URL.Scheme != "http" || r.URL.Host == "" {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.URL.Host == vaultHost {
+			n.vault.ServeHTTP(w, r)
 			return
 		}
 		n.forward.ServeHTTP(w, r)

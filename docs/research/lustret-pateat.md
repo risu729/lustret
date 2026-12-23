@@ -38,43 +38,43 @@ sole match, a default or an empty result.
 The owner decided on 2026-12-23 not to use Native Messaging. Managed Pateat
 sends its requests to the Lustret Worker itself, and the Worker decides whether
 to answer. No grant enters the guest, so the extension has nothing to redeem or
-keep. The request details below are a proposal.
+keep.
 
-Give each launch its own record with the owner, run, installed release and
-allowed connections. The Durable Object
-[intercepts one private HTTPS hostname](https://developers.cloudflare.com/containers/configuration/workers-connections/).
-Register it before the container starts, so that the
-[certificate file exists](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#https-traffic),
-and before any broader rule, which would otherwise take its requests. Start with
-a handler that refuses everything. Before each controlled Chrome start,
-including a restored profile, replace it with the handler for that launch and
-pass the container and launch in `props`. A request then arrives like this:
+The [vault entrypoint](../../runtime/vault.mjs) implements this path. Before
+each start of Chrome, also after a restore, the task's Durable Object installs
+the pinned release, asks Recludat for the connected account and gives the launch
+a random ID. It then
+[intercepts one private hostname](https://developers.cloudflare.com/containers/configuration/workers-connections/)
+of the Container, with the task and the launch in the `props`. A request looks
+like this:
 
 ```text
-POST https://pateat.invalid/vault          written by the guest
+POST http://pateat.invalid/vault           written by the guest
 Origin: chrome-extension://<32 letters>    written by the guest
-props: { containerId, launchId }           attached by the Durable Object
+props: { task, launch }                    attached by the Durable Object
 ```
 
-Answer only when all of these hold:
+An answer needs all of these:
 
-- The container still holds the run's lease and `launchId` is its current
-  launch. Take both from `props`. Ignore any such value in the request.
-- `Origin` is exactly the ID of the release that this launch installed. Refuse
-  a missing origin, a website's origin and an old release's ID.
-- The protocol is HTTPS, the method, hostname and path are the fixed ones, and
-  the connection is allowed for this run. The URL comes from a header that the
-  guest controls.
+- `launch` is the task's current one. A new start, a stop and the loss of the
+  Durable Object's memory end it. The check runs again before the reply.
+- `Origin` is exactly the ID of the pinned release. A missing origin, a site's
+  origin and an old release's ID get no answer.
+- The method and the whole URL are the fixed ones, and the body has a declared
+  size of at most 1 MiB.
 
-Disallow redirects, cookies and caching. Bound each request by purpose and
-connection. Replace the handler with one that refuses every request
-[before stopping or replacing a launch](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#change-policies-at-runtime),
-since an intercept cannot be removed while the container runs. A request may
-already be running then, so check the lease and `launchId` again just before
-replying. Never put vault
-data or an answer in arguments, logs, the image or the saved profile.
-Keep normal browsing and restored network activity paused until readiness is
-verified.
+Any other request, a refusal by Recludat and a failure all end with an empty
+403. Pateat's
+[document](https://github.com/risu729/pateat/blob/main/docs/architecture.md#managed-catalog-sessions)
+lists the bodies. The object answers `session` itself and
+passes the others to Recludat with the account of the launch, so that the guest
+cannot name another one.
+
+An earlier version of this proposal used HTTPS. Chrome sends every request to
+the [guest's proxy](../../guest/supervisor/network.go), which would then need a
+certificate that Chrome trusts. With plain HTTP the request goes from Chrome to
+that proxy inside the Container and from there to the Durable Object's
+interception, as the [site relay](lustret-files.md#the-site-relay) does.
 
 **An origin does not authenticate a process.** Another program in the container,
 or an extension that can rewrite request headers, can send the same one. The
@@ -83,19 +83,25 @@ Revisit it before adding a strongly privileged extension or letting arbitrary
 programs run in the guest.
 
 The browse extension is part of that fixed set and holds `debugger` and
-`webRequest`. In browse 0.5.1, `execute` scripts cannot intercept requests or
-change headers: `page.route()` and `page.setExtraHTTPHeaders()` only return an
-error, and the binary contains no `Fetch` debugger command. This comes from
-reading the published package, not from a trial. Before enabling vault access,
-and for each browse update, test that an `execute` script cannot get an answer
-from this hostname or send the extension's origin.
+`webRequest`. The [local run](lustret.md#building-the-workers) therefore checks
+this in the built image with browse 0.5.1 and a small synthetic extension in
+place of Pateat. The extension got its answers. These got none:
 
-This path has not been tried. Confirm on a real Container that Chrome sends the
-extension's origin on these requests, that the private name resolves while
-direct Internet access is on, that Chrome trusts the runtime's interception
-certificate, and that a page, frame or website service worker gets no answer.
-Test concurrent requests, lost replies, extension service worker restarts,
-reloads, revoked builds, an old launch and snapshot recovery.
+- an `execute` script with its own `fetch`, which browse refuses.
+- a page that names the extension's origin in a header, which Chrome ignores.
+- the extension's own frame inside a page. Chrome detaches browse from a tab
+  that contains another extension's frame.
+
+In a separate trial on 2026-12-23, `execute` offered no Node module, CDP session
+or request API either. It refused to change headers, to intercept requests and
+to open the extension's address in a tab. Repeat that trial for each update of
+browse.
+
+Nothing is configured for a deployment: the Worker has neither a release nor a
+binding to Recludat, and starts Chrome without Pateat. On a real Container,
+confirm that the private name is intercepted and that an old launch gets no
+answer. Test concurrent requests, lost replies, extension service worker
+restarts, revoked builds and snapshot recovery with the real extension.
 
 An accepted launch says nothing about current vault contents. Exercise an edit
 from a second client while the browser stays open. The next selection must

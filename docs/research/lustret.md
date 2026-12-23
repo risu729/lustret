@@ -202,7 +202,7 @@ not stored.
   the next one.
 - The Container starts without internet access. A prepare step registers the
   [site relay](lustret-files.md#the-site-relay) and the task's storage before
-  Chrome starts. It should install managed Pateat too, which is missing.
+  Chrome starts. It installs managed Pateat too, once a release is configured.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
@@ -287,8 +287,10 @@ credentials. The second one also builds the browser image and
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
 starts from that copy. Another task keeps a download through the
-[file mount](lustret-files.md#the-file-mount). The last one reaches a synthetic
-site through the [site relay](lustret-files.md#the-site-relay).
+[file mount](lustret-files.md#the-file-mount). One reaches a synthetic site
+through the [site relay](lustret-files.md#the-site-relay). The last one installs
+a synthetic extension, which alone reaches a
+[synthetic vault](lustret-pateat.md#startup-and-subsequent-reads).
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
