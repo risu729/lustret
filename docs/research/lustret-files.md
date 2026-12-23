@@ -115,7 +115,10 @@ apply. Do not copy those rules into Lustret. If a caller selects one of the
 configured network names, prefer that network for relayed web traffic.
 Resolve names to configured bindings internally. Do not offer an exclusive
 exit mode. A page, API and CDN can use different routes. Direct traffic
-does not inherit the network selection.
+does not inherit the network selection. The owner accepted this limitation
+on 2026-12-23. An
+[option that turns off traffic Lustret cannot relay](https://github.com/risu729/lustret/issues/23)
+waits for a real use case.
 
 | Flow | Initial behavior | Failure boundary |
 | --- | --- | --- |

@@ -62,8 +62,9 @@ anonymous access outside any device or browser sign-in. See the
 
 Target
 [MCP 2026-07-28 over Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
-at `/mcp`. There is no requirement for an externally exposed stdio service or an
-older protocol version. Verify discovery, method and tool headers, metadata,
+at `/mcp`. The owner confirmed on 2026-12-23 that only this version needs
+support. There is no requirement for an externally exposed stdio service.
+Verify discovery, method and tool headers, metadata,
 origin, caching and cancellation on both sides of the actual Portal before
 claiming compatibility. If an intermediary requires a different version, record
 the failing exchange with synthetic data and revisit that boundary. Keep
@@ -137,15 +138,16 @@ before sending the operation to the guest. Avoid storing raw scripts and
 responses to implement replay. Associate tabs with the current run and files
 with the task. Avoid global listing of other tasks.
 
-A ledger and a site submission cannot commit atomically. If a client times
-out or disconnects, check the operation. The site may have accepted it even
-if the CLI stopped. Keep an unresolved outcome visible after cancellation,
-a new operation ID, a session restart or a profile restore. Require evidence
-from the destination before retrying. Apply the same rule to delayed
-background work. New scripts or another profile can still repeat an action.
-Neither script inspection nor a successful login establishes authorization
-to submit, delete, spend or publish. Recheck the target and the owner's
-scope before consequential actions.
+A ledger and a site submission cannot commit atomically. If a client times out
+or disconnects, check the operation. The site may have accepted it even if the
+CLI stopped. Keep an unresolved outcome visible after cancellation, a new
+operation ID, a session restart or a profile restore. Require evidence from the
+destination before retrying. The owner confirmed on 2026-12-23 that Lustret must
+not retry by itself. It returns the error to the agent. Apply the same rule to
+delayed background work. New scripts or another profile can still repeat an
+action. Neither script inspection nor a successful login establishes
+authorization to submit, delete, spend or publish. Recheck the target and the
+owner's scope before consequential actions.
 
 The [private SQLite prototype](../../runtime/operations.mjs) serializes one
 operation per task. Status reports the oldest unresolved operation even after
@@ -269,6 +271,14 @@ shutdown of that run. On uncertain shutdown or profile invalidation, discard
 any pending save and quarantine the run until shutdown can be verified.
 Only the trusted controller can perform teardown with the original scope
 after task access ends. A task timeout alone cannot release the profile.
+
+The owner accepted two consequences on 2026-12-23. After a crash the
+previous saved copy stays unused, so sites may need a new login. After an
+unconfirmed shutdown the profile stays unavailable until the controller
+verifies that the guest stopped. The owner also accepted a new login after
+each image update for the first version.
+[Keeping logins across image updates](https://github.com/risu729/lustret/issues/22)
+is later work.
 
 Persist an authoritative revocation independently of these callbacks.
 If a save or stop won the race, an invalidation with the old revision

@@ -178,7 +178,10 @@ experiment alone cannot satisfy that gate.
 Lustret reads releases without write access to Pateat. Pin a real tag and the
 SHA-256 of its exact managed CRX. Renovate can update both together, including
 major versions. Limit the zero-day release age exception to this dependency.
-Automatic adoption requires enforced CI on the exact PR. A change to the source
+Automatic adoption requires enforced CI on the exact PR. The owner accepted
+automatic updates and a new signing key for each release on 2026-12-23. The
+[Renovate configuration](../../.github/renovate.json) has no rule for the
+managed CRX yet. A change to the source
 or grants requires separate review. Check the tested commit, publisher, tag,
 actual asset bytes, signature, signed ID, version, permissions and
 compatibility. A valid signature from a new key alone cannot identify the
