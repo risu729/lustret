@@ -104,7 +104,8 @@ ensure exclusive ownership before launch.
    run.
 4. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
-   reply, process exit, pipe EOF and absence of locks. Startup, pairing
+   reply, process exit, pipe EOF and absence of locks. It then deletes the
+   guest's own files in `/tmp`, where scripts can write. Startup, pairing
    and shutdown each have a 15-second bound. The controller allows 30
    seconds for the whole close. Its caller bounds startup through the lease.
 5. Require `closed <id>` with the same ID as the last line of output

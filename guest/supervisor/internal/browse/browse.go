@@ -17,6 +17,9 @@ const (
 	// State holds the relay's token and pairings for one browser run. The
 	// supervisor creates and deletes it. The next relay knows no old pairing.
 	State = "/tmp/lustret-browse"
+	// Temporary is where browse lets every script write, whatever its file
+	// roots say.
+	Temporary = "/tmp"
 
 	identity = "/opt/lustret/extension.id"
 )

@@ -3,10 +3,12 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -24,6 +26,7 @@ type relay struct {
 	program string
 	address string
 	state   string
+	scratch string
 	id      string
 	env     []string
 	child   *exec.Cmd
@@ -34,7 +37,7 @@ func newRelay() *relay {
 	id := browse.Extension()
 	return &relay{
 		program: browse.Program, address: browse.Address, state: browse.State,
-		id: id, env: browse.Environment(id), exited: make(chan struct{}),
+		scratch: browse.Temporary, id: id, env: browse.Environment(id), exited: make(chan struct{}),
 	}
 }
 
@@ -115,6 +118,27 @@ func (r *relay) stop() bool {
 		}
 	}
 	return os.RemoveAll(r.state) == nil
+}
+
+// clean leaves files of other users alone: the runtime keeps its own there.
+func (r *relay) clean() bool {
+	entries, err := os.ReadDir(r.scratch)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		path := filepath.Join(r.scratch, entry.Name())
+		var info syscall.Stat_t
+		if err := syscall.Lstat(path, &info); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return false
+		}
+		if int(info.Uid) == os.Getuid() && os.RemoveAll(path) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *relay) gone() <-chan struct{} {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -138,6 +139,11 @@ type unstoppable struct{ absent }
 
 func (unstoppable) stop() bool { return false }
 
+// The next task must not find what a script left.
+type dirty struct{ absent }
+
+func (dirty) clean() bool { return false }
+
 type lost struct{ absent }
 
 func (lost) gone() <-chan struct{} {
@@ -154,7 +160,9 @@ func TestDriverFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, driver := range map[string]companion{"unstoppable": unstoppable{}, "lost": lost{}} {
+	for name, driver := range map[string]companion{
+		"unstoppable": unstoppable{}, "dirty": dirty{}, "lost": lost{},
+	} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestPipeChild$")
 			cmd.Env = []string{"LUSTRET_TEST_CHILD=clean"}
@@ -165,7 +173,7 @@ func TestDriverFailure(t *testing.T) {
 			}
 			defer release(input)
 			defer release(writer)
-			if name == "unstoppable" {
+			if name != "lost" {
 				if _, err := writer.WriteString("close 0f8fad5b-d9cb-469f-a165-70867728950e\n"); err != nil {
 					t.Fatal(err)
 				}
@@ -178,5 +186,34 @@ func TestDriverFailure(t *testing.T) {
 				t.Fatal("did not close Chrome")
 			}
 		})
+	}
+}
+
+func TestClean(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "kept")
+	scratch := t.TempDir()
+	if err := errors.Join(
+		os.WriteFile(outside, nil, 0o600),
+		os.MkdirAll(filepath.Join(scratch, "left", "deep"), 0o700),
+		os.WriteFile(filepath.Join(scratch, "left", "deep", "file"), nil, 0o600),
+		os.WriteFile(filepath.Join(scratch, ".hidden"), nil, 0o600),
+		os.Symlink(outside, filepath.Join(scratch, "link")),
+		os.Symlink(filepath.Dir(outside), filepath.Join(scratch, "folder")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	r := &relay{scratch: scratch}
+	if !r.clean() {
+		t.Fatal("clean failed")
+	}
+	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
+		t.Fatalf("left %v, %v", entries, err)
+	}
+	if _, err := os.Lstat(outside); err != nil {
+		t.Fatal("followed a link")
+	}
+	r.scratch = filepath.Join(scratch, "missing")
+	if r.clean() {
+		t.Fatal("confirmed a folder that it could not read")
 	}
 }
