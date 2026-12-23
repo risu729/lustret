@@ -127,24 +127,6 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   const openTabs = () =>
     [...(run?.tabs ?? [])].map(([handle, { title }]) => ({ tab: handle, title }));
 
-  function render({ text, truncated, screenshots }) {
-    const handles = new Map([...run.tabs].map(([handle, { id }]) => [id, handle]));
-    return {
-      text,
-      truncated,
-      screenshots: screenshots
-        .filter(({ tab }) => handles.has(tab))
-        .map(({ tab, width, height, scale, mimeType, data }) => ({
-          tab: handles.get(tab),
-          width,
-          height,
-          scale,
-          mimeType,
-          data,
-        })),
-    };
-  }
-
   async function perform(owned, scope, { launch, profile }, input, idleLimit) {
     const { id, stopping } = owned.operation;
     const { signal: lease } = owned.lease;
@@ -180,9 +162,9 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
     lease.throwIfAborted();
     label(outcome.tabs);
     if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
-    const { failed, personNeeded } = outcome;
+    const { failed, personNeeded, text, truncated, screenshots } = outcome;
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
-    return finish(ended, render(outcome));
+    return finish(ended, { text, truncated, screenshots });
   }
 
   async function own(owned, scope, admitted, input, idleLimit) {

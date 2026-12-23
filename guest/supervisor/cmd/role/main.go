@@ -1,5 +1,5 @@
 // Command role verifies the privileges left by setpriv before replacing
-// itself with one of the guest's two fixed programs.
+// itself with one of the guest's three fixed programs.
 package main
 
 import (
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/risu729/lustret/guest/supervisor/internal/browse"
 	"github.com/risu729/lustret/guest/supervisor/internal/receipt"
 )
 
@@ -26,6 +27,9 @@ var statusValue = regexp.MustCompile("^[0-9 \t]*$")
 func command(args []string) (program, id string) {
 	if len(args) == 1 && args[0] == "supervisor" {
 		return supervisorPath, guest
+	}
+	if len(args) == 1 && args[0] == "browse" {
+		return browse.Program, guest
 	}
 	if len(args) == 0 || args[0] != "pateat" || receipt.Size(args[1:]) == 0 {
 		return "", ""
@@ -80,6 +84,14 @@ func launch(args []string) {
 	switch program {
 	case supervisorPath:
 		_ = syscall.Exec(supervisorPath, []string{supervisorPath}, env)
+	case browse.Program:
+		// The relay belongs to the supervisor. This process only talks to it.
+		id := browse.Extension()
+		if _, err := os.Stat(browse.State); err != nil || id == "" {
+			return
+		}
+		argv := []string{browse.Program, "mcp", "--tools", "execute"}
+		_ = syscall.Exec(browse.Program, argv, browse.Environment(id)) //nolint:gosec // G204: a fixed program. Extension accepts only a store ID.
 	case pateatPath:
 		argv := []string{pateatPath, args[1], args[2], args[3], args[4], args[5]}
 		_ = syscall.Exec(pateatPath, argv, env) //nolint:gosec // G204, G702: command validates each argument for this fixed executable without a shell.

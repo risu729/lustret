@@ -35,3 +35,16 @@ export function openInstaller(container, mode, args, signal) {
     ...(mode === "install" ? { stdin: "pipe" } : {}),
   });
 }
+
+// One browse client for one script. It holds no browser state of its own.
+export function openBrowse(container, signal) {
+  signal.throwIfAborted();
+  return container.exec([...launch, "browse"], {
+    user: "10001:10001",
+    cwd: "/",
+    signal,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+}

@@ -58,6 +58,10 @@ rmdir /home/guest/profile
 result=0
 "${as_installer[@]}" /opt/lustret/role supervisor || result=$?
 test "${result}" = 2
+# Without a running supervisor there is no relay to talk to.
+result=0
+"${as_guest[@]}" /opt/lustret/role browse </dev/null || result=$?
+test "${result}" = 2
 result=0
 "${as_guest[@]}" /opt/lustret/role pateat check "${pin[@]}" || result=$?
 test "${result}" = 2

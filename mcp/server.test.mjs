@@ -57,13 +57,12 @@ const at = "2026-12-23T10:00:00.000Z";
 const ended = (phase, failed, personNeeded = failed && false) => ({
   operation: { id: operation, phase, failed, personNeeded },
 });
-const frame = { tab: "t1", width: 1280, height: 720, scale: 1 };
 const image = { mimeType: "image/png", data: "iVBORw0KGgo=" };
 const ran = {
   ...receipt,
   tabs: [{ tab: "t1", title: "Orders" }],
   files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
-  result: { text: "Order 42", truncated: false, screenshots: [{ ...frame, ...image }] },
+  result: { text: "Order 42", truncated: false, screenshots: [image] },
 };
 const examples = {
   open_session: [{ profile: "shopping" }, { task, next }],
@@ -235,7 +234,7 @@ test("Every tool passes its arguments on once and returns the checked reply", as
       assert.ok(!isError, name);
       const value = JSON.parse(content[0].text);
       if (name === "execute") {
-        assert.deepEqual(value, { ...ran, result: { ...ran.result, screenshots: [frame] } });
+        assert.deepEqual(value, { ...ran, result: { text: "Order 42", truncated: false } });
         assert.deepEqual(content.slice(1), [{ type: "image", ...image }]);
       } else assert.deepEqual(value, reply);
     }),

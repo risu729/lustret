@@ -14,10 +14,13 @@
 !supervisor/go.mod
 !supervisor/main.go
 !supervisor/main_test.go
+!supervisor/relay.go
+!supervisor/relay_test.go
 !supervisor/cmd/pateat/main.go
 !supervisor/cmd/pateat/main_test.go
 !supervisor/cmd/role/main.go
 !supervisor/cmd/role/main_test.go
+!supervisor/internal/browse/browse.go
 !supervisor/internal/receipt/receipt.go
 !debian.sh
 !install-debian.sh

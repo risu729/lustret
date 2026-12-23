@@ -165,10 +165,10 @@ that `status` can tell after a lost reply. It names the reason of every refusal.
 
 The [session](../../runtime/session.mjs) is the object of one task with an
 unnamed profile. It implements `open_session`, `execute`, `status`, `cancel` and
-`close_session` against an interface for the guest. Its
-[tests](../../runtime/session.test.mjs) use a synthetic guest. The code that
-starts Chrome and the relay in a Container, named profiles, files, the site
-reset and the Worker around it are missing.
+`close_session` against an interface for the guest. The
+[session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
+browse. The Container around them, named profiles, files, the site reset and the
+Worker are missing.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -188,16 +188,18 @@ reset and the Worker around it are missing.
 - A start may take two minutes, a script ten and a save five. A script is then
   stopped as with `cancel`. The other two end the task. All limits here are
   proposals to bound the cost.
+- One [browse client](../../runtime/script.mjs) runs per script. A script
+  without a tab gets a new one. `personNeeded` stays false until managed Pateat
+  can report it. A script cannot
+  [close a tab or call `handoff()`](runtime.md#running-a-whole-task).
 - Canceling the first operation after a restore ends the task, as an
   [interrupted restore](#unnamed-profiles) does.
 
-Resolve the
-[click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
-before release. Always include a short text result. Pair screenshots with the
-tab, viewport and scale. Recheck the frame and document after navigation or
-layout changes. Cover popups, nested cross-origin frames, DOM and accessibility
-views, canvas and coordinate input. Prefer events and observable conditions for
-waiting.
+The [click timeouts](runtime.md#clicks-that-never-ended) seen with `execute`
+disappeared without paced input. Always include a short text result. Recheck the
+frame and document after navigation or layout changes. Cover popups, nested
+cross-origin frames, DOM and accessibility views, canvas and coordinate input.
+Prefer events and observable conditions for waiting.
 
 Authenticate before resolving any handle. Issue unpredictable task and operation
 IDs. Bind each operation to its normalized input and task. A retry of the same

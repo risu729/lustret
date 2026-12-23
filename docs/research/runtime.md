@@ -172,6 +172,54 @@ done
 test "$failed" -eq 0
 ```
 
+### Clicks that never ended
+
+On 2026-12-23 UTC the `mcp` trial above ran again with the same Chrome and
+browse 0.5.1. With default settings 11 of 15 runs reported a 20-second timeout
+for the link click, and the page received no request. With
+`OPENCODE_BROWSER_HUMAN_INPUT=off` all 14 runs completed. The two series
+overlapped on one machine. The setting turns off the
+[input pacing](browser-controls.md#when-a-click-outlasts-the-download), which
+moves the pointer in steps. The cause inside browse or Chrome is unknown.
+Lustret therefore turns it off. A site can tell such input from a person's more
+easily. Test it again with each browse update.
+
+## Running a whole task
+
+On 2026-12-23 UTC the [session trial](fixtures/session/) drove Chrome Stable
+159.0.8154.112 and browse 0.5.1 through the
+[task session](../../runtime/session.mjs), the
+[script client](../../runtime/script.mjs) and the
+[supervisor](../../guest/supervisor/). All six complete runs passed. The times
+below are from one of them.
+
+| Step | Result |
+| --- | --- |
+| First script, with a new profile | 1.2 s including Chrome, relay and pairing |
+| Next script, one click and a new page | 0.1 s |
+| Cancel a script that sent a request every 0.1 s | 7 ms, and no request in the following second |
+| Three simulated minutes without use | Clean exit, no process left, copy of the profile without the relay's token |
+| First script after the restore | 0.9 s, the page's localStorage marker survived |
+
+Every run used loopback pages and one machine. It replaced Container exec with
+child processes, so it did not check the role, the real limits of a Container or
+its snapshots.
+
+Browse 0.5.1 answered some functions inside `execute` with "This tool runs only
+inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It
+did so over its MCP server, its CLI and the relay's HTTP route. A script
+therefore cannot close a tab or wait for a person. Popups and tabs stay open
+until the browser stops.
+
+Killing the client or sending `notifications/cancelled` both stopped a running
+script. Browse sent no reply to the cancelled request. Its `tabs` tool then no
+longer marked the tab as `busy`.
+
+When the relay died during a script, the client answered with an ordinary tool
+error. By default it then started another relay that outlived the supervisor.
+Lustret sets `OPENCODE_BROWSER_AUTOSTART=0` and treats that error as a lost
+browser. An unnamed task ends with it.
+
 ## Streamable HTTP on loopback
 
 On 2026-12-21 UTC a

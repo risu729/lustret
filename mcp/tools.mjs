@@ -108,10 +108,6 @@ export const outputs = {
         truncated: v.boolean(),
         screenshots: list(
           v.strictObject({
-            tab,
-            width: count(16384),
-            height: count(16384),
-            scale: v.pipe(v.number(), v.minValue(0.1), v.maxValue(10)),
             mimeType: v.picklist(["image/png", "image/jpeg", "image/webp"]),
             data: v.pipe(v.string(), v.maxLength(limits.image), v.base64()),
           }),
