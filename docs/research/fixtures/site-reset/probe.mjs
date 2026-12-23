@@ -30,7 +30,7 @@ const server = createServer((request, response) => {
       `domain=1; Max-Age=9000; Path=/; Domain=${domain}`,
     ]);
   }
-  const embed = url.searchParams.get("embed");
+  const embed = hosts.find((host) => host === url.searchParams.get("embed"));
   response.setHeader("content-type", "text/html");
   response.end(embed ? `<iframe src="http://${embed}:${url.port}/"></iframe>` : "<p>Synthetic</p>");
 });
