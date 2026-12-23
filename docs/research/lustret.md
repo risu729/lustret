@@ -167,11 +167,23 @@ The [session](../../runtime/session.mjs) is the object of one task. It
 implements `open_session`, `execute`, `status`, `cancel`, `close_session` and
 `clear_site_data` against an interface for the guest. The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
-browse. Files and the Worker are missing. The
+browse. Files are missing. The
 [container adapter](../../runtime/container.mjs) starts, saves and stops the
 object's Container through
 [Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
 Only synthetic Containers have run it.
+
+The [private Worker](../../runtime/worker.mjs) joins these parts. Its `Runtime`
+entrypoint answers the public Worker's binding and nobody else, by fixed values
+in that binding. It creates a random task ID and passes each call to the object
+of that task. A second class holds the owner's browsers and profiles. The
+[test](../../runtime/worker.test.mjs) ran it in the local Workers runtime with a
+synthetic guest. It has no deployment configuration yet. The records of a closed
+task are never deleted yet, and asking for an unknown task creates an empty
+database. The records contain the profile's name, a saved copy's handle until
+the profile returns, and for every operation its IDs, its outcome and an unkeyed
+SHA-256 of its input. A guessed site or short script can be confirmed from that
+digest. Scripts and results are not stored.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.

@@ -164,7 +164,11 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     const gone = Promise.withResolvers();
     const leave = () => gone.reject(new Error("Lost browser"));
     lease.addEventListener("abort", leave, { once: true });
-    const work = send(owned.browser, stopping.signal);
+    // A crash must not forget a dispatch that has reached the browser.
+    const work = storage.sync().then(() => {
+      lease.throwIfAborted();
+      return send(owned.browser, stopping.signal);
+    });
     const outcome = await Promise.race([gone.promise, work]).finally(() =>
       lease.removeEventListener("abort", leave),
     );

@@ -77,7 +77,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
   // A new instance over the same storage, as after a deployment.
   state.reopen = () => {
     state.task = session({
-      storage: db.open(),
+      storage: { ...db.open(), sync: async () => faults.sync?.() },
       guest,
       browsers: {
         take: async (...args) => shared.take(...args),
@@ -201,6 +201,18 @@ test("a task that was never opened refuses every call", async (t) => {
     names.map(() => ({ refused: "no_task" })),
   );
   await empty.alarm();
+});
+
+test("a script reaches the browser only after its record is safe", async (t) => {
+  const held = gate();
+  const state = setup(t, { sync: () => held.promise });
+  const running = state.execute(state.first);
+  await state.reached("start");
+  await turn();
+  assert.equal((await state.call("status")).operation.phase, "dispatched");
+  assert(!state.names().includes("run"));
+  held.resolve();
+  assert.equal((await running).operation.phase, "completed");
 });
 
 test("an operation outlives its call and blocks another one", async (t) => {
