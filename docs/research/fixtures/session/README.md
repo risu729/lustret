@@ -9,8 +9,8 @@ The clock and the Container API are simulated.
 
 Follow the [input setup](../delivery/README.md#prepare-the-inputs). Use an
 unprivileged user on Linux amd64 with nested user namespaces, bubblewrap,
-OpenSSL and Chrome's shared libraries, and the repository's Go and Node
-versions.
+OpenSSL and Chrome's shared libraries, the repository's Go and Node versions
+and its installed packages.
 
 ```sh
 mise exec -- bash docs/research/fixtures/session/run.sh "$chrome" "$scratch"
@@ -31,7 +31,9 @@ key and builds the supervisor offline, as the image does.
    finds the page's marker in the restored profile, after a new pairing. The new
    relay refuses the old token.
 5. Close the task. Another task finds the marker in the same named profile.
-6. Kill the relay during a script. The task must end without reporting the
+6. Seed two synthetic sites and clear one of them. Only its tab may close and
+   only its data may go, although the page writes again while it closes.
+7. Kill the relay during a script. The task must end without reporting the
    operation as completed. No process and no copy of the profile may remain.
 
 See the [results and limitations](../../runtime.md#running-a-whole-task).

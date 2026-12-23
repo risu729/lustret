@@ -47,6 +47,10 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
         log.push(["run", input]);
         return Promise.race([lost.promise, Promise.try(() => run(input, signal))]);
       },
+      clear(domain) {
+        log.push(["clear", domain]);
+        return Promise.race([lost.promise, Promise.try(() => faults.clear(domain))]);
+      },
       async close() {
         log.push("close");
         exit.resolve();
@@ -190,7 +194,7 @@ test("a task that was never opened refuses every call", async (t) => {
     waitUntil: assert.fail,
   });
   const args = { operation: state.first, script: "1" };
-  const names = ["execute", "status", "cancel", "close_session"];
+  const names = ["execute", "status", "cancel", "clear_site_data", "close_session"];
   const replies = await Promise.all(names.map((name) => empty.call(name, args)));
   assert.deepEqual(
     replies,
@@ -321,6 +325,48 @@ test("cancel tells a confirmed stop from an uncertain one", async (t) => {
     operation: state.first,
   });
   assert.equal((await state.call("status")).browser, "running");
+});
+
+test("a site is cleared only after its domain was confirmed", async (t) => {
+  const replies = [true, false];
+  const state = setup(t, {
+    clear: () => ({ cleared: replies.shift(), tabs: [page(2, "Other")] }),
+  });
+  const clear = (operation, args) => state.call("clear_site_data", { operation, ...args });
+  const site = "www.shop.例え.jp";
+  const asked = await clear(state.first, { site });
+  assert.deepEqual(asked, { confirm: "xn--r8jz45g.jp", unicode: "例え.jp" });
+  assert.deepEqual(await clear(state.first, { site: "co.jp" }), { refused: "bad_site" });
+  assert.deepEqual(await clear(state.first, { site, confirm: site }), { refused: "not_confirmed" });
+  assert.deepEqual([state.log.length, (await state.call("status")).next], [0, state.first]);
+
+  const { confirm } = asked;
+  const one = await clear(state.first, { site, confirm });
+  assert.deepEqual([one.domain, one.operation.failed], [confirm, false]);
+  assert.deepEqual(state.log, [
+    ["start", { kind: "fresh" }],
+    ["clear", confirm],
+  ]);
+  assert.deepEqual(
+    (await state.call("status")).tabs.map(({ title }) => title),
+    ["Other"],
+  );
+  // The same operation is not repeated, but a new one is.
+  assert.deepEqual(await clear(state.first, { site, confirm }), { ...one, next: one.next });
+  const two = await clear(one.next, { site: confirm, confirm });
+  assert.equal(two.operation.failed, true);
+  assert.equal(state.names().filter((name) => name === "clear").length, 2);
+  assert.deepEqual(await state.execute(state.first), { refused: "stale_operation" });
+});
+
+test("a browser lost during a site reset ends the task", async (t) => {
+  const state = setup(t, { clear: never });
+  const args = { operation: state.first, site: "example.com", confirm: "example.com" };
+  const clearing = state.call("clear_site_data", args);
+  await state.reached("clear");
+  state.crash();
+  assert.deepEqual(await clearing, { refused: "no_task" });
+  assert(free(state));
 });
 
 test("a cancel before the browser is ready sends nothing", async (t) => {

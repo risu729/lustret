@@ -92,6 +92,39 @@ test("a new container starts closed and is prepared before Chrome", async () => 
   assert.equal(await guest.snapshot(), copy);
 });
 
+test("a site reset asks the supervisor and then lists the tabs", async () => {
+  const { container, outputs, start } = setup();
+  const { exec } = container;
+  const answers = {
+    supervisor: (line) => line.replace(/^clear (\S+) example\.com\n$/u, "cleared $1\n"),
+    browse(line) {
+      const tabs = [{ tab: 4, title: "Other", busy: false }];
+      const result = { resultType: "complete", content: [], structuredContent: { tabs } };
+      return `${JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(line).id, result })}\n`;
+    },
+  };
+  const written = [];
+  container.exec = async (argv, options) => {
+    const role = argv.at(-1);
+    const process = await exec(argv, options);
+    const output = outputs.at(-1);
+    const stdin = new WritableStream({
+      write(chunk) {
+        const line = new TextDecoder().decode(chunk);
+        written.push(role);
+        output.enqueue(new TextEncoder().encode(answers[role](line)));
+      },
+    });
+    return { ...process, stdin };
+  };
+  const browser = await start();
+  assert.deepEqual(await browser.clear("example.com"), {
+    cleared: true,
+    tabs: [{ id: 4, title: "Other", busy: false }],
+  });
+  assert.deepEqual(written, ["supervisor", "browse"]);
+});
+
 test("a restore names the copy and no image", async () => {
   const { calls, start } = setup();
   await start({ kind: "restore", snapshot: copy });

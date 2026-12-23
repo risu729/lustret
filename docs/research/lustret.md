@@ -164,10 +164,10 @@ that `status` can tell after a lost reply. It names the reason of every refusal.
 ### One Durable Object per task
 
 The [session](../../runtime/session.mjs) is the object of one task. It
-implements `open_session`, `execute`, `status`, `cancel` and `close_session`
-against an interface for the guest. The
+implements `open_session`, `execute`, `status`, `cancel`, `close_session` and
+`clear_site_data` against an interface for the guest. The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
-browse. Files, the site reset and the Worker are missing. The
+browse. Files and the Worker are missing. The
 [container adapter](../../runtime/container.mjs) starts, saves and stops the
 object's Container through
 [Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
@@ -339,14 +339,28 @@ resets permissions, including those of other sites embedded in its pages. It
 keeps the site's data embedded in other sites and the
 sessionStorage of tabs that stay open.
 
-The remaining choices are proposals. Close the task's tabs of that site first,
-so that no page keeps its sessionStorage or writes during the deletion. Use
-Chrome's own operation instead of a cleanup extension, a separate deletion
-service or a list of storage calls. Show the registrable domain including
-private suffixes, in ASCII and Unicode, before deletion. Reject an empty target,
-a public suffix or an uncertain scope. Never broaden a failed deletion silently.
+The remaining choices are proposals. They are implemented and open to change.
+
+- `clear_site_data` runs as an operation of the task. It starts the browser if
+  necessary and restores the profile first.
+- The [runtime](../../runtime/site.mjs) shows the registrable domain in ASCII
+  and Unicode before the deletion. A private suffix such as `github.io` counts
+  as a public suffix. It refuses a public suffix, an IP address and a host
+  without a dot.
+- The [guest](../../guest/supervisor/reset.go) closes the task's tabs of that
+  site first, so that no page keeps its sessionStorage or writes during the
+  deletion. A `beforeunload` handler cannot prevent that. An `about:blank` popup
+  of the site stays open.
+- It then makes the [same calls](../../guest/supervisor/reset.js) as the button
+  in Chrome's settings instead of using a cleanup extension or a list of storage
+  calls. It waits until Chrome lists nothing of the site any more.
+- The operation ends as failed if a tab does not close, if data remains or if
+  Chrome's own list of suffixes splits the domain into several sites. In the
+  last case nothing was deleted. A failed deletion is never broadened.
+
 A reset removes only the browser's copy of a login. The site's server may still
-accept that session elsewhere.
+accept that session elsewhere. A tab of another site that embeds this one stays
+open and keeps that embedded data, as in Chrome.
 
 ### Named profiles
 

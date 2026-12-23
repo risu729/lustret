@@ -36,10 +36,12 @@ export async function startBrowser({ container, lease, waitUntil }) {
   const interrupt = () => aborted.reject(new Error("Interrupted browser run"));
   signal.addEventListener("abort", interrupt, { once: true });
 
-  let expected = started;
-  let received = "";
   const ready = Promise.withResolvers();
   ready.promise.catch(ignore);
+  // Every transcript that this side allows now, and who waits for its end.
+  let allowed = [started];
+  let answered = ready.resolve;
+  let received = "";
 
   // Output must always be a prefix of what this side has asked for. An early
   // or foreign acknowledgement fails here, however late it is read.
@@ -47,8 +49,8 @@ export async function startBrowser({ container, lease, waitUntil }) {
     const decoder = new TextDecoder("utf-8", { fatal: true });
     for await (const chunk of stdout) {
       received += decoder.decode(chunk, { stream: true });
-      check(expected.startsWith(received));
-      if (received === started) ready.resolve();
+      check(allowed.some((text) => text.startsWith(received)));
+      if (allowed.includes(received)) answered(received);
     }
     decoder.decode();
   }
@@ -87,6 +89,36 @@ export async function startBrowser({ container, lease, waitUntil }) {
   const hold = () => waitUntil(ended);
   hold();
 
+  let asked = false;
+  // The caller sends one request at a time and none after close.
+  async function ask(verb, answers, ...args) {
+    const { input } = await running;
+    signal.throwIfAborted();
+    check(!asked && allowed.length === 1 && received === allowed[0]);
+    asked = true;
+    const id = crypto.randomUUID();
+    allowed = answers.map((answer) => `${received}${answer} ${id}\n`);
+    const [, failed] = allowed;
+    const answer = new Promise((resolve) => {
+      answered = resolve;
+    });
+    await input.write(new TextEncoder().encode(`${[verb, id, ...args].join(" ")}\n`));
+    return { input, answer: answer.then((text) => text !== failed) };
+  }
+
+  // Delete one site's data. Resolve to whether Chrome confirmed the deletion. The
+  // supervisor limits each step. If it gives up, the run ends.
+  async function clear(domain) {
+    const { answer } = await ask("clear", ["cleared", "failed"], domain);
+    const lost = ended.then(() => {
+      throw new Error("Lost browser");
+    });
+    const cleared = await Promise.race([lost, answer]);
+    allowed = [received];
+    asked = false;
+    return cleared;
+  }
+
   let closing = false;
   async function close() {
     check(!closing);
@@ -99,16 +131,12 @@ export async function startBrowser({ container, lease, waitUntil }) {
     const late = setTimeout(refuse, closeLimit);
     lease.addEventListener("abort", refuse, { once: true });
     async function exchange() {
-      const { input, exit } = await running;
-      signal.throwIfAborted();
-      check(received === started);
-      const id = crypto.randomUUID();
-      expected = `${started}closed ${id}\n`;
+      const { exit } = await running;
       const [[code]] = await Promise.all([
         exit,
-        input.write(new TextEncoder().encode(`close ${id}\n`)).then(() => input.close()),
+        ask("close", ["closed"]).then(({ input }) => input.close()),
       ]);
-      check(code === 0 && received === expected);
+      check(code === 0 && received === allowed[0]);
     }
     try {
       await Promise.race([refused.promise, exchange()]);
@@ -128,7 +156,7 @@ export async function startBrowser({ container, lease, waitUntil }) {
     run.abort();
     throw new Error("Unavailable browser");
   }
-  return { close, ended, hold };
+  return { clear, close, ended, hold };
 }
 
 // Stop an idle temporary task and publish its profile for the same task.
