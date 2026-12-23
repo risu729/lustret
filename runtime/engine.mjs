@@ -32,6 +32,7 @@ async function attach(incoming, client, head) {
 export async function engine(path, local) {
   const created = new Map();
   const copies = new Set();
+  let closed = false;
 
   async function create(incoming, name) {
     const container = await json(incoming);
@@ -39,7 +40,8 @@ export async function engine(path, local) {
     container.Image = local.get(image) ?? image;
     container.HostConfig = { ...container.HostConfig, SecurityOpt };
     if (/^[^/]+\/[^@]+@sha256:/u.test(image) && !local.has(image))
-      await docker("pull", "-q", image);
+      await docker("image", "inspect", image).catch(() => docker("pull", "-q", image));
+    if (closed) throw new Error("The relay is closed");
     created.set(name, image);
     return JSON.stringify(container);
   }
@@ -51,11 +53,12 @@ export async function engine(path, local) {
       method === "POST" && pathname.endsWith("/containers/create")
         ? await create(incoming, searchParams.get("name"))
         : null;
-    if (method === "POST" && pathname.endsWith("/commit")) copies.add(searchParams.get("repo"));
     const length = body === null ? {} : { "content-length": Buffer.byteLength(body) };
     const outgoing = request(
       { socketPath: socket, method, path: url, headers: { ...headers, ...length } },
       (answer) => {
+        if (pathname.endsWith("/commit") && answer.statusCode === 201)
+          copies.add(searchParams.get("repo"));
         response.writeHead(answer.statusCode, answer.headers);
         answer.pipe(response);
       },
@@ -67,7 +70,10 @@ export async function engine(path, local) {
   }
 
   const server = createServer((incoming, response) => {
-    forward(incoming, response).catch(() => response.destroy());
+    forward(incoming, response).catch((error) => {
+      console.error(error);
+      response.writeHead(500).end();
+    });
   });
   server.on("upgrade", (incoming, client, head) => {
     attach(incoming, client, head).catch(() => client.destroy());
@@ -77,6 +83,7 @@ export async function engine(path, local) {
   return {
     created,
     async close() {
+      closed = true;
       server.closeAllConnections();
       server.close();
       if (created.size) await docker("rm", "--force", "--volumes", ...created.keys());

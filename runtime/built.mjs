@@ -74,15 +74,18 @@ async function connected(t) {
   const directory = await mkdtemp(join(tmpdir(), "lustret-built-"));
   const socket = join(directory, "docker.sock");
   const relay = await engine(socket, new Map(images.map(({ image, tag }) => [image, tag])));
-  const server = new Miniflare({
+  let server;
+  t.after(async () => {
+    try {
+      await server?.dispose();
+    } finally {
+      await relay.close().finally(() => rm(directory, { recursive: true }));
+    }
+  });
+  server = new Miniflare({
     cf: false,
     containerEngine: `unix://${socket}`,
     workers: [front, back],
-  });
-  t.after(async () => {
-    await server.dispose();
-    await relay.close();
-    await rm(directory, { recursive: true });
   });
 
   const jwt = await new SignJWT({ type: "app" })
@@ -147,5 +150,6 @@ return [await page.textContent("h1"), await page.screenshot()];`,
   await visit("Second");
   // The second one starts from the copy that the first one left.
   const [[, first], [, second]] = guests();
-  assert.notEqual(first, second);
+  assert.match(first, /^lustret@sha256:/u);
+  assert.match(second, /^workerd-container-snap-/u);
 });
