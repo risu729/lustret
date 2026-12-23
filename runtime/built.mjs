@@ -135,7 +135,12 @@ async function connected(t) {
     return { ...JSON.parse(content[0].text), images: content.slice(1) };
   };
   const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
-  return { use, guests };
+  const stored = async (key) => {
+    const bucket = await server.getR2Bucket("FILES", "lustret-runtime");
+    const object = await bucket.get(key);
+    return object?.text();
+  };
+  return { use, guests, stored };
 }
 
 const limit = { timeout: 90_000 };
@@ -174,6 +179,38 @@ return [await page.textContent("h1"), await page.screenshot()];`,
   const [[, first], [, second]] = guests();
   assert.match(first, /^lustret@sha256:/u);
   assert.match(second, /^workerd-container-snap-/u);
+});
+
+test("Chrome's downloads outlive its Container", limit, async (t) => {
+  const { use, stored } = await connected(t);
+  const { task, next } = await use("open_session", { profile: "shop" });
+  const save = await use("execute", {
+    task,
+    operation: next,
+    // Longer than one part, so that Chrome's rename follows a multipart upload.
+    script: `await page.evaluate(() => {
+  document.body.innerHTML = "<a id=save download='結果 1.txt'>Save</a><input type=file>";
+  const large = new Blob(["synthetic ".repeat(1_000_000)]);
+  document.querySelector("a").href = URL.createObjectURL(large);
+});
+await page.click("#save");
+await page.screenshot({ path: "/files/out/shot.png" });
+await page.setInputFiles("input", "/files/out/shot.png");
+return page.evaluate(() => document.querySelector("input").files[0].name);`,
+  });
+  assert.match(save.result.text, /shot\.png/u);
+  let { files } = save;
+  const listed = () => files.map(({ name }) => name).toSorted();
+  // The script can end before the download does.
+  for (let left = 50; listed().length < 2 && left > 0; left -= 1) {
+    // oxlint-disable-next-line no-await-in-loop -- Ask again until it is there.
+    ({ files } = await use("status", { task }));
+  }
+  assert.deepEqual(listed(), ["shot.png", "結果 1.txt"]);
+  assert.equal(files.find(({ name }) => name !== "shot.png").bytes, 10_000_000);
+  // The copy of the profile is taken without the mount.
+  assert.equal((await use("close_session", { task })).closed, true);
+  assert((await stored(`tasks/${task}/out/結果 1.txt`)) === "synthetic ".repeat(1_000_000));
 });
 
 test("Chrome reaches public sites through the network Worker", limit, async (t) => {

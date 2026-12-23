@@ -21,10 +21,13 @@ export default defineConfig({
       // The default virtual network, where the account's routes for single hosts
       // apply.
       NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" }),
+      // The files of tasks, each below its own prefix.
+      FILES: bindings.r2({ name: "lustret-files" }),
       // The owner's own hosts, separated by spaces. The relay refuses them.
       BLOCKED_HOSTS: bindings.secret(),
     },
     exports: {
+      Files: exports.worker(),
       Network: exports.worker(),
       Runtime: exports.worker(),
       Browsers: exports.durableObject({ storage: "sqlite" }),

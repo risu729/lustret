@@ -23,12 +23,12 @@ const tools = {
   },
   execute: {
     description:
-      "Run JavaScript that drives the browser of a task. script is the body of an async function: return a value to get it, or a screenshot from await page.screenshot(). It has a Playwright-style page for the tab (goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector, evaluate). await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. console output is returned too. page.close, context.pages, context.newPage and handoff do not work here. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. If personNeeded is true, stop and tell the user what the page asks for. A null result means that this call did not see the operation end. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
+      "Run JavaScript that drives the browser of a task. script is the body of an async function: return a value to get it, or a screenshot from await page.screenshot(). It has a Playwright-style page for the tab (goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector, evaluate). await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. console output is returned too. A download of the page appears in files once it is complete, and so does what the script saves below /files/out, such as page.screenshot({ path: '/files/out/a.png' }). page.close, context.pages, context.newPage and handoff do not work here. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. If personNeeded is true, stop and tell the user what the page asks for. A null result means that this call did not see the operation end. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
     annotations: { ...destroy, openWorldHint: true },
   },
   status: {
     description:
-      "Get the state of a task: the last operation or the named one, the next operation ID, the oldest operation with an unknown outcome, open tabs and files. It never starts the browser.",
+      "Get the state of a task: the last operation or the named one, the next operation ID, the oldest operation with an unknown outcome, open tabs and complete files. Ask again for a download that is still running. It never starts the browser.",
     annotations: { ...read, openWorldHint: false },
   },
   cancel: {

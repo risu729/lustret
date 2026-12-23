@@ -1,18 +1,19 @@
 # Browser image
 
-The [Dockerfile](Dockerfile) builds the Linux x64 browser component.
-It includes Google Chrome Stable, CJK fonts, the native browse CLI and
-relay, the matching local Chrome extension and the TigrisFS binary.
-The [process supervisor](supervisor/main.go) can start and close one
-browser with its relay. The image has no automatic session entrypoint.
-Filesystem mounts, profile restoration, managed sign-in and deployment
-still require integration. The managed CRX is supplied at launch.
+The [Dockerfile](Dockerfile) builds the Linux x64 browser component. It includes
+Google Chrome Stable, CJK fonts, the native browse CLI and relay, the matching
+local Chrome extension and the TigrisFS binary. The
+[process supervisor](supervisor/main.go) can start and close one browser with
+its relay. The image has no automatic session entrypoint. Managed sign-in and
+deployment still require integration. The managed CRX is supplied at launch.
 
 ## Running a guest command
 
 The [private launcher](../runtime/guest.mjs) fixes the executable, working
 directory, role and streams for each Container exec. Chrome's supervisor and the
-browse client use UID and GID 10001. The installer uses 10002. All participating
+browse client use UID and GID 10001. The installer uses 10002. The
+[file mount](../docs/research/lustret-files.md#the-file-mount) starts as root,
+because it opens `/dev/fuse`, and then changes to 10003. All participating
 processes stay inside a single trusted guest.
 
 With Durable Object scheduling, the
@@ -253,8 +254,9 @@ explicit false. [The wire test](tigrisfs/wire_test.go) uses the upstream S3
 client with anonymous requests and an HTTP/1.1 loopback receiver that withholds
 the interim response. It checks the header, first byte delay, body size and
 digest on small and large PUTs and a multipart upload. The build leaves the flag
-off. Enabling it can send a body before the server rejects the headers. The
-tests do not mount FUSE or contact a storage service.
+off and [the launcher](../runtime/guest.mjs) sets it. It can send a body before
+the server rejects the headers. The tests do not mount FUSE or contact a storage
+service.
 
 ## What the checks cover
 

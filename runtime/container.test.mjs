@@ -14,9 +14,41 @@ const fixed = {
 const fresh = { kind: "fresh" };
 const lost = { name: "Error", message: "Lost container" };
 
+// A process that has ended already.
+const quick = (code, text = "") => ({ exitCode: code, stdout: new Response(text).body });
+
+// What the guest does with the files of the task. report prints the complete
+// ones. The mount ends once it is unmounted.
+function filesystem({ report = () => "", unmount = 0 }) {
+  const steps = [];
+  const recorded = [];
+  const mounted = Promise.withResolvers();
+  return {
+    steps,
+    recorded,
+    record: async (files) => recorded.push(files),
+    exec(argv) {
+      if (argv.includes("/usr/local/bin/tigrisfs")) {
+        steps.push("mount");
+        return { exitCode: mounted.promise };
+      }
+      if (argv[0] === "/usr/bin/umount") {
+        steps.push("unmount");
+        mounted.resolve(0);
+        return quick(unmount);
+      }
+      if (argv.at(-1) !== "files") return null;
+      steps.push("report");
+      const text = report();
+      return quick(text === null ? 1 : 0, text ?? "");
+    },
+  };
+}
+
 // A synthetic Container whose supervisor reports started at once. running and
 // monitor follow Cloudflare's reference.
-function setup({ prepare = async () => {}, destroy } = {}) {
+function setup({ prepare = async () => {}, destroy, ...faults } = {}) {
+  const files = filesystem(faults);
   const calls = [];
   const signals = [];
   const outputs = [];
@@ -33,6 +65,8 @@ function setup({ prepare = async () => {}, destroy } = {}) {
     monitor: () => exited.promise,
     async exec(argv, { signal }) {
       signal.throwIfAborted();
+      const process = files.exec(argv);
+      if (process) return process;
       calls.push(["exec", argv.at(-1)]);
       signals.push(signal);
       const output = new ReadableStream({
@@ -63,10 +97,12 @@ function setup({ prepare = async () => {}, destroy } = {}) {
       calls.push(["prepare", given.container === container]);
       await prepare(given);
     },
+    record: files.record,
   });
   return {
     calls,
     container,
+    files,
     guest,
     lease,
     outputs,
@@ -90,6 +126,43 @@ test("a new container starts closed and is prepared before Chrome", async () => 
   assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
   assert.deepEqual(calls[0][1], { image, ...fixed });
   assert.equal(await guest.snapshot(), copy);
+});
+
+test("the files are mounted before Chrome and gone before a copy", async () => {
+  let text = "";
+  const { calls, files, guest, start } = setup({ report: () => text });
+  const browser = await start();
+  assert.deepEqual(files.steps, ["mount", "report"]);
+  text = '{"name":"a b.txt","bytes":3}\n{"name":"c","bytes":0}\n';
+  await browser.report();
+  // A report that fails changes nothing and hides no outcome.
+  text = null;
+  await browser.report();
+  assert.deepEqual(files.recorded, [
+    [],
+    [
+      { name: "a b.txt", bytes: 3 },
+      { name: "c", bytes: 0 },
+    ],
+  ]);
+  files.steps.length = 0;
+  // Logins are still saved if the last files are not confirmed.
+  assert.equal(await guest.snapshot(), copy);
+  assert.deepEqual(files.steps, ["report", "unmount"]);
+  assert.deepEqual(calls.at(-1), ["snapshot"]);
+});
+
+test("Chrome does not start without the mount", async () => {
+  const { names, start } = setup({ report: () => null });
+  await assert.rejects(start(), /Unavailable files/u);
+  assert.deepEqual(names(), ["start", "prepare"]);
+});
+
+test("a disk with the mount still on it is not copied", async () => {
+  const { guest, names, start } = setup({ unmount: 32 });
+  await start();
+  await assert.rejects(guest.snapshot(), /Unavailable files/u);
+  assert(!names().includes("snapshot"));
 });
 
 test("a site reset asks the supervisor and then lists the tabs", async () => {

@@ -1,5 +1,5 @@
 // Command role verifies the privileges left by setpriv before replacing
-// itself with one of the guest's three fixed programs.
+// itself with one of the guest's fixed programs.
 package main
 
 import (
@@ -20,6 +20,7 @@ const (
 	maxStatus      = 64 << 10
 	supervisorPath = "/opt/lustret/supervisor"
 	pateatPath     = "/opt/lustret/pateat"
+	filesPath      = "/opt/lustret/files"
 )
 
 var statusValue = regexp.MustCompile("^[0-9 \t]*$")
@@ -30,6 +31,9 @@ func command(args []string) (program, id string) {
 	}
 	if len(args) == 1 && args[0] == "browse" {
 		return browse.Program, guest
+	}
+	if len(args) == 1 && args[0] == "files" {
+		return filesPath, guest
 	}
 	if len(args) == 0 || args[0] != "pateat" || receipt.Size(args[1:]) == 0 {
 		return "", ""
@@ -82,8 +86,8 @@ func launch(args []string) {
 	}
 	env := []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	switch program {
-	case supervisorPath:
-		_ = syscall.Exec(supervisorPath, []string{supervisorPath}, env)
+	case supervisorPath, filesPath:
+		_ = syscall.Exec(program, []string{program}, env) //nolint:gosec // G204: one of two fixed programs.
 	case browse.Program:
 		// The relay belongs to the supervisor. This process only talks to it.
 		id := browse.Extension()

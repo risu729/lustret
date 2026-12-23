@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/risu729/lustret/guest/supervisor/internal/share"
 )
 
 const (
@@ -252,6 +254,15 @@ type companion interface {
 	stop() bool
 }
 
+// Without the mount a download would stay in a Container that nobody keeps.
+func (b *browser) keepDownloads(deadline time.Time) bool {
+	params := map[string]string{"behavior": "deny"}
+	if share.Mounted(share.Root, "/") {
+		params = map[string]string{"behavior": "allow", "downloadPath": share.Output}
+	}
+	return b.call("Browser.setDownloadBehavior", params, &struct{}{}, deadline)
+}
+
 func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, output io.Writer, limit time.Duration) bool {
 	if product == "" || !unlocked(path) {
 		return false
@@ -262,7 +273,8 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 	}
 	defer b.finish()
 	defer driver.stop()
-	if !b.verified(time.Now().Add(limit)) || !driver.connect(b, time.Now().Add(limit)) {
+	if !b.verified(time.Now().Add(limit)) || !b.keepDownloads(time.Now().Add(limit)) ||
+		!driver.connect(b, time.Now().Add(limit)) {
 		return false
 	}
 	if _, err := io.WriteString(output, "started\n"); err != nil {

@@ -26,6 +26,7 @@ export class Task extends worker.Task {
         return {
           ended: ended.promise,
           hold() {},
+          async report() {},
           async run({ script }) {
             return {
               failed: false,

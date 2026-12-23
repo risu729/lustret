@@ -99,6 +99,46 @@ a canceled transfer, 429/503 responses, a lost commit reply and a restart
 between completion and publication. Check actual Chrome → FUSE → private
 adapter → R2 explicitly. The component trials do not establish this path.
 
+### The file mount
+
+The owner chose FUSE with TigrisFS on 2026-12-16. `/files` in the guest is a
+[TigrisFS mount](../../runtime/guest.mjs). Its S3 calls go to a name that only
+the Container's HTTP intercept knows. The
+[private Worker](../../runtime/storage.mjs) answers them from an R2 binding and
+puts the prefix of the task before every key. The intercept fixes the task, and
+the guest holds no storage key.
+
+- `in/` is for uploads. The Worker refuses every change there. The mount can
+  show such a change until it finds out, but it never reaches the bucket.
+- `out/` is Chrome's download folder. Scripts can also save there and attach
+  files from both.
+- Chrome renames a download once it is complete. The guest's
+  [report](../../guest/supervisor/cmd/files/main.go) therefore skips the
+  temporary names, calls `fsync` on every other file and names those that
+  succeeded with their size. The task [records](../../runtime/files.mjs) a file
+  only if the bucket has it in the same size, together with its ETag. A file
+  that changes later gets a new ID. No download events are needed for this, so
+  the task does not know which tab started a download.
+- The report runs after each script, on `status` and before a save. After a
+  script it gets 20 seconds. A larger file appears in a later `status`. A file
+  that the storage refused stays unlisted and the agent gets no reason.
+- A download does not keep the browser open. A long one needs `keepOpenMinutes`.
+- Before a save the guest unmounts `/files`, because the saved copy of the disk
+  must not contain it. If the storage does not confirm the last files, the
+  profile is still saved.
+- A task may write 20 GiB in total. A rename counts again, because the storage
+  copies the file. A single copy ends at 5 GB. One task lists 100 files.
+- The files and all records of a task are deleted a day after it ends. A task
+  that nobody ends could go on for a day, so there it takes two days from the
+  last save.
+
+TigrisFS runs as a user of its own, so that a script cannot stop it. The
+[local run](lustret.md#building-the-workers) uses real Chrome, FUSE and TigrisFS
+against the local R2 of the Workers runtime. It downloads 10 MB in two parts,
+saves a screenshot, attaches it to a page and compares the bytes after the task
+has ended. It does not cover larger files, a slow or failing bucket or a real
+Cloudflare Container. `create_upload` and `create_download` are still missing.
+
 ## Which traffic can use which route?
 
 An [earlier test](network.md) found that HTTP and HTTPS interception with
