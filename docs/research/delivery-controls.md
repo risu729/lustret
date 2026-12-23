@@ -87,9 +87,8 @@ material are disposable. The following experiments address different risks.
   List only A in the system host's allowed origins, then only B before the
   next launch of the same profile. With distinct keys in three pairs,
   [six allowed calls and six denials](data/delivery/host.csv) matched the
-  expected origin. This tested host selection only. Single-use grants,
-  isolation against other local processes, the real managed build, snapshot
-  restore and the server-side exchange still need tests.
+  expected origin. This tested host selection only. The owner later decided
+  [not to use Native Messaging](lustret-pateat.md#startup-and-subsequent-reads).
 - **Same-key updates.** A historical comparison used a copied profile and the
   same key with and without an update listener. On the first launch, the passive
   arm saw the new version in 0/5 trials in about five seconds. Calling

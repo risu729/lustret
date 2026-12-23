@@ -53,7 +53,7 @@ input. The [shared parser](receipt.mjs) checks only its shape and limits.
 
 Recheck ownership, compatibility and revocation before starting Chrome.
 Check actual extension readiness separately. Deployment wiring, the
-denial of direct public requests for the asset, host authorization and
+denial of direct public requests for the asset, launch authorization and
 the managed release still require integration. See the
 [local trials](../docs/research/delivery-controls.md#getting-the-managed-crx-to-the-guest).
 
@@ -63,7 +63,8 @@ On December 21, 2026, three offline trials used Chrome Stable
 159.0.8154.112 on Linux and the Pateat packer. Each trial signed a copy of
 a regular WXT build with five content scripts. For the fixture, remove
 the fixed manifest key, add `nativeMessaging` and set the version to
-`0.1.0`. The regular ZIP was 5,104,498 bytes. All three 5,134,473-byte
+`0.1.0`. The verifier now refuses `nativeMessaging`, because the design
+no longer uses it. The regular ZIP was 5,104,498 bytes. All three 5,134,473-byte
 CRXs matched their pins and signatures, with a distinct ID and digest
 each time. No keys or profiles remained after the trials.
 

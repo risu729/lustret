@@ -10,7 +10,7 @@ import zipfile
 
 MIB = 1024 * 1024
 HOSTS = ["https://*/*", "http://*/*"]
-APIS = ["storage", "offscreen", "alarms", "idle", "nativeMessaging"]
+APIS = ["storage", "offscreen", "alarms", "idle"]
 EXTENSION_POLICY = (
     "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; "
     "connect-src 'self' https: http://localhost:* http://127.0.0.1:*"

@@ -35,35 +35,72 @@ sole match, a default or an empty result.
 
 ## Startup and subsequent reads
 
-Use a single-use grant **on every controlled Chrome
-launch**, including a restored profile. Associate it with the owner, run,
-approved extension identity and build, connection and a short expiry.
-The profile itself conveys no grant. Keep normal browsing and restored
-network activity paused until readiness is verified.
+The owner decided on 2026-12-23 not to use Native Messaging. Managed Pateat
+sends its requests to the Lustret Worker itself, and the Worker decides whether
+to answer. No grant enters the guest, so the extension has nothing to redeem or
+keep. The request details below are a proposal.
 
-Deliver the grant through
-[Chrome Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging).
-It uses process stdin and stdout. It does not require a stdio MCP endpoint. A
-managed-only host needs the verified extension ID of this release, a protected
-system installation,
-[user host overrides disabled](https://chromeenterprise.google/policies/native-messaging-user-level-hosts/)
-and a way to exclude other local callers. A Container intercept or an extension
-origin alone cannot authenticate the process. Check whether the required
-isolation is achievable before adding this permission.
+Give each launch its own record with the owner, run, installed release and
+allowed connections. The Durable Object
+[intercepts one private HTTPS hostname](https://developers.cloudflare.com/containers/configuration/workers-connections/).
+Register it before the container starts, so that the
+[certificate file exists](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#https-traffic),
+and before any broader rule, which would otherwise take its requests. Start with
+a handler that refuses everything. Before each controlled Chrome start,
+including a restored profile, replace it with the handler for that launch and
+pass the container and launch in `props`. A request then arrives like this:
 
-Redeem the grant once at a fixed, private destination. Disallow redirects,
-cookies and caching. Bound each request by purpose and connection. Keep
-short-lived run credentials in privileged memory or restricted
-[session storage](https://developer.chrome.com/docs/extensions/reference/api/storage).
-Test concurrent redemption, lost replies, extension service worker restarts,
-reloads, revoked builds and snapshot recovery. A failed bootstrap must
-invalidate the old grant. Never include a grant in arguments, logs, the
-image or the saved profile. This design assumes a trusted guest and publisher.
+```text
+POST https://pateat.invalid/vault          written by the guest
+Origin: chrome-extension://<32 letters>    written by the guest
+props: { containerId, launchId }           attached by the Durable Object
+```
 
-A startup grant says nothing about current vault contents. Exercise an edit from
-a second client while the browser stays open. The next selection must observe
-the edit. Recheck the connection, generation, policy, attempt, destination, tab,
-frame and top-level document before releasing a result. Test
+Answer only when all of these hold:
+
+- The container still holds the run's lease and `launchId` is its current
+  launch. Take both from `props`. Ignore any such value in the request.
+- `Origin` is exactly the ID of the release that this launch installed. Refuse
+  a missing origin, a website's origin and an old release's ID.
+- The protocol is HTTPS, the method, hostname and path are the fixed ones, and
+  the connection is allowed for this run. The URL comes from a header that the
+  guest controls.
+
+Disallow redirects, cookies and caching. Bound each request by purpose and
+connection. Replace the handler with one that refuses every request
+[before stopping or replacing a launch](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#change-policies-at-runtime),
+since an intercept cannot be removed while the container runs. A request may
+already be running then, so check the lease and `launchId` again just before
+replying. Never put vault
+data or an answer in arguments, logs, the image or the saved profile.
+Keep normal browsing and restored network activity paused until readiness is
+verified.
+
+**An origin does not authenticate a process.** Another program in the container,
+or an extension that can rewrite request headers, can send the same one. The
+owner accepted this for a fixed guest image with a fixed set of extensions.
+Revisit it before adding a strongly privileged extension or letting arbitrary
+programs run in the guest.
+
+The browse extension is part of that fixed set and holds `debugger` and
+`webRequest`. In browse 0.5.1, `execute` scripts cannot intercept requests or
+change headers: `page.route()` and `page.setExtraHTTPHeaders()` only return an
+error, and the binary contains no `Fetch` debugger command. This comes from
+reading the published package, not from a trial. Before enabling vault access,
+and for each browse update, test that an `execute` script cannot get an answer
+from this hostname or send the extension's origin.
+
+This path has not been tried. Confirm on a real Container that Chrome sends the
+extension's origin on these requests, that the private name resolves while
+direct Internet access is on, that Chrome trusts the runtime's interception
+certificate, and that a page, frame or website service worker gets no answer.
+Test concurrent requests, lost replies, extension service worker restarts,
+reloads, revoked builds, an old launch and snapshot recovery.
+
+An accepted launch says nothing about current vault contents. Exercise an edit
+from a second client while the browser stays open. The next selection must
+observe the edit. Recheck the connection, generation, policy, attempt,
+destination, tab, frame and top-level document before releasing a result. Test
 [remaining browser integration cases](https://github.com/risu729/pateat/blob/5e4411fe3c292f4f15e23b2a496dd28daac04b8a/docs/architecture.md#L581-L584),
 including changed submission origins and related-origin passkeys. Test edits
 between discovery and use, loss of sync, pause, lock, logout, key changes and
@@ -185,7 +222,7 @@ automatic updates and a new signing key for each release on 2026-12-23. The
 that file is absent. After the first managed release, add the file in a Lustret
 PR together with a required CI step that fetches the pinned release and runs the
 [verifier](../../managed/README.md). Never add the file without that step. A
-change to the source or grants requires separate review. Check the tested
+change to the source or permissions requires separate review. Check the tested
 commit, publisher, tag, actual asset bytes, signature, signed ID, version,
 permissions and compatibility. A valid signature from a new key alone cannot
 identify the publisher. The
@@ -215,11 +252,11 @@ extension to the integration stage.
 Install the CRX locally through
 [Linux external extensions](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions#linux).
 Update the external version and remove the old ID's installation record before
-Chrome starts. Generate the host's allowed origins for this release only. An old
-extension may execute during startup. Refuse a profile with revoked or untrusted
-code. Verify the running build before enabling browsing, login or the startup
-grant. Test on fresh and restored guests with pairing, automatic sign-in,
-isolation, live edits, failures and rollback.
+Chrome starts. Accept requests from this release's ID only. An old extension may
+execute during startup. Refuse a profile with revoked or untrusted code. Verify
+the running build before enabling browsing or login. Test on fresh and restored
+guests with pairing, automatic sign-in, isolation, live edits, failures and
+rollback.
 
 Do not depend on a prior extension ID, local extension state or an update
 event. Resume with synchronized settings, account choices, exclusions and

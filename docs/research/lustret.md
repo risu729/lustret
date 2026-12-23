@@ -40,7 +40,7 @@ an unrelated submission or purchase.
 | HTTPS Worker | Discover tools and forward bounded browser requests | Raw storage, guest administration, VPC access and vault bindings |
 | Private runtime | Own the task, exclusive profile lease, lifecycle, execution and transfer records | Public routes, caller-supplied shell commands, arbitrary service bindings |
 | Container | Chrome, the browse extension and relay, managed Pateat and task mounts | Durable provider keys, account-wide credentials, other tasks' files |
-| Private adapters | Handle one purpose per interface, such as delivering a run grant or committing a transfer | General HTTP forwarding to privileged services |
+| Private adapters | Handle one purpose per interface, such as answering a managed login request or committing a transfer | General HTTP forwarding to privileged services |
 
 The split describes authority. It does not prescribe a separate Worker or
 Durable Object for each row. A public Worker compromise could still operate a

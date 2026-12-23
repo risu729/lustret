@@ -6,7 +6,7 @@ import { verifyManaged } from "./verify.mjs";
 
 // Synthetic Pateat build. No account, extension profile or private key file.
 const version = "0.1.0";
-const permissions = ["storage", "offscreen", "alarms", "idle", "nativeMessaging"];
+const permissions = ["storage", "offscreen", "alarms", "idle"];
 const login = { matches: ["http://*/*", "https://*/*"], js: ["scripts/login.js"] };
 const passkey = { matches: ["http://localhost/*", "https://*/*"], js: ["scripts/passkey.js"] };
 const manifest = {
@@ -186,6 +186,7 @@ test("ordinary, probe and unreviewed extension grants cannot replace the managed
     { manifest_version: 2 },
     { permissions: permissions.slice(0, -1) },
     { permissions: [...permissions, "tabs"] },
+    { permissions: [...permissions, "nativeMessaging"] },
     { host_permissions: ["https://*/*", "http://127.0.0.1/*"] },
     { optional_permissions: ["cookies"] },
     { optional_host_permissions: ["<all_urls>"] },
