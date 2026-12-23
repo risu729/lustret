@@ -113,7 +113,7 @@ separately.
 | Proposed call | Expected behavior |
 | --- | --- |
 | `open_session` | Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
-| `execute` | Accept a task, operation ID, script and optional tab. Choose the profile and route on first use. Return bounded results, tab handles, artifacts and the next operation ID. |
+| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Choose the profile and route on first use. Return bounded results, tab handles, artifacts and the next operation ID. |
 | `status` | Recover progress, outcome and next usable ID without extending the lease or starting a guest. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
 | `keep_open`, `close_session` | Request a bounded extension or close the task. Explicit close ends access to an unnamed profile. |
@@ -137,15 +137,18 @@ before sending the operation to the guest. Avoid storing raw scripts and
 responses to implement replay. Associate tabs with the current run and files
 with the task. Avoid global listing of other tasks.
 
-A ledger and a site submission cannot commit atomically. If a client times
-out or disconnects, check the operation. The site may have accepted it even
-if the CLI stopped. Keep an unresolved outcome visible after cancellation,
-a new operation ID, a session restart or a profile restore. Require evidence
-from the destination before retrying. Apply the same rule to delayed
-background work. New scripts or another profile can still repeat an action.
-Neither script inspection nor a successful login establishes authorization
-to submit, delete, spend or publish. Recheck the target and the owner's
-scope before consequential actions.
+A ledger and a site submission cannot commit atomically. If a client times out
+or disconnects, check the operation. The site may have accepted it even if the
+CLI stopped. Keep an unresolved outcome visible after cancellation, a new
+operation ID, a session restart or a profile restore. Require evidence from the
+destination before retrying. The owner confirmed on 2026-12-23 that Lustret must
+not retry by itself. It returns the error to the agent. The agent may repeat the
+operation in the same task after checking the page, if it says explicitly that
+it repeats the unresolved one. Apply the same rule to
+delayed background work. New scripts or another profile can still repeat an
+action. Neither script inspection nor a successful login establishes
+authorization to submit, delete, spend or publish. Recheck the target and the
+owner's scope before consequential actions.
 
 The [private SQLite prototype](../../runtime/operations.mjs) serializes one
 operation per task. Status reports the oldest unresolved operation even after
@@ -153,8 +156,8 @@ newer actions. Recovery cancels accepted work and marks dispatched work unknown.
 Identical input with a new ID stays blocked until the coordinator verifies the
 outcome independently or the agent names the latest matching unknown operation
 in `repeats`. Naming it says that the agent checked the page and repeats it on
-purpose. The earlier operation stays unknown, even if the repeat succeeds.
-A previous ID only returns status, even after
+purpose. A refusal reports the ID to name. The earlier operation stays unknown,
+even if the repeat succeeds. A previous ID only returns status, even after
 reconciliation. The [restart trial](runtime.md#streamable-http-on-loopback) uses
 a fixed button and a synthetic task. A real coordinator must supply the
 authenticated scope, check the current lease, bind normalized inputs, stop the

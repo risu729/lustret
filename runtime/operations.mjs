@@ -112,7 +112,10 @@ export function operations(storage) {
           "SELECT id FROM operations WHERE phase = 'unknown' AND digest = ? ORDER BY seq DESC LIMIT 1",
           digest,
         );
-        check(repeats === (unresolved?.id ?? null));
+        const unknown = unresolved?.id ?? null;
+        // Tell the owner which operation to name. Status shows only the oldest.
+        if (repeats !== unknown)
+          throw Object.assign(new Error("Unavailable operation"), { unknown });
         sql.exec(
           "INSERT INTO operations (id, digest, repeats, phase) VALUES (?, ?, ?, 'accepted')",
           id,

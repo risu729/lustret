@@ -175,7 +175,10 @@ test("an unknown operation repeats only when the caller names the latest one", (
   const third = lose(second, click, first);
   assert.equal(ledger.status(scope).firstUnknown, first);
   assert.throws(() => ledger.accept(scope, third, click), denied);
-  assert.throws(() => ledger.accept(scope, third, click, first), denied);
+  assert.throws(() => ledger.accept(scope, third, click, first), {
+    message: "Unavailable operation",
+    unknown: second,
+  });
 
   const later = restart();
   assert.equal(later.accept(scope, third, click, second).accepted, true);

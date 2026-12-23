@@ -115,8 +115,12 @@ test("a missing reply blocks further work until the guest is quiescent", (t) => 
   assert.throws(() => fresh.interrupted(scope, id, rev + 1), denied);
   const { next, firstUnknown } = fresh.interrupted(scope, id, rev);
   assert.equal(firstUnknown, id);
-  assert.throws(() => fresh.admit(scope, next, submit), denied);
-  const later = fresh.admit(scope, next, read);
+  assert.throws(() => fresh.admit(scope, next, submit), {
+    message: "Unavailable operation",
+    unknown: id,
+  });
+  const later = fresh.admit(scope, next, submit, id);
+  assert.equal(later.accepted, true);
   assert.throws(() => fresh.interrupted(scope, id, rev), denied);
   assert.throws(() => fresh.complete(scope, id), denied);
   fresh.dispatch(scope, next, later.profile.revision);
