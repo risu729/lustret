@@ -111,9 +111,9 @@ export function temporaryTask(storage, clock = Date.now) {
     saved(scope, revision, snapshot) {
       return run(scope, () => profile.saved(scope, revision, snapshot));
     },
-    // Call once when a new controller instance takes over. It holds no browser
-    // connection, so nobody can use or save an earlier run. An idle task keeps
-    // its snapshot. On an error the caller must stop any remaining guest.
+    // Call when the controller instance holds no browser connection, as after
+    // it takes over. Nobody can use or save an earlier run then. An idle task
+    // keeps its snapshot. On an error the caller must stop any remaining guest.
     restarted(scope) {
       return run(scope, (state) =>
         state.phase === "new" || state.phase === "idle" ? state : finish(scope),

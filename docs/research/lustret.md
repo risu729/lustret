@@ -136,8 +136,8 @@ task ends it at once. How a caller discards a task is open.
 The [public Worker](../../mcp/) implements this interface with a fixed schema
 for every argument and result. It checks the Access assertion, accepts MCP
 2026-07-28 only and forwards each call once to one private binding. It is not
-deployed, and the private side of the binding does not exist yet. Choices made
-there, all open to change:
+deployed. The [private side](#one-durable-object-per-task) of the binding is
+incomplete. Choices made there, all open to change:
 
 - `open_session` takes no network until there is a second one to choose.
 - `create_upload` reserves a name and a size. The proposed
@@ -160,6 +160,34 @@ independently of the call, because Cloudflare can stop the work of a call whose
 client has left. The [ledger](../../runtime/operations.mjs)
 stores whether a completed operation ended with an error or needs a person, so
 that `status` can tell after a lost reply. It names the reason of every refusal.
+
+### One Durable Object per task
+
+The [session](../../runtime/session.mjs) is the object of one task with an
+unnamed profile. It implements `open_session`, `execute`, `status`, `cancel` and
+`close_session` against an interface for the guest. Its
+[tests](../../runtime/session.test.mjs) use a synthetic guest. The code that
+starts Chrome and the relay in a Container, named profiles, files, the site
+reset and the Worker around it are missing.
+
+- An admitted operation runs as the object's own pending work. An alarm every
+  minute renews that work and the connection to Chrome.
+- The first script takes one of five [slots](../../runtime/slots.mjs) before the
+  operation is admitted. A refusal leaves the operation ID and a saved profile
+  unused. The slot returns only after a confirmed shutdown.
+- `cancel` waits for the guest. A confirmed stop keeps the browser and marks the
+  operation unknown. Without one the task ends, because nobody knows what the
+  browser still does. Losing the browser at any other time also ends the task.
+  The guest is stopped in both cases and an alarm repeats a failed stop.
+- The idle time starts at the end of a script. `keepOpenMinutes` applies until
+  the next one.
+- Tab handles are random and die with the browser. Chrome can reuse its own tab
+  numbers after a restart.
+- A start may take one to two minutes. A script is stopped after ten minutes and
+  loses its browser a minute later if it did not stop. Both limits are proposals
+  to bound the cost.
+- Canceling the first operation after a restore ends the task, as an
+  [interrupted restore](#unnamed-profiles) does.
 
 Resolve the
 [click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
