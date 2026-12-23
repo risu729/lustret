@@ -127,6 +127,7 @@ type absent struct{}
 func (absent) connect(*browser, time.Time) bool { return true }
 func (absent) gone() <-chan struct{}            { return nil }
 func (absent) stop() bool                       { return true }
+func (absent) clean() bool                      { return true }
 
 func TestSupervise(t *testing.T) {
 	previous := product

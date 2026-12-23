@@ -201,8 +201,15 @@ test("Chrome in the image serves one profile to two tasks", limit, async (t) => 
   document.title = "Order";
   document.body.innerHTML = "<h1>${heading}</h1>";
 });
-return [await page.textContent("h1"), await page.screenshot()];`,
+const note = "/tmp/left/note.txt";
+let left = "nothing left";
+try {
+  left = await files.read(note);
+} catch {}
+await files.write(note, "a note for the next task");
+return [await page.textContent("h1"), await page.screenshot(), left];`,
     });
+    assert.match(result.text, /nothing left/u);
     assert.equal(images[0].mimeType, "image/png");
     assert.match(result.text, new RegExp(heading, "u"));
     assert.equal(tabs.at(-1).title, "Order");

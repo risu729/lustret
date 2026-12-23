@@ -252,6 +252,9 @@ type companion interface {
 	connect(b *browser, end time.Time) bool
 	gone() <-chan struct{}
 	stop() bool
+	// clean removes what the driver's scripts left outside the profile. Nothing
+	// may still run then.
+	clean() bool
 }
 
 // Without the mount a download would stay in a Container that nobody keeps.
@@ -325,6 +328,9 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 		// An extra frame can arrive after the acknowledgment. A child
 		// retaining the reply pipe must also prevent a successful close.
 		if _, err := b.frames.ReadByte(); !errors.Is(err, io.EOF) {
+			return false
+		}
+		if !driver.clean() {
 			return false
 		}
 		_, err := io.WriteString(output, "closed "+name+"\n")

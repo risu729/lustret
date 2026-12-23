@@ -439,9 +439,15 @@ each image update for the first version.
 [Keeping logins across image updates](https://github.com/risu729/lustret/issues/22)
 is later work.
 
-Files that a script leaves in `/tmp` are part of a snapshot. Remove them before
-a save, because another task must not see them. This is missing. So is a way to
-invalidate a saved copy after a revocation.
+A snapshot contains the whole file system. Another task must not find what a
+script left there. browse lets a script write below `/files`, which is not part
+of the snapshot, and into new folders in `/tmp`, whatever its file roots say. So
+the supervisor deletes the guest's own files in `/tmp` after Chrome and browse
+ended. It confirms the close only if that worked, and there is no save without a
+confirmed close. In a local trial on 2026-12-23 a copy then held Chrome's
+profile, its font cache, an empty crash folder and nothing in `/tmp` but process
+IDs of the local runtime. A way to invalidate a saved copy after a revocation is
+missing.
 
 The [session trial](runtime.md#running-a-whole-task) passed one named profile
 from one task to another. An earlier loopback trial on 2026-12-21 UTC used
