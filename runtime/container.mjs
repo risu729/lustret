@@ -13,13 +13,22 @@ const ignore = () => {};
 // timeout is set. An object that leaves memory has lost its browser, so its
 // container should stop early.
 export function containerGuest({ container, image, instance, prepare }) {
+  // A copy contains the image it was made from. Remember which one, so that no
+  // restore brings an outdated Chrome back after an update.
+  const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
+  function source({ kind, snapshot }) {
+    if (kind !== "restore") return { image };
+    const [id, made] = snapshot.split(" ");
+    if (made !== digest) throw new Error("Outdated copy");
+    return { containerSnapshot: { id } };
+  }
   return {
     async start({ launch, lease, waitUntil }) {
       lease.throwIfAborted();
       // This throws if an earlier container still runs. Nothing waits before it,
       // so a stop during a slow start cannot come first.
       container.start({
-        ...(launch.kind === "restore" ? { containerSnapshot: { id: launch.snapshot } } : { image }),
+        ...source(launch),
         instance,
         entrypoint,
         enableInternet: false,
@@ -43,11 +52,9 @@ export function containerGuest({ container, image, instance, prepare }) {
         run: (input, stop) => runScript({ container, lease: signal, input, stop }),
       };
     },
-    // A restore starts the image that the copy was made from, even after an
-    // update. The copy of an unnamed profile lasts for a day at most.
     async snapshot() {
       const { id } = await container.snapshotContainer();
-      return id;
+      return `${id} ${digest}`;
     },
     async stop() {
       if (container.running) await container.destroy();

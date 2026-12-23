@@ -3,7 +3,14 @@ import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import { containerGuest } from "./container.mjs";
 
-const image = "registry.example/browser@sha256:synthetic";
+const digest = `sha256:${"a".repeat(64)}`;
+const image = `registry.example/browser@${digest}`;
+const copy = `copy ${digest}`;
+const fixed = {
+  instance: "standard-1",
+  entrypoint: ["/usr/bin/sleep", "infinity"],
+  enableInternet: false,
+};
 const fresh = { kind: "fresh" };
 const lost = { name: "Error", message: "Lost container" };
 
@@ -11,6 +18,8 @@ const lost = { name: "Error", message: "Lost container" };
 // monitor follow Cloudflare's reference.
 function setup({ prepare = async () => {}, destroy } = {}) {
   const calls = [];
+  const signals = [];
+  const outputs = [];
   const lease = new AbortController();
   let exited;
   const container = {
@@ -25,8 +34,13 @@ function setup({ prepare = async () => {}, destroy } = {}) {
     async exec(argv, { signal }) {
       signal.throwIfAborted();
       calls.push(["exec", argv.at(-1)]);
+      signals.push(signal);
       const output = new ReadableStream({
-        start: (controller) => controller.enqueue(new TextEncoder().encode("started\n")),
+        start(controller) {
+          outputs.push(controller);
+          if (argv.at(-1) === "supervisor")
+            controller.enqueue(new TextEncoder().encode("started\n"));
+        },
       });
       return { exitCode: new Promise(() => {}), stdout: output, stdin: new WritableStream() };
     },
@@ -55,6 +69,8 @@ function setup({ prepare = async () => {}, destroy } = {}) {
     container,
     guest,
     lease,
+    outputs,
+    signals,
     names: () => calls.map(([name, detail]) => (name === "exec" ? detail : name)),
     start: (launch = fresh) => guest.start({ launch, lease: lease.signal, waitUntil() {} }),
     crash(error) {
@@ -72,20 +88,21 @@ test("a new container starts closed and is prepared before Chrome", async () => 
   const { calls, guest, names, start } = setup();
   await start();
   assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
-  assert.deepEqual(calls[0][1], {
-    image,
-    instance: "standard-1",
-    entrypoint: ["/usr/bin/sleep", "infinity"],
-    enableInternet: false,
-  });
-  assert.equal(await guest.snapshot(), "copy");
+  assert.deepEqual(calls[0][1], { image, ...fixed });
+  assert.equal(await guest.snapshot(), copy);
 });
 
 test("a restore names the copy and no image", async () => {
   const { calls, start } = setup();
-  await start({ kind: "restore", snapshot: "copy" });
-  const { image: named, containerSnapshot } = calls[0][1];
-  assert.deepEqual([named, containerSnapshot], [undefined, { id: "copy" }]);
+  await start({ kind: "restore", snapshot: copy });
+  assert.deepEqual(calls[0][1], { containerSnapshot: { id: "copy" }, ...fixed });
+});
+
+test("a copy from another image starts nothing", async () => {
+  const { calls, start } = setup();
+  const snapshot = copy.replaceAll("a", "b");
+  await assert.rejects(start({ kind: "restore", snapshot }), /Outdated copy/u);
+  assert.deepEqual(calls, []);
 });
 
 const endings = {
@@ -95,15 +112,23 @@ const endings = {
 };
 
 for (const [what, end] of Object.entries(endings)) {
-  test(`${what} ends the browser`, async () => {
+  test(`${what} ends the browser`, { timeout: 5000 }, async () => {
     const fixture = setup();
-    const { ended } = await fixture.start();
+    const { ended, run } = await fixture.start();
+    const script = assert.rejects(run({ script: "1", tab: 1 }, new AbortController().signal));
     assert.equal(await settled(ended), false);
+    assert(fixture.signals.every((signal) => !signal.aborted));
     end(fixture);
     await ended;
+    assert.deepEqual(
+      fixture.signals.map((signal) => signal.aborted),
+      [true, true],
+    );
+    fixture.outputs.at(-1).close();
+    await script;
   });
 
-  test(`${what} during the preparation ends the start`, async () => {
+  test(`${what} during the preparation ends the start`, { timeout: 5000 }, async () => {
     let given;
     const prepare = ({ signal }) => {
       given = signal;

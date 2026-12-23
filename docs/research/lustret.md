@@ -188,10 +188,15 @@ Only synthetic Containers have run it.
   the next one.
 - The Container starts without internet access. A prepare step registers the
   network and installs managed Pateat before Chrome starts. Both are missing.
-- A restored unnamed profile runs in the image that it was saved from, for at
-  most a day after an update. The
+- A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
-  includes that image. If a changed controller cannot use it, the task ends.
+  includes the image that it was made from. The saved copy names that image.
+  After an image update a restore fails and the task ends, so that no task keeps
+  an outdated Chrome. The owner accepted the same for
+  [named profiles](#named-profiles).
+- A confirmed shutdown means that Cloudflare no longer reports the Container as
+  running. A trial must check how that behaves when the connection to the
+  Container fails.
 - Tab handles are random and die with the browser. Chrome can reuse its own tab
   numbers after a restart.
 - A start may take two minutes, a script ten and a save five. A script is then

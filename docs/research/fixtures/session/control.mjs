@@ -53,13 +53,14 @@ const browseEnvironment = (state) => ({
 // check needs the real UID, so exec starts the two programs directly. The
 // environment is the one that the role would set.
 const children = new Set();
+const image = `synthetic@sha256:${"0".repeat(64)}`;
 let copies = 0;
 let firstToken;
 let exited;
 const container = {
   running: false,
-  start({ image, containerSnapshot }) {
-    assert(!container.running && Boolean(image) !== Boolean(containerSnapshot));
+  start({ image: named, containerSnapshot }) {
+    assert(!container.running && (named === image) !== Boolean(containerSnapshot));
     container.running = true;
     exited = Promise.withResolvers();
     rmSync(profile, { recursive: true, force: true });
@@ -137,7 +138,7 @@ let at = Date.now();
 let alarm = null;
 const task = session({
   storage: nodeStorage(new DatabaseSync("/work/task.sqlite")),
-  guest: containerGuest({ container, image: "synthetic", prepare: async () => {} }),
+  guest: containerGuest({ container, image, prepare: async () => {} }),
   slots: { take: async () => true, release: async () => {} },
   setAlarm: (time) => {
     alarm = time;
