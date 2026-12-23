@@ -1,3 +1,5 @@
+import { admitIf } from "./refusal.mjs";
+
 // Private task storage. The caller must authenticate the owner, resolve the
 // original task and load its current authorization generation before each call.
 // Never accept the clock, scope, snapshot ID or lifecycle events from a tool.
@@ -44,7 +46,7 @@ export function unnamedProfile(storage, clock = Date.now) {
         authorization,
       )
       .toArray();
-    requireState(row);
+    admitIf(row, "no_task");
     return row;
   }
 

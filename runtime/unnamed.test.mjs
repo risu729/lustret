@@ -6,7 +6,7 @@ import { sqlite } from "./test-storage.mjs";
 
 const day = 86_400_000;
 const scope = Object.freeze({ owner: "alice", task: "one", authorization: "first" });
-const denied = /Unavailable temporary profile/u;
+const denied = /Unavailable/u;
 
 function fixture(t) {
   const db = sqlite(t);

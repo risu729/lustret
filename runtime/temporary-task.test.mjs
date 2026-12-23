@@ -114,6 +114,9 @@ test("a missing reply blocks further work until the guest is quiescent", (t) => 
   assert.equal(state.operation.phase, "dispatched");
   assert.throws(() => fresh.beginIdleStop(scope, rev), denied);
   assert.throws(() => fresh.interrupted(scope, id, rev + 1), denied);
+  assert.equal(fresh.status(scope).operation.phase, "dispatched");
+  const other = crypto.randomUUID();
+  assert.throws(() => fresh.interrupted(scope, other, rev), { reason: "no_operation" });
   const { next, firstUnknown } = fresh.interrupted(scope, id, rev);
   assert.equal(firstUnknown, id);
   assert.throws(() => fresh.admit(scope, next, submit), {
@@ -123,7 +126,7 @@ test("a missing reply blocks further work until the guest is quiescent", (t) => 
   });
   const later = fresh.admit(scope, next, submit, id);
   assert.equal(later.accepted, true);
-  assert.throws(() => fresh.interrupted(scope, id, rev), denied);
+  assert.throws(() => fresh.interrupted(scope, id, rev), { reason: "not_running" });
   assert.throws(() => fresh.complete(scope, id, ended), denied);
   fresh.dispatch(scope, next, later.profile.revision);
   assert.equal(fresh.complete(scope, next, ended).firstUnknown, id);
@@ -182,7 +185,7 @@ test("close or revocation wins even before startup or during save", (t) => {
     const other = { ...scope, authorization: "older" };
     const wrong = { ...scope, task: "two" };
     for (const change of [other, wrong, { ...scope, owner: "other" }]) {
-      assert.throws(() => task.status(change), denied);
+      assert.throws(() => task.status(change), { reason: "no_task" });
       assert.throws(() => task.admit(change, id, read), denied);
       assert.throws(() => task.end(change), denied);
       assert.deepEqual(task.status(scope), before);

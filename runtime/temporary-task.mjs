@@ -92,8 +92,9 @@ export function temporaryTask(storage, clock = Date.now) {
     // quiescent and reusable. On a lost or unverified guest use end instead.
     interrupted(scope, id, revision) {
       return run(scope, (state) => {
-        requireTask(state.revision === revision && ledger.status(scope).operation?.id === id);
+        // Refuses an operation that is not outstanding, so id is the latest.
         const receipt = ledger.cancel(scope, id);
+        requireTask(state.revision === revision);
         if (state.phase === "restoring") return finish(scope);
         return report(state, receipt);
       });

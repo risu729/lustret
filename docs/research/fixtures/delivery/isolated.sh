@@ -25,6 +25,7 @@ http-normal | http-timeout | http-disconnect | http-restart)
 	if [[ $2 == http-restart ]]; then
 		runtime=$(realpath -e -- "${fixture}/../../../../runtime")
 		extra+=(--ro-bind "${runtime}/operations.mjs" /runtime/operations.mjs)
+		extra+=(--ro-bind "${runtime}/refusal.mjs" /runtime/refusal.mjs)
 		extra+=(--ro-bind "${runtime}/test-storage.mjs" /runtime/test-storage.mjs)
 	fi
 	driver=(/node /controls/http-trial.mjs "${2#http-}")
