@@ -77,11 +77,13 @@ cf workers versions create --prebuilt --mode production --worker lustret-mcp --d
 """
 
 [tasks."check:runtime"]
-description = "Build the private Worker with its browser image and validate the upload."
+description = "Build the private Worker with its image and run it with the public one."
+depends = ["check:mcp"]
 dir = "runtime"
 run = """
 vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
+node --test built.mjs
 """
 
 [tasks.test-guest]

@@ -4,7 +4,7 @@ set -euo pipefail
 base="${1-}"
 if [[ ${base} =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${base}^{tree}" 2>/dev/null &&
 	git diff --quiet --no-ext-diff "${base}" HEAD -- \
-		guest runtime/cloudflare.config.ts runtime/vite.config.ts bun.lock \
+		guest runtime mcp bun.lock mise.toml ':(exclude)*.test.mjs' \
 		docs/research/fixtures/delivery .github/workflows/ci.yml \
 		.github/scripts/image-scope.sh ':(exclude)guest/README.md' ':(exclude)docs/research/fixtures/delivery/README.md'; then
 	echo required=false

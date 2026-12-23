@@ -280,8 +280,10 @@ The [private](../../runtime/cloudflare.config.ts) and
 object chooses the image and size of its Container at each start, and
 Cloudflare's SSH access to the Containers is off. `mise run check:mcp` and
 `mise run check:runtime` build each Worker and validate the upload without
-credentials. The second one also builds the browser image. No workflow deploys
-them, and none of this proves that the image runs in a Cloudflare Container.
+credentials. The second one also builds the browser image and
+[runs both builds](../../runtime/built.mjs) with their configured names, exports
+and bindings in the local Workers runtime. No workflow deploys them, and none of
+this proves that the image runs in a Cloudflare Container.
 
 ## Isolation and recovery
 
