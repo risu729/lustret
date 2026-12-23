@@ -192,9 +192,9 @@ Only synthetic Containers have run it.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
-  After an image update a restore fails and the task ends, so that no task keeps
-  an outdated Chrome. The owner accepted the same for
-  [named profiles](#named-profiles).
+  After an image update a task with an unnamed profile ends at its next script,
+  so that no task keeps an outdated Chrome. A
+  [named profile](#named-profiles) starts fresh.
 - A confirmed shutdown means that Cloudflare no longer reports the Container as
   running. A trial must check how that behaves when the connection to the
   Container fails.
@@ -358,12 +358,13 @@ The first version permits one task at a time. See
 
 One private [Durable Object per owner](../../runtime/browsers.mjs) counts the
 running browsers and holds the saved copy of every named profile. The first
-script of a task borrows the profile under a new random ID. That removes the
-copy from the list, so that a crash after a logout cannot bring the earlier
-login back. The profile returns only after the guest is confirmed stopped, with
-a new copy or without one. A timeout alone never returns it. A repeated or late
-return cannot affect a later run. A copy from another image, or one that
-Cloudflare may already have deleted, starts a fresh profile under the same name.
+script of a task borrows the profile under a new random ID. The profile returns
+only after the guest is confirmed stopped. If a browser had started, its new
+copy replaces the earlier one, also if there is none. A crash after a logout
+therefore cannot bring the earlier login back. A timeout alone never returns a
+profile. A repeated or late message cannot affect a later run. A copy from
+another image, or one that Cloudflare may already have deleted, starts a fresh
+profile under the same name.
 
 An idle save returns the profile as well. The task keeps its ID and borrows the
 newest copy again for its next script. Another task can use the profile in

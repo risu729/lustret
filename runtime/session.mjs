@@ -55,12 +55,12 @@ async function limited(call) {
 export function session({ storage, guest, browsers, setAlarm, waitUntil, clock = Date.now }) {
   const { sql } = storage;
   // held names the run that the browsers object may count, from before its start
-  // until its guest is confirmed stopped. copy is what the named profile gets
-  // back then.
+  // until its guest is confirmed stopped. used is 1 once a browser may have
+  // changed the named profile. copy is its new saved copy.
   sql.exec(`CREATE TABLE IF NOT EXISTS session (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
-    profile TEXT, held TEXT, copy TEXT
+    profile TEXT, held TEXT, used INTEGER NOT NULL, copy TEXT
   )`);
   const coordinator = temporaryTask(storage, clock);
   // The browser of this instance. A new instance cannot take over an old one.
@@ -101,15 +101,15 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
   // confirmed. Repeating them is safe.
   const stop = () => limited(() => guest.stop());
   async function stopGuest() {
-    const [row] = sql.exec("SELECT held, copy FROM session WHERE held IS NOT NULL").toArray();
+    const [row] = sql.exec("SELECT held, used, copy FROM session WHERE held IS NOT NULL").toArray();
     if (run || !row) return;
     setAlarm(clock() + minute);
     const late = starting;
     await stop();
     // Stop it again when the start has settled, or at the next alarm.
     if (late) return;
-    await limited(() => browsers.release(row.held, row.copy));
-    sql.exec("UPDATE session SET held = NULL, copy = NULL");
+    await limited(() => browsers.release(row.held, { used: row.used === 1, snapshot: row.copy }));
+    sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
   }
 
   // Nothing is known about this browser any more, so the task ends with it.
@@ -188,6 +188,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       const scope = current();
       admitIf(!run?.closing, "no_task");
       // Everything else is a replay or a refusal and needs no browser.
+      let snapshot = null;
       const wanted = coordinator.status(scope).next === operation;
       if (wanted) admitIf(tab === undefined || run?.tabs.has(tab), "no_tab");
       if (wanted && !run) {
@@ -198,11 +199,10 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         setAlarm(clock() + minute);
         const held = crypto.randomUUID();
         sql.exec("UPDATE session SET held = ?", held);
-        const { refused, snapshot } = await limited(() => browsers.take(held, scope.profile));
-        if (refused) sql.exec("UPDATE session SET held = NULL");
-        admitIf(!refused, refused);
-        // A refusal below gives the copy back unused.
-        sql.exec("UPDATE session SET copy = ?", snapshot);
+        const taken = await limited(() => browsers.take(held, scope.profile));
+        if (taken.refused) sql.exec("UPDATE session SET held = NULL");
+        admitIf(!taken.refused, taken.refused);
+        ({ snapshot } = taken);
       }
       let admitted;
       try {
@@ -216,14 +216,13 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         return { reply: { ...receipt(admitted), tabs: openTabs(), files: [], result: null } };
       // No wait between admission and these lines.
       if (admitted.launch) {
-        run = { lease: new AbortController(), tabs: new Map(), savingAt: null, closing: false };
-        const [{ copy }] = sql.exec("SELECT copy FROM session").toArray();
-        sql.exec("UPDATE session SET copy = NULL");
+        run = { lease: new AbortController(), tabs: new Map(), savingAt: null, closing: null };
+        sql.exec("UPDATE session SET used = 1");
         // The newest copy of a named profile, which another task may have saved.
         if (scope.profile !== null)
           admitted.launch =
-            copy !== null && guest.accepts(copy)
-              ? { kind: "restore", snapshot: copy }
+            snapshot !== null && guest.accepts(snapshot)
+              ? { kind: "restore", snapshot }
               : { kind: "fresh" };
       }
       run.operation = {
@@ -245,16 +244,21 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     try {
       const { revision } = coordinator.status(scope).profile;
       const { browser, lease } = owned;
-      let copy;
+      // One turn without a wait writes both records, or neither.
+      function saved(...args) {
+        const state = coordinator.saved(...args);
+        if (scope.profile !== null) sql.exec("UPDATE session SET copy = ?", args[2]);
+        return state;
+      }
       await saveIdle({
-        task: coordinator,
+        task: { ...coordinator, saved },
         scope,
         revision,
         lease: lease.signal,
         browser,
-        guest: { snapshot: async () => (copy = await guest.snapshot()), stop },
+        guest: { snapshot: () => guest.snapshot(), stop },
       });
-      if (scope.profile !== null) sql.exec("UPDATE session SET copy = ?", copy);
+      if (owned.closing) coordinator.end(scope);
     } catch {
       // Without a confirmed save the task has ended.
       coordinator.end(scope);
@@ -274,8 +278,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
   }
   // Closing must not lose the logins of a named profile. The alarm still limits
   // each step.
-  async function saveNamed(owned) {
-    owned.closing = true;
+  async function closeNamed(owned) {
     const { operation } = owned;
     if (operation) {
       requestStop(operation);
@@ -319,7 +322,11 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     },
     async close_session() {
       const scope = read();
-      if (run && scope.profile !== null) await saveNamed(run);
+      if (run && scope.profile !== null) {
+        run.closing ??= closeNamed(run);
+        waitUntil(run.closing);
+        await run.closing;
+      }
       coordinator.end(scope);
       const closed = run;
       run = null;
@@ -334,7 +341,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       const { owner, task, authorization, profile } = scope;
       // A second open fails on the primary key.
       sql.exec(
-        "INSERT INTO session VALUES (1, ?, ?, ?, ?, NULL, NULL)",
+        "INSERT INTO session VALUES (1, ?, ?, ?, ?, NULL, 0, NULL)",
         owner,
         task,
         authorization,
@@ -362,8 +369,9 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         return exclusive(stopGuest);
       }
       const now = clock();
-      const { operation, browser } = run;
+      const { operation, browser, closing } = run;
       browser?.hold();
+      if (closing) waitUntil(closing);
       if (operation) {
         const age = now - operation.startedAt;
         if (age >= operationLimit) requestStop(operation);

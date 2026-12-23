@@ -7,6 +7,9 @@ const browsers = 5;
 const kept = 29 * 24 * 60 * 60 * 1000;
 const listed = 100;
 
+// How long a late call can still arrive.
+const remembered = 24 * 60 * 60 * 1000;
+
 function requireRun(ok) {
   if (!ok) throw new Error("Unavailable browser run");
 }
@@ -14,40 +17,54 @@ function requireRun(ok) {
 export function ownerBrowsers(storage, clock = Date.now) {
   const { sql } = storage;
   sql.exec("CREATE TABLE IF NOT EXISTS runs (run TEXT PRIMARY KEY, profile TEXT UNIQUE)");
+  sql.exec("CREATE TABLE IF NOT EXISTS ended_runs (run TEXT PRIMARY KEY, at INTEGER NOT NULL)");
   sql.exec(`CREATE TABLE IF NOT EXISTS profiles (
-    name TEXT PRIMARY KEY, last_used INTEGER NOT NULL, snapshot TEXT
+    name TEXT PRIMARY KEY, last_used INTEGER NOT NULL, snapshot TEXT, saved_at INTEGER,
+    CHECK ((snapshot IS NULL) = (saved_at IS NULL))
   )`);
 
   return {
     // run is a new random ID for each start. profile is null for an unnamed
-    // one. The saved copy is gone from here before the browser starts, so that a
-    // crash after a logout can never bring the earlier login back. An exception
-    // loses its properties between Workers, so return the refusal.
+    // one. An exception loses its properties between Workers, so return the
+    // refusal.
     take(run, profile) {
       return storage.transactionSync(() => {
         const held = sql.exec("SELECT run, profile FROM runs").toArray();
-        requireRun(typeof run === "string" && held.every((row) => row.run !== run));
+        const ended = sql.exec("SELECT run FROM ended_runs WHERE run = ?", run).toArray();
+        // A call that arrives after the release of its run must hold nothing.
+        requireRun(!ended.length && held.every((row) => row.run !== run));
         if (profile !== null && held.some((row) => row.profile === profile))
           return { refused: "profile_in_use" };
         if (held.length >= browsers) return { refused: "too_many_browsers" };
         sql.exec("INSERT INTO runs VALUES (?, ?)", run, profile);
         if (profile === null) return { snapshot: null };
-        const [saved] = sql.exec("SELECT * FROM profiles WHERE name = ?", profile).toArray();
         const now = clock();
-        sql.exec("INSERT OR REPLACE INTO profiles VALUES (?, ?, NULL)", profile, now);
-        return { snapshot: saved && now - saved.last_used < kept ? saved.snapshot : null };
+        sql.exec(
+          `INSERT INTO profiles VALUES (?, ?, NULL, NULL)
+           ON CONFLICT (name) DO UPDATE SET last_used = excluded.last_used`,
+          profile,
+          now,
+        );
+        const [saved] = sql.exec("SELECT * FROM profiles WHERE name = ?", profile).toArray();
+        return { snapshot: now - saved.saved_at < kept ? saved.snapshot : null };
       });
     },
-    // Only after the guest of this run has stopped. snapshot is null without a
-    // clean save. Repeating it is safe and cannot free a later run.
-    release(run, snapshot) {
+    // Only after the guest of this run has stopped. A run that was used replaces
+    // the saved copy, also with null if there was no clean save. A crash after a
+    // logout can therefore never bring the earlier login back. Repeating this is
+    // safe and cannot affect a later run.
+    release(run, { used, snapshot }) {
       storage.transactionSync(() => {
+        const now = clock();
+        sql.exec("DELETE FROM ended_runs WHERE at < ?", now - remembered);
+        sql.exec("INSERT OR IGNORE INTO ended_runs VALUES (?, ?)", run, now);
         const [held] = sql.exec("DELETE FROM runs WHERE run = ? RETURNING profile", run).toArray();
-        if (!held?.profile) return;
+        if (!used || !held?.profile) return;
         sql.exec(
-          "UPDATE profiles SET last_used = ?, snapshot = ? WHERE name = ?",
-          clock(),
+          "UPDATE profiles SET last_used = ?, snapshot = ?, saved_at = ? WHERE name = ?",
+          now,
           snapshot,
+          snapshot === null ? null : now,
           held.profile,
         );
       });

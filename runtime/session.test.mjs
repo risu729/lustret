@@ -117,9 +117,22 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
   return state;
 }
 
-const others = ["1", "2", "3", "4", "5"];
-// Whether every slot is free. It takes them all.
-const free = ({ pool }) => others.every((other) => !pool.take(other, null).refused);
+const unused = { used: false, snapshot: null };
+// Take every browser that is left.
+function occupy({ pool }) {
+  const runs = [];
+  for (;;) {
+    const run = crypto.randomUUID();
+    if (pool.take(run, null).refused) return runs;
+    runs.push(run);
+  }
+}
+const vacate = ({ pool }, runs) => runs.forEach((run) => pool.release(run, unused));
+function free(state) {
+  const runs = occupy(state);
+  vacate(state, runs);
+  return runs.length === 5;
+}
 
 // Resolve to the value once the signal is aborted.
 const aborted = (signal, value) =>
@@ -234,17 +247,17 @@ test("three minutes without use save the profile for the same task", async (t) =
   const idle = await state.call("status");
   assert.deepEqual([idle.browser, idle.next, idle.tabs], ["stopped", next, []]);
   assert.deepEqual(state.names().slice(-4), ["close", "snapshot", "stop", "stop"]);
-  assert(free(state));
+  const runs = occupy(state);
+  assert.equal(runs.length, 5);
 
   // Another five browsers run now. A refusal keeps the saved profile.
   assert.deepEqual(await state.execute(next), { refused: "too_many_browsers" });
-  others.forEach((other) => state.pool.release(other, null));
+  vacate(state, runs);
   // A refused operation gives the slot back at once.
   assert.deepEqual(await state.execute(next, { repeats: state.first }), {
     refused: "nothing_to_repeat",
   });
   assert(free(state));
-  state.pool.release("1", null);
   state.reopen();
   const resumed = await state.execute(next);
   assert.equal(resumed.operation.phase, "completed");
@@ -396,7 +409,7 @@ test("an unconfirmed stop keeps the slot and the saved profile", async (t) => {
   await state.until(100 + 3 * minute);
   works = false;
   assert.deepEqual(await state.execute(next), { refused: "profile_unavailable" });
-  assert(!free(state));
+  assert.equal(occupy(state).length, 4);
   works = true;
   state.pool.release = release;
   await state.until(state.at + minute);
@@ -413,7 +426,6 @@ test("a late start is stopped again before its slot is free", async (t) => {
   held.resolve();
   assert.deepEqual(await running, { refused: "no_task" });
   assert.deepEqual(state.names(), ["start", "stop", "stop"]);
-  others.forEach((other) => state.pool.release(other, null));
   assert(free(state));
 });
 
@@ -516,6 +528,77 @@ test("a copy from an earlier image starts a fresh named profile", async (t) => {
   assert.deepEqual(started(state).at(-1), { kind: "fresh" });
 });
 
+test("an alarm is set before a browser is taken", async (t) => {
+  const state = setup(t);
+  state.pool.take = never;
+  void state.execute(state.first);
+  await turn();
+  await turn();
+  assert.equal(state.alarm, state.at + minute);
+});
+
+test("a closing task has ended before its profile is free", async (t) => {
+  const state = setup(t, work());
+  const { next } = await state.execute(state.first);
+  const { release } = state.pool;
+  let status;
+  state.pool.release = (...args) => {
+    status = state.call("status", { operation: next });
+    release(...args);
+  };
+  await state.call("close_session");
+  assert.deepEqual(await status, { refused: "no_task" });
+});
+
+test("a lost reply about a named profile keeps its copy", async (t) => {
+  const state = setup(t, work());
+  const { next } = await state.execute(state.first);
+  await state.until(100 + 3 * minute);
+  const { take } = state.pool;
+  state.pool.take = (...args) => {
+    take(...args);
+    throw new Error("synthetic");
+  };
+  await assert.rejects(state.execute(next));
+  state.pool.take = take;
+  state.reopen();
+  await state.until(state.at + minute);
+  assert.equal((await state.execute(next)).operation.phase, "completed");
+  assert.deepEqual(started(state).at(-1), { kind: "restore", snapshot: "private-handle" });
+});
+
+test("a lost reply never brings an earlier copy back", async (t) => {
+  const one = setup(t, work());
+  const { next } = await one.execute(one.first);
+  await one.until(100 + 3 * minute);
+  const two = setup(t, work({ pool: one.pool, snapshot: () => "newer" }));
+  await two.execute(two.first);
+  await two.call("close_session");
+  const { take } = one.pool;
+  one.pool.take = (...args) => {
+    take(...args);
+    throw new Error("synthetic");
+  };
+  await assert.rejects(one.execute(next));
+  one.pool.take = take;
+  await one.execute(next);
+  assert.deepEqual(started(one).at(-1), { kind: "restore", snapshot: "newer" });
+});
+
+test("a task that is closing admits nothing", async (t) => {
+  const held = gate();
+  const state = setup(t, work({ run: () => held.promise }));
+  const running = state.execute(state.first);
+  await state.reached("run");
+  const closing = state.call("close_session");
+  assert.deepEqual(await state.execute(crypto.randomUUID()), { refused: "no_task" });
+  held.resolve(outcome());
+  const { next } = await running;
+  assert.deepEqual(await state.execute(next), { refused: "no_task" });
+  await closing;
+  assert.equal(started(state).length, 1);
+});
+
 test("closing during a script stops it and still saves a named profile", async (t) => {
   const state = setup(
     t,
@@ -525,7 +608,6 @@ test("closing during a script stops it and still saves a named profile", async (
   await state.reached("run");
   const closing = state.call("close_session");
   const again = state.call("close_session");
-  assert.deepEqual(await state.execute(crypto.randomUUID()), { refused: "no_task" });
   assert.equal((await running).operation.phase, "unknown");
   assert.deepEqual([await closing, await again], [{ closed: true }, { closed: true }]);
   assert.equal(state.names().filter((name) => name === "snapshot").length, 1);
