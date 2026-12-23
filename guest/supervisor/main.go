@@ -253,7 +253,7 @@ type companion interface {
 	gone() <-chan struct{}
 	stop() bool
 	// clean removes what the driver's scripts left outside the profile. Nothing
-	// may still run then.
+	// that can write there may still run then.
 	clean() bool
 }
 
