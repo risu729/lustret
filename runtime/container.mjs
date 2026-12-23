@@ -1,0 +1,64 @@
+import { startBrowser } from "./browser-run.mjs";
+import { runScript } from "./script.mjs";
+
+// Every program starts through exec. This one only keeps the container up.
+const entrypoint = ["/usr/bin/sleep", "infinity"];
+const ignore = () => {};
+
+// The guest of one Durable Object, on the container that belongs to it. See
+// session for what start, snapshot and stop must guarantee.
+//
+// prepare registers the network and installs managed Pateat before Chrome
+// starts. Without it nothing in the container reaches a network. No inactivity
+// timeout is set. An object that leaves memory has lost its browser, so its
+// container should stop early.
+export function containerGuest({ container, image, instance, prepare }) {
+  // A copy contains the image it was made from. Remember which one, so that no
+  // restore brings an outdated Chrome back after an update.
+  const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
+  function source({ kind, snapshot }) {
+    if (kind !== "restore") return { image };
+    const [id, made] = snapshot.split(" ");
+    if (made !== digest) throw new Error("Outdated copy");
+    return { containerSnapshot: { id } };
+  }
+  return {
+    async start({ launch, lease, waitUntil }) {
+      lease.throwIfAborted();
+      // This throws if an earlier container still runs. Nothing waits before it,
+      // so a stop during a slow start cannot come first.
+      container.start({
+        ...source(launch),
+        instance,
+        entrypoint,
+        enableInternet: false,
+      });
+      // A dropped exec can look like a clean end of its output. The container's
+      // own end must therefore end the run as well.
+      const gone = new AbortController();
+      const end = () => gone.abort();
+      container.monitor().then(end, end);
+      const signal = AbortSignal.any([lease, gone.signal]);
+      const lost = Promise.withResolvers();
+      lost.promise.catch(ignore);
+      const lose = () => lost.reject(new Error("Lost container"));
+      signal.addEventListener("abort", lose, { once: true });
+      await Promise.race([lost.promise, prepare({ container, signal })]).finally(() =>
+        signal.removeEventListener("abort", lose),
+      );
+      const browser = await startBrowser({ container, lease: signal, waitUntil });
+      return {
+        ...browser,
+        run: (input, stop) => runScript({ container, lease: signal, input, stop }),
+      };
+    },
+    async snapshot() {
+      const { id } = await container.snapshotContainer();
+      return `${id} ${digest}`;
+    },
+    async stop() {
+      if (container.running) await container.destroy();
+      if (container.running) throw new Error("Unconfirmed guest shutdown");
+    },
+  };
+}

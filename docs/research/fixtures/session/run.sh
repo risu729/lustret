@@ -17,7 +17,7 @@ goroot=$(GOTOOLCHAIN=local go env GOROOT)
 node=$(node -p 'process.execPath')
 network=$(readlink /proc/self/ns/net)
 files=()
-for name in browser-run guest operations refusal script session slots temporary-task test-storage unnamed; do
+for name in browser-run container guest operations refusal script session slots temporary-task test-storage unnamed; do
 	files+=(--ro-bind "${root}/runtime/${name}.mjs" "/trial/${name}.mjs")
 done
 exec timeout -k 8s 240s bwrap \

@@ -6,8 +6,7 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { startBrowser } from "./browser-run.mjs";
-import { runScript } from "./script.mjs";
+import { containerGuest } from "./container.mjs";
 import { session } from "./session.mjs";
 import { nodeStorage } from "./test-storage.mjs";
 
@@ -50,10 +49,42 @@ const browseEnvironment = (state) => ({
   OPENCODE_BROWSER_HUMAN_INPUT: "off",
 });
 
-// Stand in for Container exec. The role check needs the real UID, so this
-// starts the two programs directly. The environment is the one it would set.
+// Stand in for the Container. Its disk is the profile directory only. The role
+// check needs the real UID, so exec starts the two programs directly. The
+// environment is the one that the role would set.
 const children = new Set();
+const image = `synthetic@sha256:${"0".repeat(64)}`;
+let copies = 0;
+let firstToken;
+let exited;
 const container = {
+  running: false,
+  start({ image: named, containerSnapshot }) {
+    assert(!container.running && (named === image) !== Boolean(containerSnapshot));
+    container.running = true;
+    exited = Promise.withResolvers();
+    rmSync(profile, { recursive: true, force: true });
+    if (containerSnapshot)
+      cpSync(containerSnapshot.id, profile, { recursive: true, verbatimSymlinks: true });
+  },
+  monitor: () => exited.promise,
+  async snapshotContainer() {
+    // The clean close ended every process and deleted the relay's state. Chrome's
+    // empty zygote processes can take some more milliseconds.
+    await until(() => others().length === 0, performance.now() + 500);
+    assert(!existsSync(relay) && !contains(profile, firstToken));
+    copies += 1;
+    const copy = `/work/copy-${copies}`;
+    cpSync(profile, copy, { recursive: true, verbatimSymlinks: true });
+    return { id: copy };
+  },
+  async destroy() {
+    for (const pid of others()) process.kill(pid, "SIGKILL");
+    await until(() => children.size === 0 && others().length === 0);
+    rmSync(relay, { recursive: true, force: true });
+    container.running = false;
+    exited.resolve();
+  },
   async exec(argv, { signal }) {
     const role = argv.at(-1);
     assert(argv.at(-2) === "/opt/lustret/role" && ["supervisor", "browse"].includes(role));
@@ -65,7 +96,7 @@ const container = {
             stdio: ["pipe", "pipe", "ignore"],
           });
     children.add(child);
-    signal.addEventListener("abort", () => child.kill("SIGTERM"), { once: true });
+    signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
     const { promise, resolve } = Promise.withResolvers();
     child.once("close", (code) => {
       children.delete(child);
@@ -103,42 +134,11 @@ const contains = (directory, value) =>
     (entry) => entry.isFile() && readFileSync(`${entry.parentPath}/${entry.name}`).includes(value),
   );
 
-let copies = 0;
-let firstToken;
-const guest = {
-  async start({ launch, lease, waitUntil }) {
-    rmSync(profile, { recursive: true, force: true });
-    if (launch.kind === "restore")
-      cpSync(launch.snapshot, profile, { recursive: true, verbatimSymlinks: true });
-    const browser = await startBrowser({ container, lease, waitUntil });
-    return {
-      ...browser,
-      run: (input, stop) => runScript({ container, lease, input, stop }),
-    };
-  },
-  async snapshot() {
-    // The clean close ended every process and deleted the relay's state. Chrome's
-    // empty zygote processes can take some more milliseconds.
-    await until(() => others().length === 0, performance.now() + 500);
-    assert(!existsSync(relay) && !contains(profile, firstToken));
-    copies += 1;
-    const target = `/work/copy-${copies}`;
-    cpSync(profile, target, { recursive: true, verbatimSymlinks: true });
-    return target;
-  },
-  async stop() {
-    // Like a Container stop, this ends every process and drops the disk.
-    for (const pid of others()) process.kill(pid, "SIGKILL");
-    await until(() => children.size === 0 && others().length === 0);
-    rmSync(relay, { recursive: true, force: true });
-  },
-};
-
 let at = Date.now();
 let alarm = null;
 const task = session({
   storage: nodeStorage(new DatabaseSync("/work/task.sqlite")),
-  guest,
+  guest: containerGuest({ container, image, prepare: async () => {} }),
   slots: { take: async () => true, release: async () => {} },
   setAlarm: (time) => {
     alarm = time;

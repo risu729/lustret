@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
+import { containerGuest } from "./container.mjs";
+
+const digest = `sha256:${"a".repeat(64)}`;
+const image = `registry.example/browser@${digest}`;
+const copy = `copy ${digest}`;
+const fixed = {
+  instance: "standard-1",
+  entrypoint: ["/usr/bin/sleep", "infinity"],
+  enableInternet: false,
+};
+const fresh = { kind: "fresh" };
+const lost = { name: "Error", message: "Lost container" };
+
+// A synthetic Container whose supervisor reports started at once. running and
+// monitor follow Cloudflare's reference.
+function setup({ prepare = async () => {}, destroy } = {}) {
+  const calls = [];
+  const signals = [];
+  const outputs = [];
+  const lease = new AbortController();
+  let exited;
+  const container = {
+    running: false,
+    start(options) {
+      if (container.running) throw new Error("already running");
+      container.running = true;
+      exited = Promise.withResolvers();
+      calls.push(["start", options]);
+    },
+    monitor: () => exited.promise,
+    async exec(argv, { signal }) {
+      signal.throwIfAborted();
+      calls.push(["exec", argv.at(-1)]);
+      signals.push(signal);
+      const output = new ReadableStream({
+        start(controller) {
+          outputs.push(controller);
+          if (argv.at(-1) === "supervisor")
+            controller.enqueue(new TextEncoder().encode("started\n"));
+        },
+      });
+      return { exitCode: new Promise(() => {}), stdout: output, stdin: new WritableStream() };
+    },
+    async snapshotContainer() {
+      calls.push(["snapshot"]);
+      return { id: "copy", size: 1 };
+    },
+    async destroy() {
+      calls.push(["destroy"]);
+      if (destroy) return destroy();
+      container.running = false;
+      exited.resolve();
+    },
+  };
+  const guest = containerGuest({
+    container,
+    image,
+    instance: "standard-1",
+    async prepare(given) {
+      calls.push(["prepare", given.container === container]);
+      await prepare(given);
+    },
+  });
+  return {
+    calls,
+    container,
+    guest,
+    lease,
+    outputs,
+    signals,
+    names: () => calls.map(([name, detail]) => (name === "exec" ? detail : name)),
+    start: (launch = fresh) => guest.start({ launch, lease: lease.signal, waitUntil() {} }),
+    crash(error) {
+      container.running = false;
+      exited.reject(error);
+    },
+  };
+}
+
+async function settled(promise) {
+  return Promise.race([promise.then(() => true), turn(undefined).then(() => false)]);
+}
+
+test("a new container starts closed and is prepared before Chrome", async () => {
+  const { calls, guest, names, start } = setup();
+  await start();
+  assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
+  assert.deepEqual(calls[0][1], { image, ...fixed });
+  assert.equal(await guest.snapshot(), copy);
+});
+
+test("a restore names the copy and no image", async () => {
+  const { calls, start } = setup();
+  await start({ kind: "restore", snapshot: copy });
+  assert.deepEqual(calls[0][1], { containerSnapshot: { id: "copy" }, ...fixed });
+});
+
+test("a copy from another image starts nothing", async () => {
+  const { calls, start } = setup();
+  const snapshot = copy.replaceAll("a", "b");
+  await assert.rejects(start({ kind: "restore", snapshot }), /Outdated copy/u);
+  assert.deepEqual(calls, []);
+});
+
+const endings = {
+  "a crash": ({ crash }) => crash(new Error("synthetic")),
+  "a lost lease": ({ lease }) => lease.abort(),
+  "a stop": ({ guest }) => guest.stop(),
+};
+
+for (const [what, end] of Object.entries(endings)) {
+  test(`${what} ends the browser`, { timeout: 5000 }, async () => {
+    const fixture = setup();
+    const { ended, run } = await fixture.start();
+    const script = assert.rejects(run({ script: "1", tab: 1 }, new AbortController().signal));
+    assert.equal(await settled(ended), false);
+    assert(fixture.signals.every((signal) => !signal.aborted));
+    end(fixture);
+    await ended;
+    assert.deepEqual(
+      fixture.signals.map((signal) => signal.aborted),
+      [true, true],
+    );
+    fixture.outputs.at(-1).close();
+    await script;
+  });
+
+  test(`${what} during the preparation ends the start`, { timeout: 5000 }, async () => {
+    let given;
+    const prepare = ({ signal }) => {
+      given = signal;
+      return new Promise(() => {});
+    };
+    const fixture = setup({ prepare });
+    const starting = fixture.start();
+    await turn();
+    end(fixture);
+    await assert.rejects(starting, lost);
+    assert(given.aborted && !fixture.names().includes("supervisor"));
+  });
+}
+
+test("a failed preparation never starts Chrome", async () => {
+  const { names, start } = setup({
+    prepare: async () => {
+      throw new Error("synthetic");
+    },
+  });
+  await assert.rejects(start(), { message: "synthetic" });
+  assert.deepEqual(names(), ["start", "prepare"]);
+});
+
+test("a lost lease or a container that still runs starts nothing", async () => {
+  const late = setup();
+  late.lease.abort();
+  await assert.rejects(late.start());
+  assert.deepEqual(late.calls, []);
+  const taken = setup();
+  taken.container.running = true;
+  await assert.rejects(taken.start(), /already running/u);
+  assert.deepEqual(taken.calls, []);
+});
+
+test("a stop is confirmed only when the container has ended", async () => {
+  const idle = setup();
+  await idle.guest.stop();
+  assert.deepEqual(idle.calls, []);
+  const running = setup();
+  await running.start();
+  await running.guest.stop();
+  assert.equal(running.container.running, false);
+  const stuck = setup({ destroy: async () => {} });
+  await stuck.start();
+  await assert.rejects(stuck.guest.stop(), /Unconfirmed guest shutdown/u);
+});

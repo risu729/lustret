@@ -2,9 +2,10 @@
 
 Run the [task session](../../../../runtime/session.mjs), the
 [script client](../../../../runtime/script.mjs), the
-[browser controller](../../../../runtime/browser-run.mjs) and the
+[browser controller](../../../../runtime/browser-run.mjs), the
+[container adapter](../../../../runtime/container.mjs) and the
 [guest supervisor](../../../../guest/supervisor/) with real Chrome and browse.
-The clock, the snapshot store, the slots and Container exec are simulated.
+The clock, the slots and the Container API are simulated.
 
 Follow the [input setup](../delivery/README.md#prepare-the-inputs). Use an
 unprivileged user on Linux amd64 with nested user namespaces, bubblewrap,

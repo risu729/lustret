@@ -167,8 +167,11 @@ The [session](../../runtime/session.mjs) is the object of one task with an
 unnamed profile. It implements `open_session`, `execute`, `status`, `cancel` and
 `close_session` against an interface for the guest. The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
-browse. The Container around them, named profiles, files, the site reset and the
-Worker are missing.
+browse. Named profiles, files, the site reset and the Worker are missing. The
+[container adapter](../../runtime/container.mjs) starts, saves and stops the
+object's Container through
+[Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
+Only synthetic Containers have run it.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -183,6 +186,17 @@ Worker are missing.
   failed stop.
 - The idle time starts at the end of a script. `keepOpenMinutes` applies until
   the next one.
+- The Container starts without internet access. A prepare step registers the
+  network and installs managed Pateat before Chrome starts. Both are missing.
+- A
+  [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
+  includes the image that it was made from. The saved copy names that image.
+  After an image update a restore fails and the task ends, so that no task keeps
+  an outdated Chrome. The owner accepted the same for
+  [named profiles](#named-profiles).
+- A confirmed shutdown means that Cloudflare no longer reports the Container as
+  running. A trial must check how that behaves when the connection to the
+  Container fails.
 - Tab handles are random and die with the browser. Chrome can reuse its own tab
   numbers after a restart.
 - A start may take two minutes, a script ten and a save five. A script is then
