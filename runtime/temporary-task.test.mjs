@@ -133,13 +133,25 @@ test("a missing reply blocks further work until the guest is quiescent", (t) => 
   assert.equal(fresh.reconcile(scope, id).firstUnknown, null);
 });
 
-test("interruption while restoring never returns or reactivates the old profile", (t) => {
+test("a restored guest stays usable when its first operation is cancelled", (t) => {
+  const { task, id, db } = setup(t);
+  const next = idle(task, id);
+  const { profile } = task.admit(scope, next, submit);
+  assert.throws(() => task.interrupted(scope, next, profile.revision - 1), denied);
+  const state = task.interrupted(scope, next, profile.revision);
+  assert.deepEqual([state.operation.phase, state.profile.phase], ["cancelled", "active"]);
+  assert.equal(state.profile.expiresAt, profile.expiresAt);
+  assert.equal(db.read("SELECT snapshot FROM unnamed_profile")[0].snapshot, null);
+  assert.equal(task.admit(scope, state.next, submit).launch, undefined);
+});
+
+test("a restart while restoring never returns or reactivates the old profile", (t) => {
   const { task, id, reopen } = setup(t);
   const next = idle(task, id);
   const restore = task.admit(scope, next, submit);
   const fresh = reopen();
   const rev = restore.profile.revision;
-  assert.throws(() => fresh.interrupted(scope, next, rev), denied);
+  assert.throws(() => fresh.restarted(scope), denied);
   const after = reopen();
   assert.throws(() => after.open(scope), denied);
   assert.throws(() => after.admit(scope, next, submit), denied);

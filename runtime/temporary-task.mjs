@@ -95,8 +95,8 @@ export function temporaryTask(storage, clock = Date.now) {
         // Refuses an operation that is not outstanding, so id is the latest.
         const receipt = ledger.cancel(scope, id);
         requireTask(state.revision === revision);
-        if (state.phase === "restoring") return finish(scope);
-        return report(state, receipt);
+        if (state.phase === "restoring") profile.restored(scope, revision);
+        return report(profile.status(scope), receipt);
       });
     },
     reconcile(scope, id) {

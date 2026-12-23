@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ownerBrowsers } from "./browsers.mjs";
+import { sqlite } from "./test-storage.mjs";
+
+const day = 86_400_000;
+
+function setup(t) {
+  const db = sqlite(t);
+  const state = { at: 100 };
+  state.reopen = () => (state.browsers = ownerBrowsers(db.open(), () => state.at));
+  state.reopen();
+  return state;
+}
+
+test("five browsers run at once and each ID counts once", (t) => {
+  const { browsers, reopen } = setup(t);
+  for (const run of ["1", "2", "3", "4", "5"])
+    assert.deepEqual(browsers.take(run, null), { snapshot: null });
+  const fresh = reopen();
+  assert.deepEqual(fresh.take("6", null), { refused: "too_many_browsers" });
+  assert.throws(() => fresh.take("5", null));
+  fresh.release("5", null);
+  // A repeated or unknown release frees nothing else.
+  fresh.release("5", null);
+  fresh.release("7", null);
+  assert.deepEqual(fresh.take("6", null), { snapshot: null });
+  assert.deepEqual(fresh.take("7", null), { refused: "too_many_browsers" });
+  assert.deepEqual(fresh.list(), { profiles: [] });
+});
+
+test("one run holds a named profile and gets its last copy once", (t) => {
+  const state = setup(t);
+  const { browsers } = state;
+  assert.deepEqual(browsers.take("1", "work"), { snapshot: null });
+  assert.deepEqual(browsers.take("2", "work"), { refused: "profile_in_use" });
+  assert.deepEqual(browsers.take("2", "other"), { snapshot: null });
+  state.at = 200;
+  browsers.release("1", "copy");
+  assert.deepEqual(browsers.list(), {
+    profiles: [
+      { name: "work", lastUsed: new Date(200).toISOString(), busy: false },
+      { name: "other", lastUsed: new Date(100).toISOString(), busy: true },
+    ],
+  });
+  const fresh = state.reopen();
+  assert.deepEqual(fresh.take("3", "work"), { snapshot: "copy" });
+  // A late release of the earlier run neither frees nor restores it.
+  fresh.release("1", "copy");
+  assert.deepEqual(fresh.take("4", "work"), { refused: "profile_in_use" });
+  // Without a clean save the earlier copy stays unused.
+  fresh.release("3", null);
+  assert.deepEqual(fresh.take("4", "work"), { snapshot: null });
+});
+
+test("a copy that Cloudflare may have deleted is not used", (t) => {
+  const state = setup(t);
+  state.browsers.take("1", "work");
+  state.browsers.release("1", "copy");
+  state.at += 29 * day;
+  assert.deepEqual(state.browsers.take("2", "work"), { snapshot: null });
+});

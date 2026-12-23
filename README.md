@@ -15,9 +15,9 @@ binds each browser operation to one temporary profile. It permits the
 same task to resume after an idle stop for 24 hours from the last use.
 The [browser controller](runtime/browser-run.mjs) holds the private
 connection to Chrome and saves only after it confirms a clean exit.
-For a [named profile](runtime/named.mjs), one task holds the lease through
-startup, use, saving and confirmed shutdown. A later task can reuse a
-compatible snapshot.
+One [list](runtime/browsers.mjs) limits the browsers that run at once and
+lends a named profile to one task from startup to confirmed shutdown. A later
+task can reuse its snapshot.
 The [public Worker](mcp/) checks the owner's Access assertion and offers the
 browser tools over MCP. Its private side is not connected yet.
 These components have local tests. There is no deployed service yet.
