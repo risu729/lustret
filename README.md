@@ -20,7 +20,8 @@ lends a named profile to one task from startup to confirmed shutdown. A later
 task can reuse its snapshot.
 The [public Worker](mcp/) checks the owner's Access assertion and offers the
 browser tools over MCP. The [private Worker](runtime/worker.mjs) runs each task
-in a Durable Object of its own. Its Containers have no network yet.
+in a Durable Object of its own. Its Containers reach sites only through
+that Worker.
 These components have local tests. CI also builds both Workers and validates
 their uploads. There is no deployed service yet.
 

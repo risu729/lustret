@@ -200,7 +200,8 @@ stored.
 - The idle time starts at the end of a script. `keepOpenMinutes` applies until
   the next one.
 - The Container starts without internet access. A prepare step registers the
-  network and installs managed Pateat before Chrome starts. Both are missing.
+  [site relay](lustret-files.md#the-site-relay) before Chrome starts. It should
+  install managed Pateat too, which is missing.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
@@ -284,11 +285,12 @@ credentials. The second one also builds the browser image and
 [runs everything together](../../runtime/built.mjs): an MCP client, both Workers
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
-starts from that copy.
+starts from that copy. Another task reaches a synthetic site through the
+[site relay](lustret-files.md#the-site-relay).
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
-[turns it off](../../runtime/engine.mjs). The Containers have no network. The
+[turns it off](../../runtime/engine.mjs). The Containers reach no real site. The
 check does not compare the contents of the saved profile, and it does not prove
 that the image runs in a Cloudflare Container. No workflow deploys the Workers.
 

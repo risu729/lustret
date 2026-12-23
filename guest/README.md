@@ -86,7 +86,10 @@ ensure exclusive ownership before launch.
    extension keeps its own old pairing in the profile. A new relay does not know
    it. The private pipe carries fixed commands for the version, the extension's
    own pages, a site reset and the close. No caller can supply flags, URLs or
-   debugging commands. Losing the relay ends the run.
+   debugging commands. Losing the relay ends the run. Chrome sends site traffic
+   to the supervisor's [HTTP proxy](supervisor/network.go), which works only
+   with the controller's
+   [site relay](../docs/research/lustret-files.md#the-site-relay).
 2. Run one [`openBrowse`](../runtime/guest.mjs) client per script through
    `role browse`. It speaks MCP on its standard streams and offers `execute`,
    `status` and `tabs`. The role refuses to start it without a running relay.

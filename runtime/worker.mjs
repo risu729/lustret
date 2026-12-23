@@ -1,6 +1,7 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { ownerBrowsers } from "./browsers.mjs";
 import { containerGuest } from "./container.mjs";
+import { connectSite } from "./network.mjs";
 import { session } from "./session.mjs";
 
 // The only caller is the public Worker, which has checked the owner. The binding
@@ -48,8 +49,9 @@ export class Task extends DurableObject {
       container,
       image: container.images.browser,
       instance: "standard-1",
-      // No network and no managed Pateat yet. The Container stays closed.
-      prepare: async () => {},
+      // No managed Pateat yet.
+      prepare: ({ container: started }) =>
+        started.interceptOutboundHttp("network.lustret.internal", this.ctx.exports.Network),
     });
   }
   open(profile) {
@@ -60,6 +62,17 @@ export class Task extends DurableObject {
   }
   alarm() {
     return this.#session.alarm();
+  }
+}
+
+// Where the proxy in each Container asks for a connection to a site.
+export class Network extends WorkerEntrypoint {
+  fetch(request) {
+    return connectSite(request, {
+      route: this.env.NETWORK,
+      blocked: this.env.BLOCKED_HOSTS,
+      waitUntil: (work) => this.ctx.waitUntil(work),
+    });
   }
 }
 

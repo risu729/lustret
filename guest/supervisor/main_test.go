@@ -20,7 +20,8 @@ func TestChromeCommand(t *testing.T) {
 	args := []string{
 		"/opt/google/chrome/chrome", "--headless", "--no-first-run",
 		"--no-default-browser-check", "--remote-debugging-pipe",
-		"--user-data-dir=/home/guest/profile", "about:blank",
+		"--user-data-dir=/home/guest/profile",
+		"--proxy-server=http://127.0.0.1:19989", "about:blank",
 	}
 	env := []string{"HOME=/home/guest", "LANG=C.UTF-8", "PATH=/usr/bin:/bin"}
 	if cmd.Path != args[0] || !slices.Equal(cmd.Args, args) || cmd.Dir != "/home/guest" ||

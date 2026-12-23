@@ -12,8 +12,11 @@
 !tigrisfs/build.sh
 !tigrisfs/wire_test.go
 !supervisor/go.mod
+!supervisor/go.sum
 !supervisor/main.go
 !supervisor/main_test.go
+!supervisor/network.go
+!supervisor/network_test.go
 !supervisor/relay.go
 !supervisor/relay_test.go
 !supervisor/reset.go

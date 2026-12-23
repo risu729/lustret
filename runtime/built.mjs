@@ -16,6 +16,7 @@ const settings = {
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
+  BLOCKED_HOSTS: "own.example.com",
 };
 
 async function built(directory, handler = assert.fail) {
@@ -28,9 +29,13 @@ async function built(directory, handler = assert.fail) {
   assert.equal(config.previewUrls, false);
   assert.equal(config.triggers, undefined);
   assert.equal(config.domains, undefined);
+  const local = {
+    secret: (name) => ({ type: "text", value: settings[name] }),
+    "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
+  };
   const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
     name,
-    binding.type === "secret" ? { type: "text", value: settings[name] } : binding,
+    local[binding.type]?.(name, binding) ?? binding,
   ]);
   return {
     config: {
@@ -41,6 +46,23 @@ async function built(directory, handler = assert.fail) {
     dev: { outboundService: { type: "fetcher", handler } },
   };
 }
+
+// Stands for the account's virtual network.
+const network = {
+  config: {
+    name: "cf1:network",
+    compatibilityDate: "2026-12-17",
+    manifest: {
+      mainModule: "index.js",
+      modules: {
+        "index.js": {
+          type: "esm",
+          contents: await readFile(new URL("sites.fixture.mjs", import.meta.url), "utf8"),
+        },
+      },
+    },
+  },
+};
 
 async function connected(t) {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
@@ -85,7 +107,7 @@ async function connected(t) {
   server = new Miniflare({
     cf: false,
     containerEngine: `unix://${socket}`,
-    workers: [front, back],
+    workers: [front, back, network],
   });
 
   const jwt = await new SignJWT({ type: "app" })
@@ -152,4 +174,37 @@ return [await page.textContent("h1"), await page.screenshot()];`,
   const [[, first], [, second]] = guests();
   assert.match(first, /^lustret@sha256:/u);
   assert.match(second, /^workerd-container-snap-/u);
+});
+
+test("Chrome reaches public sites through the network Worker", limit, async (t) => {
+  const { use } = await connected(t);
+  const { task, next: operation } = await use("open_session", {});
+  const { result } = await use("execute", {
+    task,
+    operation,
+    // Chrome warns before it opens a page over HTTP, so ask from the blank one.
+    script: `return JSON.stringify(await page.evaluate(() => {
+  const read = (address) => fetch(address).then((site) => site.text(), () => "failed");
+  const live = new Promise((resolve, reject) => {
+    const socket = new WebSocket("ws://live.example.com/");
+    socket.onmessage = ({ data }) => resolve(data);
+    socket.onerror = reject;
+  });
+  const large = "synthetic ".repeat(300_000);
+  const echo = fetch("http://upload.example.com/", { method: "POST", body: large })
+    .then((site) => site.text()).then((text) => text === large);
+  return Promise.all([
+    echo, read("http://shop.example.com/"), live,
+    read("http://www.own.example.com/"), read("http://192.0.2.1/"),
+  ]);
+}));`,
+  });
+  assert.deepEqual(JSON.parse(result.text), [
+    true,
+    "<h1>shop.example.com:80</h1>",
+    "live.example.com:80",
+    "failed",
+    "failed",
+  ]);
+  await use("close_session", { task });
 });

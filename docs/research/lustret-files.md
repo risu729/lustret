@@ -133,6 +133,49 @@ controls for comparison. A browser flag cannot block other processes. The
 initial behavior still requires demonstrable destination protection before
 deployment.
 
+### The site relay
+
+Chrome uses an HTTP proxy inside its guest for every site. For each connection
+the [proxy](../../guest/supervisor/network.go) opens a WebSocket to a name that
+only the Container's
+[HTTP intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
+knows. The [private Worker](../../runtime/network.mjs) checks the destination
+and connects through the
+[`cf1:network` binding](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/)
+by hostname. TLS stays between Chrome and the site. For plain HTTP the proxy
+adds no header.
+
+- Only ports 80 and 443 of a name with a public ending are allowed. The Worker
+  refuses IP addresses, endings such as `.local` and `.internal` and the owner's
+  own hosts. Those come from the secret `BLOCKED_HOSTS`. Each entry covers the
+  names below it. Without the secret no site opens.
+- The Worker does not see the address that a name resolves to. A public name can
+  point to a private address, and `cf1:network` also reaches the account's
+  private networks. **Before any real site is opened** block private
+  destinations outside the Worker and test that with such a name. Candidates are
+  a Gateway rule for Workers VPC traffic or a virtual network without private
+  routes. Both are untested. A lookup in the Worker would not help, because the
+  answer can change before the connection.
+- Chrome learns that a tunnel is open only after the site accepted the
+  connection. A refused or unreachable site fails at once, and Chrome tries no
+  other route.
+- Each side sends at most 1 MiB that the other has not passed on yet. Otherwise
+  a large upload to a slow site would fill the memory of the Worker.
+- Chrome's own loopback exception stays, because the browse extension talks to
+  its relay there.
+- Direct Internet access stays off for now, so QUIC and WebRTC do not work. The
+  accepted direct route for them in the table above needs the trial on
+  Cloudflare first.
+- In the local trial Chrome 159 refused to open a page over plain HTTP with
+  `ERR_BLOCKED_BY_CLIENT`. The likely cause is its own warning for sites without
+  HTTPS. Requests from a page and `ws://` worked.
+
+The [local run](lustret.md#building-the-workers) sends an HTTP request, a 3 MB
+upload and its echo and one WebSocket from Chrome through this path to a
+stand-in for the virtual network. It covers neither HTTPS nor a real network.
+The [proxy's tests](../../guest/supervisor/network_test.go) cover HTTPS without
+Chrome.
+
 With CONNECT, protect a management host as a whole. The proxy cannot inspect
 the path in the site's TLS connection. Enforce destination restrictions at
 the point of connection and test aliases, redirects, re-resolution, private
