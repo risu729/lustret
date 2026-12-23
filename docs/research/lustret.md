@@ -344,6 +344,28 @@ and explicit closure retire the next operation ID and clear the pointer
 together. The [tests](../../runtime/temporary-task.test.mjs) simulate
 storage failures during both admission and dispatch.
 
+The [browser controller](../../runtime/browser-run.mjs) owns the pipes of
+one Chrome run. Each close request carries a new random ID. Saving needs
+that ID in the reply, the end of the output and exit code zero. Output
+that arrives before the request, or names another ID, fails the run. It
+takes the snapshot only after this confirmation and publishes the handle
+only after the guest stops and the lease is checked again. A refused idle
+stop leaves the task and its browser running. Once the stop has begun, any
+failure ends the task without saving. The caller hears about an unconfirmed
+guest shutdown and must keep that guest fenced. It also hears when the guest
+stopped but the task could not be ended, and must end it first.
+
+Losing the pipes loses the only proof of a clean exit. A Durable Object can
+leave memory while its SQLite rows remain. Pending work prevents that for
+[at most 15 minutes per operation](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/),
+and an incoming event restarts the idle period. The Durable Object must
+therefore set an alarm for every minute of the run and call `hold` from it. The
+same alarm can check for inactivity. A deployment or a host failure still ends
+the connection. The new controller must report the restart to the task
+coordinator and stop the guest. That ends a task that was active, saving or
+restoring. An idle task keeps its snapshot. See the
+[idle connection trial](persistence.md#keeping-the-connection-while-idle).
+
 ## Verification and later work
 
 Start with synthetic local operations. Then verify the fixed guest, Linux
