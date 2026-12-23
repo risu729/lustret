@@ -21,6 +21,8 @@ export function vaultLaunches(vault, wait = patience) {
   }
   return {
     close,
+    // Settings and recipes need the current launch, but no usable vault.
+    current: (id) => current?.id === id,
     // Without a usable vault Chrome still starts. Pateat then fills nothing.
     async open() {
       close();

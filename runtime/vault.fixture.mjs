@@ -1,4 +1,5 @@
-// Stands for Recludat and for the assets that contain the managed release.
+// Stands for Recludat, for Pateat's service and for the assets that contain the
+// managed release.
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 const calls = [];
@@ -14,6 +15,14 @@ export class PateatHost extends WorkerEntrypoint {
   end(launchId) {
     calls.push(["end", launchId]);
     return true;
+  }
+}
+
+export class ManagedBrowser extends WorkerEntrypoint {
+  async fetch(request) {
+    const { headers, method, url } = request;
+    calls.push([method, url, Object.fromEntries(headers), await request.text()]);
+    return Response.json({ synthetic: true });
   }
 }
 
