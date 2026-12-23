@@ -344,6 +344,20 @@ and explicit closure retire the next operation ID and clear the pointer
 together. The [tests](../../runtime/temporary-task.test.mjs) simulate
 storage failures during both admission and dispatch.
 
+The [browser controller](../../runtime/browser-run.mjs) owns the pipes of
+one Chrome run. Each close request carries a new random ID. Saving needs
+that ID in the reply, the end of the output and exit code zero. Output
+that arrives before the request, or names another ID, fails the run. It
+takes the snapshot only after this confirmation and publishes the handle
+only after the guest stops. Any failure ends the task without saving.
+A failed guest stop reaches the caller, which must keep that guest fenced.
+
+Losing the pipes loses the only proof of a clean exit. A Durable Object
+can leave memory while its SQLite rows remain. The controller therefore
+passes the whole run to `waitUntil`. After a restart it cannot rebuild the
+connection, so the task ends unsaved. See the
+[idle connection trial](persistence.md#keeping-the-connection-while-idle).
+
 ## Verification and later work
 
 Start with synthetic local operations. Then verify the fixed guest, Linux

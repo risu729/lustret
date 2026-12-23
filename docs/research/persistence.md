@@ -54,6 +54,9 @@ available. Expiry and revocation during a save prevented the other two.
 A normal exit preference survived input loss even though the supervisor
 refused to acknowledge a clean close.
 
+That run used an unnamed `close` line. The fixture now names each request,
+as the supervisor requires. It has not been run again since that change.
+
 At 86,399,999 ms after admission, the same task consumed the saved handle
 and the browser kept a synthetic preference. Another task received a
 fresh profile. At 86,400,000 ms after the new admission, the task could
@@ -65,6 +68,29 @@ exited. A Cloudflare Container may need to capture the stopped browser
 while the guest manager is still running and publish the handle only
 after guest shutdown. This trial measured neither provider snapshots
 and retention nor the recovery of a login, tab or form.
+
+### Keeping the connection while idle
+
+On 2026-12-23 UTC the [connection trial](fixtures/idle-connection/) ran the
+[browser controller](../../runtime/browser-run.mjs) in SQLite-backed
+Durable Objects with Node 26.15.1, Miniflare 5.20261216.0 and workerd
+1.20261217.1. Each object started one synthetic guest and then received
+nothing until an alarm at 35 seconds or a request at 60 seconds. Each row
+covers one object for each event.
+
+| Guest | `waitUntil` | Same object | Exit confirmed |
+| --- | --- | ---: | ---: |
+| In the same isolate | No | 0 of 2 | 0 of 2 |
+| In the same isolate | Yes | 2 of 2 | 2 of 2 |
+| HTTP exchange on loopback | No | 2 of 2 | 2 of 2 |
+| HTTP exchange on loopback | Yes | 2 of 2 | 2 of 2 |
+
+The object without pending work left memory. Its SQLite row survived but
+the connection did not. An open HTTP exchange also kept the object in
+memory here. Do not rely on that, because a Container exec may behave
+differently. The trial used neither Containers nor Chrome, and it does not
+bound how long Cloudflare keeps an object with pending work. Deployments
+and host failures still end the connection.
 
 ## Time to the first useful action
 
