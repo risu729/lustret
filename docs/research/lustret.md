@@ -155,11 +155,11 @@ there, all open to change:
 - The Worker answers after 45 seconds at the latest. The agent then calls
   `status` or `cancel`.
 
-This puts two requirements on the private side. A Durable Object must own an
-admitted operation independently of the call, because Cloudflare can stop the
-work of a call whose client has left. The ledger must also store whether a
-completed operation ended with an error or needs a person, so that `status` can
-tell.
+On the private side a Durable Object must own an admitted operation
+independently of the call, because Cloudflare can stop the work of a call whose
+client has left. The [ledger](../../runtime/operations.mjs)
+stores whether a completed operation ended with an error or needs a person, so
+that `status` can tell after a lost reply. It names the reason of every refusal.
 
 Resolve the
 [click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
