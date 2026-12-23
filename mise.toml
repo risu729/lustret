@@ -77,7 +77,7 @@ cf workers versions create --prebuilt --mode production --worker lustret-mcp --d
 """
 
 [tasks."check:runtime"]
-description = "Build the private Worker with its image and run it with the public one."
+description = "Build the private Worker and its image, and run a whole task locally."
 depends = ["check:mcp"]
 dir = "runtime"
 run = """

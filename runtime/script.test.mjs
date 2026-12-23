@@ -24,7 +24,7 @@ function setup(answer, { raw = (line) => [line] } = {}) {
   const container = {
     async exec(argv, options) {
       assert.deepEqual(argv.slice(-2), ["/opt/lustret/role", "browse"]);
-      assert.equal(options.user, "10001:10001");
+      assert.equal(options.user, "0:0");
       return {
         exitCode: exit.promise,
         stdout: new ReadableStream({

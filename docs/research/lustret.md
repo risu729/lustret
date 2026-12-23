@@ -281,9 +281,16 @@ object chooses the image and size of its Container at each start, and
 Cloudflare's SSH access to the Containers is off. `mise run check:mcp` and
 `mise run check:runtime` build each Worker and validate the upload without
 credentials. The second one also builds the browser image and
-[runs both builds](../../runtime/built.mjs) with their configured names, exports
-and bindings in the local Workers runtime. No workflow deploys them, and none of
-this proves that the image runs in a Cloudflare Container.
+[runs everything together](../../runtime/built.mjs): an MCP client, both Workers
+in the local Workers runtime and the image in Docker. Chrome runs a script,
+returns a screenshot and is saved under a named profile. A second task then
+starts from that copy.
+
+This check has limits. Docker's default filter forbids the user namespaces that
+Chrome's sandbox needs, so the test
+[turns it off](../../runtime/engine.mjs). The Containers have no network. The
+check does not compare the contents of the saved profile, and it does not prove
+that the image runs in a Cloudflare Container. No workflow deploys the Workers.
 
 ## Isolation and recovery
 

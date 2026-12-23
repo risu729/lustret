@@ -46,9 +46,9 @@ applies formatters and automatic fixes. `mise run ci` checks the tracked
 files and runs the offline tests, including the loopback fixtures. The
 [CI workflow](.github/workflows/ci.yml) also builds and checks the
 [browser image](guest/) when the image, a Worker or a tool version changes. It
-then builds the private Worker with that image and runs both Workers together
-without a Container. `mise run check:runtime` does that last part locally with
-Docker.
+then builds the private Worker with that image and runs one task through both
+Workers and Chrome. `mise run check:runtime` does that last part locally with
+Docker on Linux.
 
 ## Licensing
 
