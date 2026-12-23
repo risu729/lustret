@@ -38,14 +38,17 @@ sole match, a default or an empty result.
 The owner decided on 2026-12-23 not to use Native Messaging. Managed Pateat
 sends its requests to the Lustret Worker itself, and the Worker decides whether
 to answer. No grant enters the guest, so the extension has nothing to redeem or
-keep.
+keep. The request details below are a proposal.
 
 Give each launch its own record with the owner, run, installed release and
-allowed connections. Before each controlled Chrome start, including a restored
-profile, the Durable Object
-[intercepts one private hostname](https://developers.cloudflare.com/containers/configuration/workers-connections/)
-and passes the container and launch to the handler in `props`. For example, a
-request from the extension arrives at the handler like this:
+allowed connections. The Durable Object
+[intercepts one private HTTPS hostname](https://developers.cloudflare.com/containers/configuration/workers-connections/).
+Register it before the container starts, so that the
+[certificate file exists](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#https-traffic),
+and before any broader rule, which would otherwise take its requests. Start with
+a handler that refuses everything. Before each controlled Chrome start,
+including a restored profile, replace it with the handler for that launch and
+pass the container and launch in `props`. A request then arrives like this:
 
 ```text
 POST https://pateat.invalid/vault          written by the guest
@@ -59,13 +62,16 @@ Answer only when all of these hold:
   launch. Take both from `props`. Ignore any such value in the request.
 - `Origin` is exactly the ID of the release that this launch installed. Refuse
   a missing origin, a website's origin and an old release's ID.
-- The method, hostname and path are the fixed ones, and the connection is
-  allowed for this run.
+- The protocol is HTTPS, the method, hostname and path are the fixed ones, and
+  the connection is allowed for this run. The URL comes from a header that the
+  guest controls.
 
 Disallow redirects, cookies and caching. Bound each request by purpose and
 connection. Replace the handler with one that refuses every request
 [before stopping or replacing a launch](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#change-policies-at-runtime),
-since an intercept cannot be removed while the container runs. Never put vault
+since an intercept cannot be removed while the container runs. A request may
+already be running then, so check the lease and `launchId` again just before
+replying. Never put vault
 data or an answer in arguments, logs, the image or the saved profile.
 Keep normal browsing and restored network activity paused until readiness is
 verified.
@@ -76,8 +82,17 @@ owner accepted this for a fixed guest image with a fixed set of extensions.
 Revisit it before adding a strongly privileged extension or letting arbitrary
 programs run in the guest.
 
+The browse extension is part of that fixed set and holds `debugger` and
+`webRequest`. In browse 0.5.1, `execute` scripts cannot intercept requests or
+change headers: `page.route()` and `page.setExtraHTTPHeaders()` only return an
+error, and the binary contains no `Fetch` debugger command. This comes from
+reading the published package, not from a trial. Before enabling vault access,
+and for each browse update, test that an `execute` script cannot get an answer
+from this hostname or send the extension's origin.
+
 This path has not been tried. Confirm on a real Container that Chrome sends the
-extension's origin on these requests, that it trusts the runtime's interception
+extension's origin on these requests, that the private name resolves while
+direct Internet access is on, that Chrome trusts the runtime's interception
 certificate, and that a page, frame or website service worker gets no answer.
 Test concurrent requests, lost replies, extension service worker restarts,
 reloads, revoked builds, an old launch and snapshot recovery.
