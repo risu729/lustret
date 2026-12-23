@@ -61,7 +61,7 @@ func TestPipeChild(t *testing.T) {
 	case "wrong-version":
 		version = `{"id":1,"result":{"product":"Chrome/2"}}`
 	case "oversized":
-		version = strings.Repeat(" ", 64<<10) + version
+		version = strings.Repeat(" ", frameLimit+64<<10) + version
 	case "silent":
 		_, _ = io.Copy(io.Discard, in)
 		return

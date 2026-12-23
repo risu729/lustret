@@ -207,6 +207,21 @@ runs passed. Every run used loopback pages and one machine. It replaced
 Container exec with child processes, so it did not check the role, the real
 limits of a Container or its snapshots.
 
+A third version added a site reset. Sixteen of sixteen runs passed, four at a
+time. Before that three of about 40 runs had failed after the last step, because
+the driver tried to kill a process that had just ended. Two pages at
+`app.example.localhost` and `other.localhost` each stored a cookie,
+localStorage, sessionStorage, an IndexedDB database and a service worker. Both
+were clicked, tried to stay open through `beforeunload` and wrote again while
+they closed.
+Clearing `example.localhost` took 0.35 s in one run. It closed only the first
+tab. Nothing of the first site was left, and the other one kept everything.
+A separate probe ran the same page script in that Chrome. It reset a location
+permission of the site, also for a host that was never visited, and kept the one
+of the other site. For `localhost`, which Chrome splits into several sites, it
+deleted nothing. Synthetic replies covered the other failures. A larger profile
+was not measured.
+
 Browse 0.5.1 answered some functions inside `execute` with "This tool runs only
 inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It
 did so over its MCP server, its CLI and the relay's HTTP route. A script

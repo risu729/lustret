@@ -83,17 +83,25 @@ ensure exclusive ownership before launch.
    if that directory exists and deletes it before it confirms a close. The
    extension keeps its own old pairing in the profile. A new relay does not know
    it. The private pipe carries fixed commands for the version, the extension's
-   own pages and the close. No caller can supply flags, URLs or debugging
-   commands. Losing the relay ends the run.
+   own pages, a site reset and the close. No caller can supply flags, URLs or
+   debugging commands. Losing the relay ends the run.
 2. Run one [`openBrowse`](../runtime/guest.mjs) client per script through
    `role browse`. It speaks MCP on its standard streams and offers `execute`,
    `status` and `tabs`. The role refuses to start it without a running relay.
-3. Drain the task, then write `close <id>` followed by LF to
+3. Between scripts, `clear <id> <domain>` followed by LF
+   [deletes one site's data](supervisor/reset.go). The supervisor closes the
+   site's tabs, opens Chrome's own site settings page in a tab of its own and
+   makes the [same calls](supervisor/reset.js) as its delete button. It answers
+   `cleared <id>` once that page would show no data of the site any more. It
+   answers `failed <id>` if a tab stays open, if Chrome splits the domain into
+   several sites or if data remains after 20 seconds. Any other result ends the
+   run.
+4. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. Startup, pairing
    and shutdown each have a 15-second bound. The controller allows 30
    seconds for the whole close. Its caller bounds startup through the lease.
-4. Require the complete output `started\nclosed <id>\n` with the same ID
+5. Require `closed <id>` with the same ID as the last line of output
    **and** exit code zero. Output from before this request cannot name its
    ID. The [browser controller](../runtime/browser-run.mjs) enforces this.
    Lost input before the command triggers an attempted close and a failure.

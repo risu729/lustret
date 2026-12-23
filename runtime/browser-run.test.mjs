@@ -52,7 +52,7 @@ function fixture({
           write(chunk) {
             const text = new TextDecoder().decode(chunk);
             written.push(text);
-            reply(guest, uuid.exec(text)?.[1]);
+            reply(guest, uuid.exec(text)?.[1], text);
           },
           ...stdin,
         }),
@@ -206,6 +206,49 @@ test("the limit also covers an input that stays open after the exit", async (t) 
   assert.equal(await settled(closing.catch(() => {})), false);
   t.mock.timers.tick(1);
   await assert.rejects(closing, unconfirmed);
+});
+
+const clearing = /^clear ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) (?:one|two)\.example\n$/u;
+
+test("a site reset reports the supervisor's verdict and the run goes on", async () => {
+  const verdicts = ["cleared", "failed"];
+  const guest = fixture({
+    reply(g, id, text) {
+      if (id) return g.exit(0, `closed ${id}\n`);
+      const [, asked] = clearing.exec(text);
+      for (const letter of `${verdicts.shift()} ${asked}\n`) g.say(letter);
+    },
+  });
+  const browser = await guest.started();
+  assert.equal(await browser.clear("one.example"), true);
+  assert.equal(await browser.clear("two.example"), false);
+  await browser.close();
+  assert.equal(guest.written.length, 3);
+});
+
+for (const [name, reply] of Object.entries({
+  "another ID": (g) => g.say(`cleared ${other}\n`),
+  "extra output": (g, _id, text) => g.say(`cleared ${clearing.exec(text)[1]}\ncleared ${other}\n`),
+  "a lost supervisor": (g) => g.exit(1),
+  "a lost lease": (g) => g.lease.abort(),
+})) {
+  test(`${name} never confirms a site reset`, { timeout: 5000 }, async () => {
+    const guest = fixture({ reply });
+    const browser = await guest.started();
+    await assert.rejects(browser.clear("one.example"));
+    await browser.ended;
+    await assert.rejects(browser.close(), unconfirmed);
+    assert.equal(guest.written.length, 1);
+  });
+}
+
+test("only one request at a time reaches the supervisor", async () => {
+  const guest = fixture({ reply: () => {} });
+  const browser = await guest.started();
+  browser.clear("one.example").catch(() => {});
+  await assert.rejects(browser.clear("two.example"), unconfirmed);
+  assert.equal(guest.written.length, 1);
+  guest.lease.abort();
 });
 
 test("every hold is pending work until the run ends", async () => {

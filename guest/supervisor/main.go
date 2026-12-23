@@ -1,7 +1,7 @@
 // Command supervisor owns one Chrome process, its private debugging pipe and
-// the browse relay paired with it. It accepts only a request to close the
-// browser. No browser protocol message or child output crosses the outer
-// control channel.
+// the browse relay paired with it. It accepts only requests to delete one
+// site's data and to close the browser. No browser protocol message or child
+// output crosses the outer control channel.
 package main
 
 import (
@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -24,6 +25,9 @@ const (
 	home    = "/home/guest"
 	profile = home + "/profile"
 	binary  = "/opt/google/chrome/chrome"
+
+	// A list of tabs can contain long addresses.
+	frameLimit = 16 << 20
 )
 
 // Set from the verified Chrome package at build time.
@@ -62,6 +66,10 @@ type browser struct {
 	frames  *bufio.Reader
 	child   *exec.Cmd
 	last    int
+	// The page that commands go to, and the only event that can come before the
+	// next reply.
+	session string
+	event   string
 	exited  chan struct{}
 	exitErr error
 }
@@ -91,7 +99,10 @@ func start(cmd *exec.Cmd) (*browser, error) {
 		release(send)
 		return nil, err
 	}
-	b := &browser{send, receive, bufio.NewReaderSize(receive, 64<<10), cmd, 0, make(chan struct{}), nil}
+	b := &browser{
+		command: send, reply: receive, frames: bufio.NewReaderSize(receive, 64<<10),
+		child: cmd, exited: make(chan struct{}),
+	}
 	go func() {
 		b.exitErr = cmd.Wait()
 		close(b.exited)
@@ -112,33 +123,61 @@ func (b *browser) finish() {
 }
 
 type request struct {
-	ID     int    `json:"id"`
-	Method string `json:"method"`
-	Params any    `json:"params,omitempty"`
+	ID      int    `json:"id"`
+	Method  string `json:"method"`
+	Params  any    `json:"params,omitempty"`
+	Session string `json:"sessionId,omitempty"`
 }
 
-// No subscriptions. Expect exactly one bounded NUL-delimited reply to each
-// fixed command. An unexpected event, EOF or extra reply fails the run.
-func (b *browser) call(method string, params, result any, deadline time.Time) bool {
+type answer struct {
+	ID            int
+	Method        string
+	Error, Result json.RawMessage
+}
+
+// receive reads one bounded NUL-delimited frame.
+func (b *browser) receive() (answer, bool) {
+	var frame []byte
+	for {
+		part, err := b.frames.ReadSlice(0)
+		frame = append(frame, part...)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) || len(frame) > frameLimit {
+			return answer{}, false
+		}
+	}
+	var a answer
+	return a, json.Unmarshal(frame[:len(frame)-1], &a) == nil
+}
+
+// exchange expects exactly one reply to each fixed command. An EOF, an extra
+// reply or any event but the expected one fails the run. The result is nil if
+// Chrome refused the command.
+func (b *browser) exchange(method string, params any, deadline time.Time) (json.RawMessage, bool) {
 	b.last++
-	command, err := json.Marshal(request{b.last, method, params})
+	command, err := json.Marshal(request{b.last, method, params, b.session})
 	if err != nil || b.command.SetWriteDeadline(deadline) != nil || b.reply.SetReadDeadline(deadline) != nil {
-		return false
+		return nil, false
 	}
 	if _, err := b.command.Write(append(command, 0)); err != nil {
-		return false
+		return nil, false
 	}
-	frame, err := b.frames.ReadSlice(0)
-	if err != nil || b.frames.Buffered() != 0 {
-		return false
+	a, ok := b.receive()
+	if ok && a.ID == 0 && b.event != "" && a.Method == b.event {
+		a, ok = b.receive()
 	}
-	var answer struct {
-		ID            int
-		Error, Result json.RawMessage
+	b.event = ""
+	if !ok || b.frames.Buffered() != 0 || a.ID != b.last || (a.Error == nil) == (a.Result == nil) {
+		return nil, false
 	}
-	return json.Unmarshal(frame[:len(frame)-1], &answer) == nil &&
-		answer.ID == b.last && answer.Error == nil && answer.Result != nil &&
-		json.Unmarshal(answer.Result, result) == nil
+	return a.Result, true
+}
+
+func (b *browser) call(method string, params, result any, deadline time.Time) bool {
+	raw, ok := b.exchange(method, params, deadline)
+	return ok && raw != nil && json.Unmarshal(raw, result) == nil
 }
 
 func (b *browser) verified(deadline time.Time) bool {
@@ -158,6 +197,14 @@ func (b *browser) targets(origin string, deadline time.Time) []target {
 	})
 }
 
+// pages returns every open tab. The relay controls them at the same time.
+func (b *browser) pages(deadline time.Time) ([]target, bool) {
+	var list struct{ TargetInfos []target }
+	filter := map[string]any{"filter": []map[string]string{{"type": "page"}}}
+	ok := b.call("Target.getTargets", filter, &list, deadline)
+	return list.TargetInfos, ok
+}
+
 func (b *browser) open(address string, deadline time.Time) bool {
 	return b.call("Target.createTarget", map[string]string{"url": address}, &struct{}{}, deadline)
 }
@@ -173,24 +220,28 @@ func (b *browser) closePages(origin string, deadline time.Time) bool {
 	return true
 }
 
-// The controller names each close request with a fresh UUID. Only a reply
-// repeating it can confirm that request. Reject any other input.
-func requested(input io.Reader) string {
-	const (
-		prefix = "close "
-		id     = 36
-	)
-	var data [len(prefix) + id + 1]byte
-	if _, err := io.ReadFull(input, data[:]); err != nil {
-		return ""
+// order is one request of the controller, which names each with a fresh UUID.
+// Only a reply repeating it can confirm that request.
+type order struct{ verb, id, domain string }
+
+var line = regexp.MustCompile(`^(close|clear) ([0-9a-f-]{36})(?: ([a-z0-9.-]{1,253}))?\n$`)
+
+// orders ends at the first input that is no request.
+func orders(input io.Reader, received chan<- order, done <-chan struct{}) {
+	defer close(received)
+	lines := bufio.NewReaderSize(input, 512)
+	for {
+		text, err := lines.ReadSlice('\n')
+		part := line.FindSubmatch(text)
+		if err != nil || part == nil || (string(part[1]) == "clear") != (len(part[3]) > 0) {
+			return
+		}
+		select {
+		case received <- order{string(part[1]), string(part[2]), string(part[3])}:
+		case <-done:
+			return
+		}
 	}
-	line := string(data[:])
-	name := line[len(prefix) : len(line)-1]
-	if !strings.HasPrefix(line, prefix) || line[len(line)-1] != '\n' ||
-		strings.Trim(name, "0123456789abcdef-") != "" {
-		return ""
-	}
-	return name
 }
 
 // companion is the program that drives the browser for the controller.
@@ -216,14 +267,33 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 	if _, err := io.WriteString(output, "started\n"); err != nil {
 		return false
 	}
-	stop := make(chan string, 1)
-	go func() { stop <- requested(input) }()
+	received, done := make(chan order), make(chan struct{})
+	defer close(done)
+	go orders(input, received, done)
 	var name string
-	select {
-	case <-b.exited:
-		return false
-	case <-driver.gone():
-	case name = <-stop:
+	for running := true; running; {
+		select {
+		case <-b.exited:
+			return false
+		case <-driver.gone():
+			running = false
+		case next := <-received:
+			if next.verb != "clear" {
+				name, running = next.id, false
+				break
+			}
+			gone, ok := b.clear(next.domain)
+			if !ok {
+				return false
+			}
+			verdict := "failed "
+			if gone {
+				verdict = "cleared "
+			}
+			if _, err := io.WriteString(output, verdict+next.id+"\n"); err != nil {
+				return false
+			}
+		}
 	}
 	// Try to close on a lost controller or driver too, without authorizing a
 	// save.

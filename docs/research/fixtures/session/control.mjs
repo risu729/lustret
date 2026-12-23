@@ -30,11 +30,26 @@ el("check").addEventListener("click", (event) => {
 });</script>`;
 const receipt = `<!doctype html><title>Receipt</title><h1></h1><script>
 document.querySelector("h1").textContent = localStorage.getItem("marker") ?? "Missing";</script>`;
+const seed = `<!doctype html><title>Seeding</title><p>Synthetic</p><script>
+document.cookie = "seed=1; Max-Age=9000";
+localStorage.setItem("seed", "1");
+sessionStorage.setItem("seed", "1");
+addEventListener("beforeunload", (event) => event.preventDefault());
+addEventListener("pagehide", () => localStorage.setItem("late", "1"));
+const opening = indexedDB.open("seed", 1);
+opening.addEventListener("success", async () => {
+  await navigator.serviceWorker.register("/worker.js");
+  await navigator.serviceWorker.ready;
+  document.title = "Seeded";
+});</script>`;
 const requests = [];
 const site = createServer((request, response) => {
   requests.push(request.url);
-  response.setHeader("Content-Type", "text/html");
-  response.end({ "/": page, "/done": receipt }[request.url] ?? "");
+  response.setHeader(
+    "Content-Type",
+    request.url === "/worker.js" ? "text/javascript" : "text/html",
+  );
+  response.end({ "/": page, "/done": receipt, "/seed": seed }[request.url] ?? "");
 }).listen(0, "127.0.0.1");
 await new Promise((resolve) => {
   site.once("listening", resolve);
@@ -80,7 +95,14 @@ const container = {
     return { id: copy };
   },
   async destroy() {
-    for (const pid of others()) process.kill(pid, "SIGKILL");
+    for (const pid of others()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (error) {
+        // It ended by itself after the listing.
+        assert.equal(error.code, "ESRCH");
+      }
+    }
     await until(() => children.size === 0 && others().length === 0);
     rmSync(relay, { recursive: true, force: true });
     container.running = false;
@@ -230,6 +252,41 @@ const second = await execute(
 );
 assert.match(second.result.text, /^Moss 42/u);
 
+// Delete one site with a host under it. Its page writes again while it closes.
+const { port } = site.address();
+const [shop, other] = ["app.example", "other"].map(
+  (name) => `http://${name}.localhost:${port}/seed`,
+);
+const read = `return await page.evaluate(async () => [document.cookie, localStorage.length,
+  sessionStorage.length, (await indexedDB.databases()).length,
+  (await navigator.serviceWorker.getRegistrations()).length].join("|"))`;
+const visit = async (url) => {
+  const { result, tabs } = await execute(`await page.goto("${url}");
+    await page.waitForFunction(() => document.title === "Seeded"); await page.click("p"); ${read}`);
+  assert.match(result.text, /^seed=1\|1\|1\|1\|1/u);
+  return tabs;
+};
+await visit(shop);
+const open3 = await visit(other);
+assert.equal(open3.length, 3);
+const clear = (args) => task.call("clear_site_data", { operation: next, ...args });
+const { confirm } = await clear({ site: "app.example.localhost" });
+assert.equal(confirm, "example.localhost");
+const before = performance.now();
+const cleared = await clear({ site: confirm, confirm });
+console.log(JSON.stringify({ clearMs: Math.round(performance.now() - before), ...cleared }));
+assert.equal(cleared.operation.failed, false);
+({ next } = cleared);
+const { tabs: left } = await task.call("status", {});
+assert.deepEqual(
+  left.map(({ tab: handle }) => handle),
+  [open3[0].tab, open3[2].tab],
+);
+const kept = await execute(read, open3[2].tab);
+assert.match(kept.result.text, /^seed=1\|1\|1\|1\|1/u);
+const emptied = await execute(`await page.goto("${shop.replace("seed", "blank")}"); ${read}`);
+assert.match(emptied.result.text, /^\|0\|0\|0\|0/u);
+
 // Losing the relay in a script must not look like an ended operation.
 const lost = next;
 const cut = execute(`await page.waitForTimeout(20_000)`, second.tabs[0].tab);
@@ -245,4 +302,4 @@ assert.deepEqual(await task.call("close_session", {}), { closed: true });
 assert(children.size === 0 && others().length === 0 && alarm !== null);
 site.close();
 assert.deepEqual(shared.take("three", "shared"), { snapshot: null });
-console.log("PASS two tasks ran, were cancelled, saved and restored");
+console.log("PASS two tasks ran, were cancelled, saved, restored and cleared one site");

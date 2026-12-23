@@ -1,5 +1,6 @@
 import { saveIdle } from "./browser-run.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
+import { siteOf } from "./site.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 
 const minute = 60_000;
@@ -12,6 +13,8 @@ const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
 // How long a script may take to stop when asked.
 const stopLimit = minute / 2;
+// A site reset cannot stop. The supervisor ends it within about 65 seconds.
+const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
 const callLimit = minute / 2;
 const listLimit = 100;
@@ -47,11 +50,12 @@ async function limited(call) {
 // resolves to an outcome within the limits of the public contract. A script
 // whose tab has closed is an outcome with failed set. After signal it can
 // resolve with stopped set, only if the script has ended and this browser can
-// still be used. It rejects when that is uncertain. Every one of them lists the
-// open tabs. guest.stop resolves only after a confirmed shutdown, also if no
-// guest was running. guest.accepts tells whether it can still use a saved copy
-// of a named profile. setAlarm replaces the one alarm of the object, which calls
-// alarm.
+// still be used. It rejects when that is uncertain. browser.clear closes the
+// tabs of one site, deletes its data and resolves to whether Chrome confirmed
+// that as cleared. It cannot be stopped. Every one of them lists the open tabs.
+// guest.stop resolves only after a confirmed shutdown, also if no guest was
+// running. guest.accepts tells whether it can still use a saved copy of a named
+// profile. setAlarm replaces the one alarm of the object, which calls alarm.
 export function session({ storage, guest, browsers, setAlarm, waitUntil, clock = Date.now }) {
   const { sql } = storage;
   // held names the run that the browsers object may count, from before its start
@@ -86,7 +90,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     let due = run.idleAt;
     if (run.savingAt !== null) due = next;
     else if (run.operation)
-      due = run.browser ? (run.operation.stoppedAt ?? next) + stopLimit : next;
+      due = run.browser ? (run.operation.stoppedAt ?? next) + run.operation.stopLimit : next;
     setAlarm(Math.min(next, due));
   }
 
@@ -132,7 +136,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
   const openTabs = () =>
     [...(run?.tabs ?? [])].map(([handle, { title }]) => ({ tab: handle, title }));
 
-  async function perform(owned, scope, { launch, profile }, input, idleLimit) {
+  async function perform(owned, scope, { launch, profile }, send, idleLimit) {
     const { id, stopping } = owned.operation;
     const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
@@ -160,7 +164,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     const gone = Promise.withResolvers();
     const leave = () => gone.reject(new Error("Lost browser"));
     lease.addEventListener("abort", leave, { once: true });
-    const work = owned.browser.run(input, stopping.signal);
+    const work = send(owned.browser, stopping.signal);
     const outcome = await Promise.race([gone.promise, work]).finally(() =>
       lease.removeEventListener("abort", leave),
     );
@@ -172,19 +176,21 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     return finish(ended, { text, truncated, screenshots });
   }
 
-  async function own(owned, scope, admitted, input, idleLimit) {
+  async function own(owned, scope, admitted, send, idleLimit) {
     try {
-      return await perform(owned, scope, admitted, input, idleLimit);
+      return await perform(owned, scope, admitted, send, idleLimit);
     } catch {
       await abandon(owned);
       throw new Refusal("no_task");
     }
   }
 
-  async function admit({ operation, script, tab, repeats = null, keepOpenMinutes }) {
-    // keepOpenMinutes does not change what the script does to a site.
-    const digest = await sha256(JSON.stringify(["execute", script, tab ?? null]));
-    return exclusive(async () => {
+  // input is everything that decides what the operation does to a site. send
+  // gets the browser, a signal to stop and the number of the chosen tab. limit is
+  // how long it may go on after that signal.
+  async function admit({ operation, repeats = null, keepOpenMinutes, tab, input, send, limit }) {
+    const digest = await sha256(JSON.stringify(input));
+    const { reply, outcome } = await exclusive(async () => {
       const scope = current();
       admitIf(!run?.closing, "no_task");
       // Everything else is a replay or a refusal and needs no browser.
@@ -230,14 +236,22 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         stopping: new AbortController(),
         startedAt: clock(),
         stoppedAt: null,
+        stopLimit: limit,
       };
-      const input = { script, tab: run.tabs.get(tab)?.id ?? null };
-      const work = own(run, scope, admitted, input, (keepOpenMinutes ?? idleMinutes) * minute);
+      const target = run.tabs.get(tab)?.id ?? null;
+      const work = own(
+        run,
+        scope,
+        admitted,
+        (browser, stopping) => send(browser, stopping, target),
+        (keepOpenMinutes ?? idleMinutes) * minute,
+      );
       run.operation.work = work.catch(ignore);
       waitUntil(run.operation.work);
       schedule();
-      return { work };
+      return { outcome: work };
     });
+    return reply ?? outcome;
   }
 
   async function stopIdle(owned, scope) {
@@ -294,9 +308,31 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
   }
 
   const tools = {
-    async execute(args) {
-      const { reply, work } = await admit(args);
-      return reply ?? work;
+    execute: ({ script, tab, ...args }) =>
+      admit({
+        ...args,
+        tab,
+        input: ["execute", script, tab ?? null],
+        limit: stopLimit,
+        send: (browser, stopping, id) => browser.run({ script, tab: id }, stopping),
+      }),
+    async clear_site_data({ site, confirm, ...args }) {
+      current();
+      const found = siteOf(site);
+      admitIf(found, "bad_site");
+      const { domain, unicode } = found;
+      if (confirm === undefined) return { confirm: domain, unicode };
+      admitIf(confirm === domain, "not_confirmed");
+      const state = await admit({
+        ...args,
+        input: ["clear_site_data", domain],
+        limit: resetLimit,
+        async send(browser) {
+          const { cleared, tabs } = await browser.clear(domain);
+          return { failed: !cleared, personNeeded: false, tabs };
+        },
+      });
+      return { domain, ...receipt(state) };
     },
     status({ operation }) {
       const state = coordinator.status(current(), operation);
@@ -379,7 +415,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         waitUntil(operation.work);
         const { stoppedAt } = operation;
         const late = browser
-          ? stoppedAt !== null && now - stoppedAt >= stopLimit
+          ? stoppedAt !== null && now - stoppedAt >= operation.stopLimit
           : age >= startLimit;
         if (late) return abandon(run);
       } else if (run.savingAt !== null) {

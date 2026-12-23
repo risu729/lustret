@@ -143,12 +143,23 @@ async function idleTabs(client, tab) {
   return idleTabs(client, tab);
 }
 
-// Run one script in the browser of this container, exactly once. A lost client
-// rejects. The script may then still have run.
-export async function runScript({ container, lease, input: { script, tab }, stop }) {
+async function withClient({ container, lease }, action) {
   const guest = await openBrowse(container, lease);
   const client = connect(guest);
   try {
+    return await action(client);
+  } finally {
+    client.close().catch(ignore);
+    guest.exitCode.catch(ignore);
+  }
+}
+
+export const openTabs = (guest) => withClient(guest, listTabs);
+
+// Run one script in the browser of this container, exactly once. A lost client
+// rejects. The script may then still have run.
+export async function runScript({ container, lease, input: { script, tab }, stop }) {
+  return withClient({ container, lease }, async (client) => {
     // Without a tab the first page.goto would open one in the background.
     const target = tab ?? (await openTab(client));
     // Nothing was sent to a site yet.
@@ -162,10 +173,7 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     if (result) return { ...render(result), tabs: await listTabs(client) };
     await client.cancel(running.id);
     return { stopped: true, tabs: await idleTabs(client, target) };
-  } finally {
-    client.close().catch(ignore);
-    guest.exitCode.catch(ignore);
-  }
+  });
 }
 
 async function openTab(client) {

@@ -17,7 +17,7 @@ goroot=$(GOTOOLCHAIN=local go env GOROOT)
 node=$(node -p 'process.execPath')
 network=$(readlink /proc/self/ns/net)
 files=()
-for name in browser-run browsers container guest operations refusal script session temporary-task test-storage unnamed; do
+for name in browser-run browsers container guest operations refusal script session site temporary-task test-storage unnamed; do
 	files+=(--ro-bind "${root}/runtime/${name}.mjs" "/trial/${name}.mjs")
 done
 exec timeout -k 8s 240s bwrap \
@@ -29,7 +29,7 @@ exec timeout -k 8s 240s bwrap \
 	--ro-bind "${browse}" /checked \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
 	--tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
-	--tmpfs /trial "${files[@]}" --ro-bind "${here}/control.mjs" /trial/control.mjs \
+	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules --ro-bind "${here}/control.mjs" /trial/control.mjs \
 	--ro-bind "${here}/guest.sh" /trial/guest.sh --ro-bind "${root}/guest" /trial/guest --remount-ro /trial \
 	--chdir /work --setenv HOME /work --setenv PATH /opt/go/bin:/usr/bin:/bin \
 	--setenv LANG C.UTF-8 --setenv TRIAL_PARENT_NETWORK "${network}" \
