@@ -4,8 +4,8 @@ import * as v from "valibot";
 import { authorize } from "./access.mjs";
 import { inputs, parseReply, refusals } from "./tools.mjs";
 
-// Answer before the Portal ends the request at 60 seconds. The operation goes
-// on in the runtime, and status reports it.
+// Answer before the Portal ends the request at 60 seconds. Status reports what
+// became of the operation.
 const replyLimitMs = 45_000;
 
 const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
@@ -23,7 +23,7 @@ const tools = {
   },
   execute: {
     description:
-      "Run JavaScript that drives the browser of a task. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
+      "Run JavaScript that drives the browser of a task. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. If personNeeded is true, stop and tell the user what the page asks for. A null result means that this call did not see the operation end. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
     annotations: { ...destroy, openWorldHint: true },
   },
   status: {
@@ -52,7 +52,7 @@ const tools = {
   },
   clear_site_data: {
     description:
-      "Delete the cookies and data of one site from the profile of a task, as Chrome's settings page does. Call it without confirm first. The reply names the domain whose data would go, including all its subdomains. Call again with confirm set to that domain.",
+      "Delete the cookies and data of one site from the profile of a task, as Chrome's settings page does. Call it without confirm first. The reply names in confirm the domain whose data would go, including all its subdomains. Then call again with the same operation ID and that confirm.",
     annotations: { ...destroy, openWorldHint: false },
   },
 };
@@ -80,18 +80,26 @@ function inputSchema(schema) {
 const text = (value) => ({ type: "text", text: value });
 const failure = (value) => ({ isError: true, content: [text(value)] });
 
+// Only a confirmed end without an error is a success.
+function succeeded({ operation, personNeeded }) {
+  return operation?.phase === "completed" && operation.failed === false && !personNeeded;
+}
+
 function render(name, reply) {
   if (reply.refused) {
     const { refused, operation } = reply;
     return failure(refusals[refused] + (operation ? ` Operation: ${operation}` : ""));
   }
-  if (name !== "execute") return { content: [text(JSON.stringify(reply))] };
-  const { screenshots, ...rest } = reply;
+  const acted = name === "execute" || (name === "clear_site_data" && !reply.confirm);
+  const isError = acted && !succeeded(reply);
+  if (!reply.result) return { isError, content: [text(JSON.stringify(reply))] };
+  const { screenshots } = reply.result;
   const shown = screenshots.map(({ tab, width, height, scale }) => ({ tab, width, height, scale }));
+  const result = { ...reply.result, screenshots: shown };
   return {
-    isError: reply.failed,
+    isError,
     content: [
-      text(JSON.stringify({ ...rest, screenshots: shown })),
+      text(JSON.stringify({ ...reply, result })),
       ...screenshots.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
     ],
   };

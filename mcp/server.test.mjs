@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { generateKeyPair, SignJWT } from "jose";
 import { serve } from "./server.mjs";
@@ -47,19 +48,21 @@ const task = "10000000-0000-4000-8000-000000000001";
 const operation = "20000000-0000-4000-8000-000000000002";
 const next = "30000000-0000-4000-8000-000000000003";
 const file = "40000000-0000-4000-8000-000000000004";
-const receipt = { operation: { id: operation, phase: "completed" }, next, firstUnknown: null };
+const receipt = {
+  operation: { id: operation, phase: "completed", failed: false },
+  next,
+  firstUnknown: null,
+};
 const at = "2026-12-23T10:00:00.000Z";
-const png = "iVBORw0KGgo=";
+const ended = (phase, failed) => ({ operation: { id: operation, phase, failed } });
+const frame = { tab: "t1", width: 1280, height: 720, scale: 1 };
+const image = { mimeType: "image/png", data: "iVBORw0KGgo=" };
 const ran = {
   ...receipt,
-  failed: false,
-  text: "Order 42",
-  truncated: false,
+  personNeeded: false,
   tabs: [{ tab: "t1", title: "Orders" }],
-  files: [{ file, name: "請求書.pdf", bytes: 3 }],
-  screenshots: [
-    { tab: "t1", width: 1280, height: 720, scale: 1, mimeType: "image/png", data: png },
-  ],
+  files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
+  result: { text: "Order 42", truncated: false, screenshots: [{ ...frame, ...image }] },
 };
 const examples = {
   open_session: [{ profile: "shopping" }, { task, next }],
@@ -78,7 +81,7 @@ const examples = {
   ],
   clear_site_data: [
     { task, operation, site: "www.例え.test" },
-    { cleared: false, domain: "xn--r8jz45g.test", unicode: "例え.test" },
+    { confirm: "xn--r8jz45g.test", unicode: "例え.test" },
   ],
 };
 
@@ -128,6 +131,10 @@ test("Only the owner's Access assertion reaches the transport", async () => {
     [request(await token({ iat: undefined })), 401],
     [request(await token({ iat: now + 120 })), 401],
     [request(await token({ exp: now - 60 })), 401],
+    [request(await token({ exp: undefined })), 401],
+    [request(await token({ sub: undefined })), 401],
+    [request(await token({ iat: now + 20, exp: now + 10 })), 401],
+    [request(await token({ padding: "a".repeat(16384) })), 401],
     [request(await token({ type: "org" })), 401],
     [request(await token({}, foreign.privateKey)), 401],
     [request(await token({ sub: "other" })), 403],
@@ -142,8 +149,14 @@ test("Only the owner's Access assertion reaches the transport", async () => {
     }),
   );
   await Promise.all(
-    ["OWNER_SUBJECT", "ACCESS_ISSUER", "ACCESS_AUDIENCE"].map(async (name) => {
-      const response = await serve(request(jwt), { ...conf, [name]: "" }, keys);
+    [
+      ["OWNER_SUBJECT", ""],
+      ["ACCESS_ISSUER", ""],
+      ["ACCESS_ISSUER", "https://owner-test.cloudflareaccess.com.example.test"],
+      ["ACCESS_ISSUER", "http://owner-test.cloudflareaccess.com"],
+      ["ACCESS_AUDIENCE", ""],
+    ].map(async ([name, value]) => {
+      const response = await serve(request(jwt), { ...conf, [name]: value }, keys);
       assert.equal(response.status, 503);
     }),
   );
@@ -190,11 +203,20 @@ test("Listing tools needs no runtime and names exactly the nine agreed ones", as
     Object.keys(examples),
   );
   assert.deepEqual(Object.keys(inputs), Object.keys(examples));
-  for (const { description, annotations, inputSchema } of tools) {
+  for (const { description, inputSchema } of tools) {
     assert.ok(description);
-    assert.equal(typeof annotations.readOnlyHint, "boolean");
     assert.equal(inputSchema.additionalProperties, false);
   }
+  const having = (hint) =>
+    tools.filter(({ annotations }) => annotations[hint]).map(({ name }) => name);
+  assert.deepEqual(having("readOnlyHint"), ["list_profiles", "status", "create_download"]);
+  assert.deepEqual(having("destructiveHint"), [
+    "execute",
+    "cancel",
+    "close_session",
+    "clear_site_data",
+  ]);
+  assert.deepEqual(having("openWorldHint"), ["execute", "cancel"]);
   assert.equal(calls.length, 0);
 });
 
@@ -206,14 +228,67 @@ test("Every tool passes its arguments on once and returns the checked reply", as
       assert.ok(!isError, name);
       const value = JSON.parse(content[0].text);
       if (name === "execute") {
-        const [{ data, mimeType, ...frame }] = ran.screenshots;
-        assert.deepEqual(value, { ...ran, screenshots: [frame] });
-        assert.deepEqual(content.slice(1), [{ type: "image", data, mimeType }]);
+        assert.deepEqual(value, { ...ran, result: { ...ran.result, screenshots: [frame] } });
+        assert.deepEqual(content.slice(1), [{ type: "image", ...image }]);
       } else assert.deepEqual(value, reply);
     }),
   );
   const expected = Object.entries(examples).map(([name, [args]]) => [name, args]);
   assert.deepEqual(calls.toSorted(byName), expected.toSorted(byName));
+});
+
+test("A repeat and a deletion reach the runtime only as the agent named them", async (t) => {
+  const run = { ...examples.execute[0], tab: "t1", repeats: next, keepOpenMinutes: 30 };
+  const clear = { ...examples.clear_site_data[0], confirm: "xn--r8jz45g.test", repeats: next };
+  const cleared = { domain: "xn--r8jz45g.test", ...receipt, firstUnknown: next };
+  const { use, calls } = await connected(t, async (name) => (name === "execute" ? ran : cleared));
+  await use("execute", run);
+  const { isError, content } = await use("clear_site_data", clear);
+  assert.equal(isError, false);
+  assert.deepEqual(JSON.parse(content[0].text), cleared);
+  assert.deepEqual(calls, [
+    ["execute", run],
+    ["clear_site_data", clear],
+  ]);
+});
+
+test("Only a completed operation without an error counts as a success", async (t) => {
+  const domain = "example.test";
+  await Promise.all(
+    [
+      ["execute", { ...ran, ...ended("completed", true) }],
+      ["execute", { ...ran, ...ended("completed", null) }],
+      ["execute", { ...ran, ...ended("unknown", null), result: null }],
+      ["execute", { ...ran, ...ended("dispatched", null), result: null }],
+      ["execute", { ...ran, ...ended("cancelled", null), result: null }],
+      ["execute", { ...ran, personNeeded: true }],
+      ["clear_site_data", { domain, ...receipt, ...ended("unknown", null) }],
+      ["clear_site_data", { domain, ...receipt, ...ended("completed", true) }],
+    ].map(async ([name, reply]) => {
+      const { use } = await connected(t, async () => reply);
+      const { isError, content } = await use(name, examples[name][0]);
+      assert.equal(isError, true);
+      const value = JSON.parse(content[0].text);
+      assert.deepEqual(value.operation, reply.operation);
+      assert.equal(value.next, next);
+    }),
+  );
+  // Status only reports. An unknown outcome there is an answer.
+  const { use } = await connected(t, async () => ({
+    ...examples.status[1],
+    ...ended("unknown", null),
+  }));
+  assert.ok(!(await use("status", { task })).isError);
+});
+
+test("A long page title does not hide the reply", async (t) => {
+  const { use } = await connected(t, async () => ({
+    ...ran,
+    tabs: [{ tab: "t1", title: "a".repeat(255) + "😀".repeat(1000) }],
+  }));
+  const { isError, content } = await use("execute", examples.execute[0]);
+  assert.equal(isError, false);
+  assert.equal(JSON.parse(content[0].text).tabs[0].title, "a".repeat(255) + "\uFFFD");
 });
 
 test("Arguments outside the contract never reach the runtime or come back", async (t) => {
@@ -252,6 +327,7 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
   };
   await Promise.all(
     Object.entries(refusals).map(async ([refused, sentence]) => {
+      if (refused === "unknown_outcome") return;
       const { isError, content } = await answered({ refused });
       assert.equal(isError, true);
       assert.deepEqual(content, [{ type: "text", text: sentence }]);
@@ -264,11 +340,16 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
     undefined,
     {},
     { refused: "sentinel" },
+    { refused: "unknown_outcome" },
+    { refused: "busy", operation },
     { refused: "busy", detail: "sentinel" },
     { ...ran, cookies: "sentinel" },
-    { ...ran, text: 1 },
+    { ...ran, result: { ...ran.result, text: 1 } },
     { ...ran, files: [{ file, name: "../sentinel", bytes: 1 }] },
-    { ...ran, screenshots: Array(5).fill(ran.screenshots[0]) },
+    {
+      ...ran,
+      result: { ...ran.result, screenshots: Array(5).fill(ran.result.screenshots[0]) },
+    },
   ];
   await Promise.all(
     withheld.map(async (reply) => {
@@ -278,30 +359,57 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
       assert.match(content[0].text, /may have run.*Call status/u);
     }),
   );
-  const failed = await answered({ ...ran, failed: true, text: "Error: no such button" });
-  assert.equal(failed.isError, true);
-  assert.equal(JSON.parse(failed.content[0].text).next, next);
 });
 
 test("A failed or slow runtime never looks like an operation that did nothing", async (t) => {
   let call = lost;
   const { use, calls } = await connected(t, () => call());
-  const failed = await use("execute", examples.execute[0]);
-  assert.match(failed.content[0].text, /may have run.*Call status/u);
-  assert.equal((await use("list_profiles", {})).content[0].text, "Unavailable. Try again.");
+  const unsure = /may have run or may still run.*Call status/u;
+  await Promise.all(
+    Object.entries(examples).map(async ([name, [args]]) => {
+      const { isError, content } = await use(name, args);
+      assert.equal(isError, true);
+      if (args.task) assert.match(content[0].text, unsure);
+      else assert.equal(content[0].text, "Unavailable. Try again.");
+    }),
+  );
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  const before = calls.length;
   const reached = Promise.withResolvers();
   const running = Promise.withResolvers();
   call = () => {
     reached.resolve();
     return running.promise;
   };
-  const slow = use("execute", examples.execute[0]);
+  let answered = false;
+  const slow = use("execute", examples.execute[0]).finally(() => {
+    answered = true;
+  });
   await reached.promise;
-  t.mock.timers.tick(45_000);
-  assert.match((await slow).content[0].text, /may still run.*Call status/u);
+  t.mock.timers.tick(44_999);
+  await setImmediate();
+  assert.equal(answered, false);
+  t.mock.timers.tick(1);
+  assert.match((await slow).content[0].text, unsure);
   // A late failure has no caller left. The Worker sends nothing twice.
   running.reject(new Error("late"));
-  assert.equal(calls.length, 3);
+  await setImmediate();
+  assert.equal(calls.length, before + 1);
+});
+
+test("A request body has a limit that fits the longest script", async (t) => {
+  const { use } = await connected(t, async () => ran);
+  const run = examples.execute[0];
+  // Every character here takes six bytes in JSON.
+  assert.equal(
+    (await use("execute", { ...run, script: "\u0001".repeat(64 * 1024) })).isError,
+    false,
+  );
+  const env = { ...conf, RUNTIME: { call: () => assert.fail("The runtime was called") } };
+  const sent = request(await token(), endpoint, {
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ padding: "a".repeat(512 * 1024) }),
+  });
+  assert.equal((await serve(sent, env, keys)).status, 413);
 });

@@ -140,14 +140,25 @@ deployed, and the private side of the binding does not exist yet. Choices made
 there, all open to change:
 
 - `open_session` takes no network until there is a second one to choose.
-- `clear_site_data` deletes nothing on the first call. It returns the domain in
-  ASCII and Unicode. A second call must repeat that domain in `confirm`.
+- `create_upload` reserves a name and a size. The proposed
+  [transfer contract](lustret-files.md) also has a type and a SHA-256.
+- `clear_site_data` deletes nothing on the first call and does not use the
+  operation ID. It returns the domain in ASCII and Unicode. A second call with
+  the same ID must repeat that domain in `confirm`.
 - `execute` can keep the browser open for 3 to 30 minutes without use.
-- The runtime refuses with one of a few fixed reasons, each with a sentence that
-  tells the agent what to do. Any other error or malformed reply is withheld and
-  reported as an operation that may have run.
-- The Worker answers after 45 seconds at the latest. Neither that nor a client
-  that disconnects stops the operation. The agent calls `status` or `cancel`.
+- The runtime can refuse only before it admits an operation, with one of a few
+  fixed reasons that tell the agent what to do. After that every reply carries
+  the operation's phase. The result counts as an error unless the operation
+  completed without one.
+- For a call that names a task, any other error or malformed reply is withheld
+  and reported as an operation that may have run.
+- The Worker answers after 45 seconds at the latest. The agent then calls
+  `status` or `cancel`.
+
+This puts two requirements on the private side. A Durable Object must own an
+admitted operation independently of the call, because Cloudflare can stop the
+work of a call whose client has left. The ledger must also store whether a
+completed operation ended with an error, so that `status` can tell.
 
 Resolve the
 [click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
