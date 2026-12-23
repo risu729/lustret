@@ -27,6 +27,8 @@ pkl = "0.33.2"
 betterleaks = "2.0.3"
 
 [settings]
+# Required by [deps].
+experimental = true
 # Create mise.lock for new configs as well (unset only maintains existing ones).
 # Lock mise's default platforms except Intel macOS.
 lockfile = true
@@ -39,13 +41,22 @@ lockfile_platforms = [
   "windows-x64",
 ]
 
+[deps.bun]
+auto = true
+sources = ["package.json", "bun.lock", "bunfig.toml"]
+run = "bun install --frozen-lockfile"
+
 [tasks.ci]
 description = "Run the repository checks used on pull requests."
-depends = ["check", "test", "test-guest", "test-runtime"]
+depends = ["check", "test", "test-guest", "test-mcp", "test-runtime"]
 
 [tasks.test-runtime]
 description = "Test private task transitions against local SQLite."
 run = "node --test runtime/*.test.mjs"
+
+[tasks.test-mcp]
+description = "Test the public tools with the official client and a simulated runtime."
+run = "node --test mcp/*.test.mjs"
 
 [tasks.test-guest]
 description = "Test browser packaging, image inspection and managed releases locally."

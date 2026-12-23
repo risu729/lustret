@@ -1,0 +1,177 @@
+import * as v from "valibot";
+
+// The contract between the public Worker and the private runtime. The runtime
+// checks every handle against its own records. This side only bounds the shape.
+// A reply outside these bounds is withheld, so the runtime must shorten lists
+// and names itself. It must also run an admitted operation in a Durable Object
+// that does not depend on the call, because this side can stop waiting.
+const limits = {
+  script: 64 * 1024,
+  text: 128 * 1024,
+  // Base64 of one screenshot, and how many one call can return.
+  image: 4 * 1024 * 1024,
+  images: 4,
+  list: 100,
+  file: 5 * 1024 * 1024 * 1024,
+};
+
+// JSON Schema cannot express flags, so the patterns have none.
+const uuid = v.pipe(v.string(), v.regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/));
+const bounded = (max) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
+const count = (max = Number.MAX_SAFE_INTEGER) =>
+  v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(max));
+const list = (schema, max = limits.list) => v.pipe(v.array(schema), v.maxLength(max));
+// A name the agent can repeat exactly. It is no path, host or permission.
+const profile = v.pipe(v.string(), v.regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/));
+const tab = bounded(64);
+// A bare host name. The runtime finds the registrable domain.
+const site = v.pipe(v.string(), v.maxLength(253), v.regex(/^[^\s/:@?#\\]+$/));
+// oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
+const fileName = v.pipe(v.string(), v.maxLength(255), v.regex(/^[^/\\\u0000-\u001f\u007f]+$/));
+
+export const inputs = {
+  open_session: v.strictObject({ profile: v.optional(profile) }),
+  list_profiles: v.strictObject({}),
+  execute: v.strictObject({
+    task: uuid,
+    operation: uuid,
+    script: bounded(limits.script),
+    tab: v.optional(tab),
+    repeats: v.optional(uuid),
+    keepOpenMinutes: v.optional(v.pipe(count(30), v.minValue(3))),
+  }),
+  status: v.strictObject({ task: uuid, operation: v.optional(uuid) }),
+  cancel: v.strictObject({ task: uuid, operation: uuid }),
+  close_session: v.strictObject({ task: uuid }),
+  create_upload: v.strictObject({ task: uuid, name: fileName, bytes: count(limits.file) }),
+  create_download: v.strictObject({ task: uuid, file: uuid }),
+  clear_site_data: v.strictObject({
+    task: uuid,
+    operation: uuid,
+    site,
+    confirm: v.optional(site),
+    repeats: v.optional(uuid),
+  }),
+};
+
+const time = v.pipe(v.string(), v.isoTimestamp());
+const link = v.pipe(v.string(), v.maxLength(4096), v.regex(/^https:\/\//));
+const file = v.strictObject({ file: uuid, name: fileName, bytes: count() });
+// A page chooses its title. A long one must not hide the rest of the reply.
+const title = v.pipe(
+  v.string(),
+  v.transform((value) => value.slice(0, 256).toWellFormed()),
+);
+const page = v.strictObject({ tab, title });
+// Once an operation is admitted, every reply about it is a receipt.
+const receipt = {
+  operation: v.nullable(
+    v.strictObject({
+      id: uuid,
+      phase: v.picklist([
+        "accepted",
+        "dispatched",
+        "completed",
+        "cancelled",
+        "unknown",
+        "reconciled",
+      ]),
+      // Whether a completed operation ended with an error. Its earlier steps
+      // may still have acted. Null in every other phase.
+      failed: v.nullable(v.boolean()),
+      // Whether a completed operation stopped because the site asks for
+      // something only a person can do.
+      personNeeded: v.nullable(v.boolean()),
+    }),
+  ),
+  next: v.nullable(uuid),
+  firstUnknown: v.nullable(uuid),
+};
+
+// Validate the private reply as strictly as the request. A new runtime
+// property cannot silently become a tool result.
+export const outputs = {
+  open_session: v.strictObject({ task: uuid, next: uuid }),
+  list_profiles: v.strictObject({
+    profiles: list(
+      v.strictObject({ name: profile, lastUsed: v.nullable(time), busy: v.boolean() }),
+    ),
+  }),
+  execute: v.strictObject({
+    ...receipt,
+    tabs: list(page),
+    files: list(file),
+    // Null when this call did not see the operation end, also for a replay.
+    result: v.nullable(
+      v.strictObject({
+        text: v.pipe(v.string(), v.maxLength(limits.text)),
+        truncated: v.boolean(),
+        screenshots: list(
+          v.strictObject({
+            tab,
+            width: count(16384),
+            height: count(16384),
+            scale: v.pipe(v.number(), v.minValue(0.1), v.maxValue(10)),
+            mimeType: v.picklist(["image/png", "image/jpeg", "image/webp"]),
+            data: v.pipe(v.string(), v.maxLength(limits.image), v.base64()),
+          }),
+          limits.images,
+        ),
+      }),
+    ),
+  }),
+  status: v.strictObject({
+    ...receipt,
+    browser: v.picklist(["not_started", "running", "stopped"]),
+    tabs: list(page),
+    files: list(file),
+  }),
+  cancel: v.strictObject(receipt),
+  close_session: v.strictObject({ closed: v.literal(true) }),
+  create_upload: v.strictObject({ file: uuid, path: bounded(512), url: link, expires: time }),
+  create_download: v.strictObject({ name: fileName, bytes: count(), url: link, expires: time }),
+  // Without confirm, the domain to confirm. This does not use the operation ID.
+  clear_site_data: v.union([
+    v.strictObject({ confirm: site, unicode: site }),
+    v.strictObject({ domain: site, ...receipt }),
+  ]),
+};
+
+// The runtime refuses before it admits an operation, so nothing ran and the
+// operation ID is still unused. It can only choose one of these reasons. No
+// error text of a page or a provider reaches the client.
+export const refusals = {
+  no_task:
+    "This task does not exist or has ended. An operation without a confirmed result may still have run, so check the site before you repeat it in a new session.",
+  no_operation: "This task has no operation with this ID. Call status without an operation ID.",
+  busy: "Another operation of this task is still running. Call status, or cancel it.",
+  saving: "The profile is being saved. Try again in a few seconds with the same operation ID.",
+  not_running: "That operation is not running. Call status to see how it ended.",
+  stale_operation:
+    "This is not the next operation ID, or it was used with other arguments. Call status to get the next one.",
+  unknown_outcome:
+    "The same operation ran before and its outcome is unknown. Check the page first. To repeat it on purpose, name that operation in repeats.",
+  nothing_to_repeat:
+    "No operation with the same arguments has an unknown outcome. Omit repeats. One with other arguments may still be unknown, so check the page first.",
+  profile_in_use: "Another task is using this profile. Try later or open a session without it.",
+  profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",
+  too_many_browsers: "All browsers are in use. Try later or close another task.",
+  no_tab: "This tab is closed. Call status to list the open tabs.",
+  no_file: "This file is not complete, has expired or belongs to another task.",
+  bad_site: "This is not a site whose data can be cleared. Pass a host such as www.example.com.",
+  not_confirmed: "confirm does not match the domain. Call again without confirm to see it.",
+};
+const named = "unknown_outcome";
+const refusal = v.variant("refused", [
+  v.strictObject({ refused: v.literal(named), operation: uuid }),
+  v.strictObject({
+    refused: v.picklist(Object.keys(refusals).filter((reason) => reason !== named)),
+  }),
+]);
+
+// The reply of one runtime call, or the reason why the runtime refused it.
+export function parseReply(name, reply) {
+  if (reply !== null && typeof reply === "object" && "refused" in reply)
+    return v.parse(refusal, reply);
+  return v.parse(outputs[name], reply);
+}

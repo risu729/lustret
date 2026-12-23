@@ -18,6 +18,8 @@ connection to Chrome and saves only after it confirms a clean exit.
 For a [named profile](runtime/named.mjs), one task holds the lease through
 startup, use, saving and confirmed shutdown. A later task can reuse a
 compatible snapshot.
+The [public Worker](mcp/) checks the owner's Access assertion and offers the
+browser tools over MCP. Its private side is not connected yet.
 These components have local tests. There is no deployed service yet.
 
 The [design review](docs/research/lustret.md) distinguishes initial targets

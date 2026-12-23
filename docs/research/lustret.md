@@ -115,7 +115,7 @@ separately.
 
 | Tool | Expected behavior |
 | --- | --- |
-| `open_session` | Accept an optional profile name and network. Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
+| `open_session` | Accept an optional profile name. Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
 | `list_profiles` | Return the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
 | `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Return bounded results, tab handles, screenshots, artifacts and the next operation ID. |
 | `status` | Recover progress, unknown outcomes, open tabs, files and the next usable ID without extending the lease or starting a guest. |
@@ -133,7 +133,35 @@ the owner's authorization and the original task reference. Issue short-lived
 links on demand. Closing a task keeps this access. Discarding or revoking the
 task ends it at once. How a caller discards a task is open.
 
-How `clear_site_data` confirms its target is open. Resolve the
+The [public Worker](../../mcp/) implements this interface with a fixed schema
+for every argument and result. It checks the Access assertion, accepts MCP
+2026-07-28 only and forwards each call once to one private binding. It is not
+deployed, and the private side of the binding does not exist yet. Choices made
+there, all open to change:
+
+- `open_session` takes no network until there is a second one to choose.
+- `create_upload` reserves a name and a size. The proposed
+  [transfer contract](lustret-files.md) also has a type and a SHA-256.
+- `clear_site_data` deletes nothing on the first call and does not use the
+  operation ID. It returns the domain in ASCII and Unicode. A second call with
+  the same ID must repeat that domain in `confirm`.
+- `execute` can keep the browser open for 3 to 30 minutes without use.
+- The runtime can refuse only before it admits an operation, with one of a few
+  fixed reasons that tell the agent what to do. After that every reply carries
+  the operation's phase. The result counts as an error unless the operation
+  completed without one and needs no person.
+- For a call that names a task, any other error or malformed reply is withheld
+  and reported as an operation that may have run.
+- The Worker answers after 45 seconds at the latest. The agent then calls
+  `status` or `cancel`.
+
+This puts two requirements on the private side. A Durable Object must own an
+admitted operation independently of the call, because Cloudflare can stop the
+work of a call whose client has left. The ledger must also store whether a
+completed operation ended with an error or needs a person, so that `status` can
+tell.
+
+Resolve the
 [click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
 before release. Always include a short text result. Pair screenshots with the
 tab, viewport and scale. Recheck the frame and document after navigation or

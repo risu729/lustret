@@ -1,0 +1,422 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { generateKeyPair, SignJWT } from "jose";
+import { serve } from "./server.mjs";
+import { inputs, refusals } from "./tools.mjs";
+
+const conf = {
+  ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
+  ACCESS_AUDIENCE: "test-app",
+  OWNER_SUBJECT: "test-user",
+  MCP_HOST: "mcp.example.test",
+};
+const endpoint = new URL(`https://${conf.MCP_HOST}/mcp`);
+const { privateKey, publicKey } = await generateKeyPair("RS256");
+const keys = () => async () => publicKey;
+const now = Math.floor(Date.now() / 1000);
+
+function token(extra = {}, key = privateKey) {
+  return new SignJWT({
+    type: "app",
+    exp: now + 600,
+    iat: now,
+    iss: conf.ACCESS_ISSUER,
+    aud: [conf.ACCESS_AUDIENCE],
+    sub: conf.OWNER_SUBJECT,
+    ...extra,
+  })
+    .setProtectedHeader({ alg: "RS256", kid: "test" })
+    .sign(key);
+}
+
+function request(assertion, url = endpoint, options = {}) {
+  return new Request(url, {
+    method: "POST",
+    ...options,
+    headers: {
+      ...(assertion ? { "cf-access-jwt-assertion": assertion } : {}),
+      ...options.headers,
+    },
+  });
+}
+
+const byName = ([a], [b]) => a.localeCompare(b);
+const lost = () => Promise.reject(new Error("sentinel"));
+const task = "10000000-0000-4000-8000-000000000001";
+const operation = "20000000-0000-4000-8000-000000000002";
+const next = "30000000-0000-4000-8000-000000000003";
+const file = "40000000-0000-4000-8000-000000000004";
+const receipt = {
+  operation: { id: operation, phase: "completed", failed: false, personNeeded: false },
+  next,
+  firstUnknown: null,
+};
+const at = "2026-12-23T10:00:00.000Z";
+const ended = (phase, failed, personNeeded = failed && false) => ({
+  operation: { id: operation, phase, failed, personNeeded },
+});
+const frame = { tab: "t1", width: 1280, height: 720, scale: 1 };
+const image = { mimeType: "image/png", data: "iVBORw0KGgo=" };
+const ran = {
+  ...receipt,
+  tabs: [{ tab: "t1", title: "Orders" }],
+  files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
+  result: { text: "Order 42", truncated: false, screenshots: [{ ...frame, ...image }] },
+};
+const examples = {
+  open_session: [{ profile: "shopping" }, { task, next }],
+  list_profiles: [{}, { profiles: [{ name: "shopping", lastUsed: at, busy: false }] }],
+  execute: [{ task, operation, script: "return await snapshot()" }, ran],
+  status: [{ task }, { ...receipt, browser: "running", tabs: [], files: [] }],
+  cancel: [{ task, operation }, receipt],
+  close_session: [{ task }, { closed: true }],
+  create_upload: [
+    { task, name: "photo.jpg", bytes: 10 },
+    { file, path: "/files/photo.jpg", url: "https://files.example.test/a", expires: at },
+  ],
+  create_download: [
+    { task, file },
+    { name: "請求書.pdf", bytes: 3, url: "https://files.example.test/b", expires: at },
+  ],
+  clear_site_data: [
+    { task, operation, site: "www.例え.test" },
+    { confirm: "xn--r8jz45g.test", unicode: "例え.test" },
+  ],
+};
+
+// The official client over the Worker's own fetch handler.
+async function connected(t, call) {
+  const calls = [];
+  const env = {
+    ...conf,
+    RUNTIME: {
+      call(name, args) {
+        calls.push([name, args]);
+        return call(name, args);
+      },
+    },
+  };
+  const jwt = await token();
+  const client = new Client(
+    { name: "test", version: "1.0.0" },
+    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
+  );
+  await client.connect(
+    new StreamableHTTPClientTransport(endpoint, {
+      requestInit: { headers: { "cf-access-jwt-assertion": jwt } },
+      fetch: (url, init) => serve(new Request(url, init), env, keys),
+    }),
+  );
+  t.after(() => client.close());
+  return { calls, client, use: (name, args) => client.callTool({ name, arguments: args }) };
+}
+
+test("Only the owner's Access assertion reaches the transport", async () => {
+  const jwt = await token();
+  const foreign = await generateKeyPair("RS256");
+  const rejected = [
+    [request(jwt, new URL("/other", endpoint)), 404],
+    [request(jwt, new URL("/mcp?source=other", endpoint)), 404],
+    [request(jwt, "https://different.example.test/mcp"), 404],
+    [request(jwt, "http://mcp.example.test/mcp"), 404],
+    [request(jwt, endpoint, { headers: { origin: "null" } }), 403],
+    [request(jwt, endpoint, { headers: { origin: "https://other.example.test" } }), 403],
+    [request(jwt, endpoint, { method: "GET" }), 405],
+    [request(null), 401],
+    [request("broken"), 401],
+    [request(await token({ aud: ["other"] })), 401],
+    [request(await token({ aud: [conf.ACCESS_AUDIENCE, "other"] })), 401],
+    [request(await token({ iss: "https://other.cloudflareaccess.com" })), 401],
+    [request(await token({ iat: undefined })), 401],
+    [request(await token({ iat: now + 120 })), 401],
+    [request(await token({ exp: now - 60 })), 401],
+    [request(await token({ exp: undefined })), 401],
+    [request(await token({ sub: undefined })), 401],
+    [request(await token({ iat: now + 20, exp: now + 10 })), 401],
+    [request(await token({ padding: "a".repeat(16384) })), 401],
+    [request(await token({ type: "org" })), 401],
+    [request(await token({}, foreign.privateKey)), 401],
+    [request(await token({ sub: "other" })), 403],
+    [request(await token({ common_name: "service" })), 403],
+  ];
+  await Promise.all(
+    rejected.map(async ([sent, status]) => {
+      const response = await serve(sent, conf, keys);
+      assert.equal(response.status, status);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(await response.text(), "");
+    }),
+  );
+  await Promise.all(
+    [
+      ["OWNER_SUBJECT", ""],
+      ["ACCESS_ISSUER", ""],
+      ["ACCESS_ISSUER", "https://owner-test.cloudflareaccess.com.example.test"],
+      ["ACCESS_ISSUER", "http://owner-test.cloudflareaccess.com"],
+      ["ACCESS_AUDIENCE", ""],
+    ].map(async ([name, value]) => {
+      const response = await serve(request(jwt), { ...conf, [name]: value }, keys);
+      assert.equal(response.status, 503);
+    }),
+  );
+});
+
+test("An older protocol version cannot start or call anything", async () => {
+  const env = { ...conf, RUNTIME: { call: () => assert.fail("The runtime was called") } };
+  const headers = {
+    "cf-access-jwt-assertion": await token(),
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  };
+  const list = { name: "list_profiles", arguments: {} };
+  const initialize = {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "old", version: "1" },
+  };
+  await Promise.all(
+    [
+      [undefined, "initialize", initialize],
+      ["2025-11-25", "tools/call", list],
+      [undefined, "tools/call", list],
+      // The new version also needs its method and tool headers and metadata.
+      ["2026-07-28", "tools/call", list],
+    ].map(async ([version, method, params]) => {
+      const sent = new Request(endpoint, {
+        method: "POST",
+        headers: { ...headers, ...(version ? { "mcp-protocol-version": version } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      const response = await serve(sent, env, keys);
+      assert.equal(response.status, 400);
+      assert.ok((await response.json()).error);
+    }),
+  );
+});
+
+test("Listing tools needs no runtime and names exactly the nine agreed ones", async (t) => {
+  const { client, calls } = await connected(t, () => assert.fail("The runtime was called"));
+  const { tools } = await client.listTools();
+  assert.deepEqual(
+    tools.map(({ name }) => name),
+    Object.keys(examples),
+  );
+  assert.deepEqual(Object.keys(inputs), Object.keys(examples));
+  for (const { description, inputSchema } of tools) {
+    assert.ok(description);
+    assert.equal(inputSchema.additionalProperties, false);
+  }
+  const having = (hint) =>
+    tools.filter(({ annotations }) => annotations[hint]).map(({ name }) => name);
+  assert.deepEqual(having("readOnlyHint"), ["list_profiles", "status", "create_download"]);
+  assert.deepEqual(having("destructiveHint"), [
+    "execute",
+    "cancel",
+    "close_session",
+    "clear_site_data",
+  ]);
+  assert.deepEqual(having("idempotentHint"), [
+    "list_profiles",
+    "status",
+    "cancel",
+    "close_session",
+  ]);
+  assert.deepEqual(having("openWorldHint"), ["execute", "cancel"]);
+  assert.equal(calls.length, 0);
+});
+
+test("Every tool passes its arguments on once and returns the checked reply", async (t) => {
+  const { use, calls } = await connected(t, async (name) => examples[name][1]);
+  await Promise.all(
+    Object.entries(examples).map(async ([name, [args, reply]]) => {
+      const { content, isError } = await use(name, args);
+      assert.ok(!isError, name);
+      const value = JSON.parse(content[0].text);
+      if (name === "execute") {
+        assert.deepEqual(value, { ...ran, result: { ...ran.result, screenshots: [frame] } });
+        assert.deepEqual(content.slice(1), [{ type: "image", ...image }]);
+      } else assert.deepEqual(value, reply);
+    }),
+  );
+  const expected = Object.entries(examples).map(([name, [args]]) => [name, args]);
+  assert.deepEqual(calls.toSorted(byName), expected.toSorted(byName));
+});
+
+test("A repeat and a deletion reach the runtime only as the agent named them", async (t) => {
+  const run = { ...examples.execute[0], tab: "t1", repeats: next, keepOpenMinutes: 30 };
+  const clear = { ...examples.clear_site_data[0], confirm: "xn--r8jz45g.test", repeats: next };
+  const cleared = { domain: "xn--r8jz45g.test", ...receipt, firstUnknown: next };
+  const { use, calls } = await connected(t, async (name) => (name === "execute" ? ran : cleared));
+  await use("execute", run);
+  const { isError, content } = await use("clear_site_data", clear);
+  assert.equal(isError, false);
+  assert.deepEqual(JSON.parse(content[0].text), cleared);
+  assert.deepEqual(calls, [
+    ["execute", run],
+    ["clear_site_data", clear],
+  ]);
+});
+
+test("Only a completed operation without an error counts as a success", async (t) => {
+  const domain = "example.test";
+  await Promise.all(
+    [
+      ["execute", { ...ran, ...ended("completed", true) }],
+      ["execute", { ...ran, ...ended("completed", null) }],
+      ["execute", { ...ran, ...ended("unknown", null), result: null }],
+      ["execute", { ...ran, ...ended("dispatched", null), result: null }],
+      ["execute", { ...ran, ...ended("cancelled", null), result: null }],
+      ["execute", { ...ran, ...ended("completed", false, true) }],
+      ["clear_site_data", { domain, ...receipt, ...ended("unknown", null) }],
+      ["clear_site_data", { domain, ...receipt, ...ended("completed", true) }],
+    ].map(async ([name, reply]) => {
+      const { use } = await connected(t, async () => reply);
+      const { isError, content } = await use(name, examples[name][0]);
+      assert.equal(isError, true);
+      const value = JSON.parse(content[0].text);
+      assert.deepEqual(value.operation, reply.operation);
+      assert.equal(value.next, next);
+    }),
+  );
+  // Status only reports. An unknown outcome there is an answer.
+  const { use } = await connected(t, async () => ({
+    ...examples.status[1],
+    ...ended("unknown", null),
+  }));
+  assert.ok(!(await use("status", { task })).isError);
+});
+
+test("A long page title does not hide the reply", async (t) => {
+  const { use } = await connected(t, async () => ({
+    ...ran,
+    tabs: [{ tab: "t1", title: "a".repeat(255) + "😀".repeat(1000) }],
+  }));
+  const { isError, content } = await use("execute", examples.execute[0]);
+  assert.equal(isError, false);
+  assert.equal(JSON.parse(content[0].text).tabs[0].title, "a".repeat(255) + "\uFFFD");
+});
+
+test("Arguments outside the contract never reach the runtime or come back", async (t) => {
+  const { use, calls } = await connected(t, () => assert.fail("The runtime was called"));
+  const secret = "sentinel";
+  const run = examples.execute[0];
+  const outside = [
+    ["open_session", { profile: "../" + secret }],
+    ["open_session", { owner: secret }],
+    ["execute", { ...run, script: "" }],
+    ["execute", { ...run, script: secret.repeat(10_000) }],
+    ["execute", { ...run, operation: secret }],
+    ["execute", { ...run, keepOpenMinutes: 31 }],
+    ["execute", { ...run, snapshot: secret }],
+    ["status", {}],
+    ["create_upload", { task, name: "../" + secret, bytes: 1 }],
+    ["create_upload", { task, name: secret, bytes: -1 }],
+    ["clear_site_data", { task, operation, site: `https://${secret}.test/` }],
+    ["clear_site_data", { task, operation, site: `user@${secret}.test` }],
+  ];
+  await Promise.all(
+    outside.map(async ([name, args]) => {
+      const result = await use(name, args).catch((error) => ({ isError: true, error: `${error}` }));
+      assert.equal(result.isError, true, name);
+      assert.ok(!JSON.stringify(result).includes(secret));
+    }),
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("A refusal tells the agent what to do, and any other reply is withheld", async (t) => {
+  const args = examples.execute[0];
+  const answered = async (reply) => {
+    const { use } = await connected(t, async () => reply);
+    return use("execute", args);
+  };
+  await Promise.all(
+    Object.entries(refusals).map(async ([refused, sentence]) => {
+      if (refused === "unknown_outcome") return;
+      const { isError, content } = await answered({ refused });
+      assert.equal(isError, true);
+      assert.deepEqual(content, [{ type: "text", text: sentence }]);
+    }),
+  );
+  const unknown = await answered({ refused: "unknown_outcome", operation });
+  assert.ok(unknown.content[0].text.endsWith(`Operation: ${operation}`));
+  const withheld = [
+    null,
+    undefined,
+    {},
+    { refused: "sentinel" },
+    { refused: "unknown_outcome" },
+    { refused: "busy", operation },
+    { refused: "busy", detail: "sentinel" },
+    { ...ran, cookies: "sentinel" },
+    { ...ran, result: { ...ran.result, text: 1 } },
+    { ...ran, files: [{ file, name: "../sentinel", bytes: 1 }] },
+    {
+      ...ran,
+      result: { ...ran.result, screenshots: Array(5).fill(ran.result.screenshots[0]) },
+    },
+  ];
+  await Promise.all(
+    withheld.map(async (reply) => {
+      const { isError, content } = await answered(reply);
+      assert.equal(isError, true);
+      assert.equal(content.length, 1);
+      assert.match(content[0].text, /may have run.*Call status/u);
+    }),
+  );
+});
+
+test("A failed or slow runtime never looks like an operation that did nothing", async (t) => {
+  let call = lost;
+  const { use, calls } = await connected(t, () => call());
+  const unsure = /may have run or may still run.*Call status/u;
+  await Promise.all(
+    Object.entries(examples).map(async ([name, [args]]) => {
+      const { isError, content } = await use(name, args);
+      assert.equal(isError, true);
+      if (args.task) assert.match(content[0].text, unsure);
+      else assert.equal(content[0].text, "Unavailable. Try again.");
+    }),
+  );
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const before = calls.length;
+  const reached = Promise.withResolvers();
+  const running = Promise.withResolvers();
+  call = () => {
+    reached.resolve();
+    return running.promise;
+  };
+  let answered = false;
+  const slow = use("execute", examples.execute[0]).finally(() => {
+    answered = true;
+  });
+  await reached.promise;
+  t.mock.timers.tick(44_999);
+  await setImmediate();
+  assert.equal(answered, false);
+  t.mock.timers.tick(1);
+  assert.match((await slow).content[0].text, unsure);
+  // A late failure has no caller left. The Worker sends nothing twice.
+  running.reject(new Error("late"));
+  await setImmediate();
+  assert.equal(calls.length, before + 1);
+});
+
+test("A request body has a limit that fits the longest script", async (t) => {
+  const { use } = await connected(t, async () => ran);
+  const run = examples.execute[0];
+  // Every character here takes six bytes in JSON.
+  assert.equal(
+    (await use("execute", { ...run, script: "\u0001".repeat(64 * 1024) })).isError,
+    false,
+  );
+  const env = { ...conf, RUNTIME: { call: () => assert.fail("The runtime was called") } };
+  const sent = request(await token(), endpoint, {
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ padding: "a".repeat(512 * 1024) }),
+  });
+  assert.equal((await serve(sent, env, keys)).status, 413);
+});
