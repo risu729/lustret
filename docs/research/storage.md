@@ -118,11 +118,10 @@ known checkpoint. Retain parent dependencies and test a fresh baseline before
 retiring the old chain. Measure storage and write cost as well as readiness on
 cache misses.
 
-Retaining a parent for storage does not authorize another restore. The
-[recovery proposal](lustret.md#isolation-and-recovery) permits retrying an old
-checkpoint only if the failed run could not have changed site state. After a
-possible logout, data removal or revocation, automatically reopening the last
-successful snapshot could bring back an old login.
+Retaining a parent for storage does not authorize another restore. After a crash
+the [accepted behavior](lustret.md#named-profiles) leaves the previous copy
+unused. After a possible logout, data removal or revocation, automatically
+reopening the last successful snapshot could bring back an old login.
 
 In the early Chromium snapshots all nine successful restores lost the session
 cookie. The later Chrome session-restore trials varied the preference

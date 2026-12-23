@@ -178,12 +178,19 @@ experiment alone cannot satisfy that gate.
 Lustret reads releases without write access to Pateat. Pin a real tag and the
 SHA-256 of its exact managed CRX. Renovate can update both together, including
 major versions. Limit the zero-day release age exception to this dependency.
-Automatic adoption requires enforced CI on the exact PR. A change to the source
-or grants requires separate review. Check the tested commit, publisher, tag,
-actual asset bytes, signature, signed ID, version, permissions and
-compatibility. A valid signature from a new key alone cannot identify the
-publisher. The [updater tests](delivery-controls.md#update-discovery) include an
-unchanged digest after a version change.
+Automatic adoption requires enforced CI on the exact PR. The owner accepted
+automatic updates and a new signing key for each release on 2026-12-23. The
+[Renovate configuration](../../.github/renovate.json) reads the pin from
+`managed/pateat.lock` and merges updates after CI. The rule stays inactive while
+that file is absent. After the first managed release, add the file in a Lustret
+PR together with a required CI step that fetches the pinned release and runs the
+[verifier](../../managed/README.md). Never add the file without that step. A
+change to the source or grants requires separate review. Check the tested
+commit, publisher, tag, actual asset bytes, signature, signed ID, version,
+permissions and compatibility. A valid signature from a new key alone cannot
+identify the publisher. The
+[updater tests](delivery-controls.md#update-discovery) include an unchanged
+digest after a version change.
 
 Use a versioned
 [static asset binding](https://developers.cloudflare.com/workers/static-assets/binding/)

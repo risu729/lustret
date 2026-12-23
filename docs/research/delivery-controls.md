@@ -106,7 +106,10 @@ material are disposable. The following experiments address different risks.
 [Renovate 45.44.5 fixtures](fixtures/renovate/) used Node 26.15.1, the
 [3.26.1 preset](https://github.com/risu729/renovate-config/tree/d515f1d8ffa2bd54167814902dac9542cb1be28b)
 and local responses. They tested discovery and replacement with synthetic
-assets, without opening a PR or activating an update.
+assets, without opening a PR or activating an update. On 2026-12-23 the
+attachment trial gave the same results with preset 3.26.2 and the rule for
+`managed/pateat.lock` from the
+[repository configuration](../../.github/renovate.json).
 
 | Control | Observation |
 | --- | --- |

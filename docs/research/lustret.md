@@ -62,13 +62,15 @@ anonymous access outside any device or browser sign-in. See the
 
 Target
 [MCP 2026-07-28 over Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
-at `/mcp`. There is no requirement for an externally exposed stdio service or an
-older protocol version. Verify discovery, method and tool headers, metadata,
-origin, caching and cancellation on both sides of the actual Portal before
-claiming compatibility. If an intermediary requires a different version, record
-the failing exchange with synthetic data and revisit that boundary. Keep
-discovery and tool listing independent of Chrome startup, profile access and
-login. A stateless HTTP handler can use durable task state.
+at `/mcp`. The
+[shared policy](https://github.com/risu729/handbook/blob/main/development/mcp-version.md)
+requires only this version. There is no requirement for an externally exposed
+stdio service. Verify discovery, method and tool headers, metadata, origin,
+caching and cancellation on both sides of the actual Portal before claiming
+compatibility. If an intermediary requires a different version, record the
+failing exchange with synthetic data and revisit that boundary. Keep discovery
+and tool listing independent of Chrome startup, profile access and login. A
+stateless HTTP handler can use durable task state.
 
 The [timing study](runtime.md) used a short-lived browse CLI communicating over
 standard input and output **inside the guest**. This is one possible
@@ -120,14 +122,21 @@ separately.
 | `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |
 
 These are candidate operations. An unnamed profile can resume only after a
-[clean idle stop](#unnamed-profiles). Whether completed files survive closing
-a task remains open.
-The public tool count, a separate site-state
-reset operation and the mechanism for confirming one are open. Always include
-a short text result. Pair screenshots with the tab, viewport and scale.
-Recheck the frame and document after navigation or layout changes. Cover
-popups, nested cross-origin frames, DOM and accessibility views, canvas
-and coordinate input. Prefer events and observable conditions for waiting.
+[clean idle stop](#unnamed-profiles). The owner chose on 2026-12-23 to keep
+completed files available for 24 hours after a task ends. Access then needs
+the owner's authorization and the original task reference. Issue short-lived
+links on demand. Closing a task keeps this access. Discarding or revoking the
+task ends it at once. How a caller discards a task is open.
+
+The owner chose `execute` as the only tool for operating pages. The supporting
+tools are open, including whether the [site reset](#isolation-and-recovery) is a
+separate tool and how to confirm one. Resolve the
+[click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
+before release. Always include a short text result. Pair screenshots with the
+tab, viewport and scale. Recheck the frame and document after navigation or
+layout changes. Cover popups, nested cross-origin frames, DOM and accessibility
+views, canvas and coordinate input. Prefer events and observable conditions for
+waiting.
 
 Authenticate before resolving any handle. Issue unpredictable task and operation
 IDs. Bind each operation to its normalized input and task. A retry of the same
@@ -288,6 +297,14 @@ any pending save and quarantine the run until shutdown can be verified.
 Only the trusted controller can perform teardown with the original scope
 after task access ends. A task timeout alone cannot release the profile.
 
+The owner accepted two consequences on 2026-12-23. After a crash the
+previous saved copy stays unused, so sites may need a new login. After an
+unconfirmed shutdown the profile stays unavailable until the controller
+verifies that the guest stopped. The owner also accepted a new login after
+each image update for the first version.
+[Keeping logins across image updates](https://github.com/risu729/lustret/issues/22)
+is later work.
+
 Persist an authoritative revocation independently of these callbacks.
 If a save or stop won the race, an invalidation with the old revision
 fails. Keep restores and traffic disabled until the controller reconciles
@@ -406,6 +423,11 @@ in the initial design review. A tool that is still missing an acceptance
 test should not be marked complete.
 
 ### Load and cost checks
+
+The owner chose starting limits on 2026-12-23. Stop a browser after three
+minutes without use and allow up to five browsers at once. Adjust these
+values after measuring real use. Letting a task request a bounded extension is
+a proposal.
 
 Measure actual active seconds, vCPU-seconds, bytes, storage lifetime and cleanup
 backlog. For one
