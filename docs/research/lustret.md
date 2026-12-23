@@ -140,8 +140,8 @@ deployed. The [private side](#one-durable-object-per-task) of the binding is
 incomplete. Choices made there, all open to change:
 
 - `open_session` takes no network until there is a second one to choose.
-- `create_upload` reserves a name and a size. The proposed
-  [transfer contract](lustret-files.md) also has a type and a SHA-256.
+- `create_upload` and `create_download` return
+  [links that need no login](lustret-files.md#links-for-the-client).
 - `clear_site_data` deletes nothing on the first call and does not use the
   operation ID. It returns the domain in ASCII and Unicode. A second call with
   the same ID must repeat that domain in `confirm`.
@@ -164,10 +164,10 @@ that `status` can tell after a lost reply. It names the reason of every refusal.
 ### One Durable Object per task
 
 The [session](../../runtime/session.mjs) is the object of one task. It
-implements `open_session`, `execute`, `status`, `cancel`, `close_session` and
-`clear_site_data` against an interface for the guest. The
+implements every tool except `list_profiles` against an interface for the guest.
+The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
-browse. Uploads and download links are missing. The
+browse. The
 [container adapter](../../runtime/container.mjs) starts, saves and stops the
 object's Container through
 [Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).

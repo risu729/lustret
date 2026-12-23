@@ -1,6 +1,7 @@
 import { saveIdle } from "./browser-run.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
+import { mountable } from "./storage.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 
 const minute = 60_000;
@@ -20,7 +21,8 @@ const callLimit = minute / 2;
 const listLimit = 100;
 // How long the files stay after the end of the task. A task that nobody ends
 // can still go on for a day, so it keeps them one day more.
-const day = 24 * 60 * minute;
+const hour = 60 * minute;
+const day = 24 * hour;
 
 const ignore = () => {};
 
@@ -147,6 +149,8 @@ export function session({
     // The bucket deletes a limited number at once. Come back for the others.
     setAlarm(clock() + minute);
     if (!(await files.clear())) return;
+    // An upload was announced in the meantime.
+    if (sql.exec("SELECT 1 FROM session WHERE clean > ?", clock()).toArray().length) return;
     await storage.deleteAll();
     cleaned = true;
   }
@@ -410,6 +414,23 @@ export function session({
       schedule();
       await running.work;
       return receipt(coordinator.status(scope, operation));
+    },
+    async create_upload({ name, bytes }) {
+      current();
+      admitIf(mountable(name), "bad_name");
+      // The file must not arrive after the others are deleted. This is NULL while
+      // a browser may run, and stays so.
+      sql.exec("UPDATE session SET clean = MAX(clean, ?)", clock() + hour);
+      const upload = await files.upload({ name, bytes });
+      admitIf(upload, "no_space");
+      return upload;
+    },
+    // Also after the end of the task, until its files are deleted.
+    async create_download({ file }) {
+      admitIf(!cleaned && sql.exec("SELECT 1 FROM session").toArray().length, "no_task");
+      const download = await files.download(file);
+      admitIf(download, "no_file");
+      return download;
     },
     async close_session() {
       const scope = read();

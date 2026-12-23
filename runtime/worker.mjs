@@ -5,6 +5,7 @@ import { taskFiles } from "./files.mjs";
 import { connectSite } from "./network.mjs";
 import { session } from "./session.mjs";
 import { storage } from "./storage.mjs";
+import { transfer, transferLinks } from "./transfers.mjs";
 
 // The only caller is the public Worker, which has checked the owner. The binding
 // carries these values, so no request can choose them.
@@ -28,12 +29,35 @@ export class Browsers extends DurableObject {
   }
 }
 
+// One object keeps the links to files of every task.
+export class Transfers extends DurableObject {
+  #links = transferLinks(this.ctx.storage);
+
+  issue(file) {
+    return this.#links.issue(file);
+  }
+  find(link) {
+    return this.#links.find(link);
+  }
+  alarm() {
+    this.#links.expire();
+  }
+}
+
 // One object per task, on its own Container.
 export class Task extends DurableObject {
   #files = taskFiles({
     sql: this.ctx.storage.sql,
     bucket: this.env.FILES,
     prefix: prefixOf(this.ctx.id.name),
+    issue: async (file) => {
+      if (!this.env.FILES_HOST) throw new Error("FILES_HOST is not set");
+      const { link, expires } = await this.ctx.exports.Transfers.getByName(owner).issue(file);
+      return {
+        url: `https://${this.env.FILES_HOST}/${link}`,
+        expires: new Date(expires).toISOString(),
+      };
+    },
   });
   #session = session({
     files: this.#files,
@@ -107,17 +131,28 @@ export class Network extends WorkerEntrypoint {
   }
 }
 
+function checkCaller(props) {
+  if (props.consumer !== consumer || props.scope !== authorization)
+    throw new Error("Unknown consumer");
+}
+
 // The private side of the RUNTIME binding.
 export class Runtime extends WorkerEntrypoint {
   async call(name, args) {
-    const { props } = this.ctx;
-    if (props.consumer !== consumer || props.scope !== authorization)
-      throw new Error("Unknown consumer");
+    checkCaller(this.ctx.props);
     if (name === "open_session")
       return this.ctx.exports.Task.getByName(crypto.randomUUID()).open(args.profile ?? null);
     if (name === "list_profiles") return this.ctx.exports.Browsers.getByName(owner).list();
     const { task, ...rest } = args;
     return this.ctx.exports.Task.getByName(task).call(name, rest);
+  }
+  // The public Worker passes on requests for links without a login.
+  fetch(request) {
+    checkCaller(this.ctx.props);
+    return transfer(request, {
+      bucket: this.env.FILES,
+      find: (link) => this.ctx.exports.Transfers.getByName(owner).find(link),
+    });
   }
 }
 

@@ -26,6 +26,9 @@ const outcome = (extra = {}) => ({
   ...extra,
 });
 
+const linked = crypto.randomUUID();
+const link = { url: "https://files.example.test/a", expires: "2026-12-23T10:00:00.000Z" };
+
 // Only the guest is synthetic. run answers each script. It can wait.
 function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {}) {
   const db = sqlite(t);
@@ -61,6 +64,9 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
   }
   const files = {
     list: () => state.files,
+    upload: async ({ name }) =>
+      faults.full ? null : { path: `/files/in/${linked}/${name}`, ...link },
+    download: async (file) => (file === linked ? { name: "a", bytes: 1, ...link } : null),
     async clear() {
       log.push("clear files");
       return faults.clearFiles?.() ?? true;
@@ -341,6 +347,28 @@ test("replies list the files of the task", async (t) => {
 
 const cleaned = ({ log }) => log.includes("clear files");
 
+test("a link needs a task, and a download also works after its end", async (t) => {
+  const state = setup(t);
+  const upload = { name: "a.txt", bytes: 1 };
+  assert.equal((await state.call("create_upload", upload)).path, `/files/in/${linked}/a.txt`);
+  assert.deepEqual(state.names(), []);
+  const names = [".", "..", "a\uffff", "a\ud800"];
+  const refused = names.map((name) => state.call("create_upload", { ...upload, name }));
+  assert.deepEqual(
+    await Promise.all(refused),
+    names.map(() => ({ refused: "bad_name" })),
+  );
+  state.faults.full = true;
+  assert.deepEqual(await state.call("create_upload", upload), { refused: "no_space" });
+  await state.call("close_session");
+  assert.deepEqual(await state.call("create_upload", upload), { refused: "no_task" });
+  assert.equal((await state.call("create_download", { file: linked })).name, "a");
+  const file = crypto.randomUUID();
+  assert.deepEqual(await state.call("create_download", { file }), { refused: "no_file" });
+  await state.until(100 + day);
+  assert.deepEqual(await state.call("create_download", { file: linked }), { refused: "no_task" });
+});
+
 test("files and records go a day after the end of the task", async (t) => {
   const idle = setup(t);
   await idle.execute(idle.first);
@@ -369,6 +397,27 @@ test("files and records go a day after the end of the task", async (t) => {
   const opened = setup(t);
   await opened.until(100 + 2 * day);
   assert(cleaned(opened));
+});
+
+test("a task about to be cleaned up waits for a new upload", async (t) => {
+  const upload = { name: "a.txt", bytes: 1 };
+  let during = null;
+  const state = setup(t, { clearFiles: () => during?.() ?? true });
+  await state.until(99 + 2 * day);
+  await state.call("create_upload", upload);
+  await state.until(98 + 2 * day + 60 * minute);
+  assert(!cleaned(state));
+  // The same while the files are being deleted.
+  during = async () => {
+    during = null;
+    await state.call("create_upload", upload);
+    return true;
+  };
+  await state.until(98 + 2 * day + 119 * minute);
+  assert.equal(during, null);
+  assert.equal((await state.call("status")).browser, "not_started");
+  await state.until(100 + 2 * day + 121 * minute);
+  assert.deepEqual(await state.call("status"), { refused: "no_task" });
 });
 
 test("a failed cleanup is repeated", async (t) => {

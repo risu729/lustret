@@ -8,8 +8,12 @@ export default defineConfig({
     compatibilityDate: "2026-12-17",
     workersDev: false,
     previewUrls: false,
+    // Logs would record the links to files, which need no login.
+    observability: { enabled: false },
     env: {
       MCP_HOST: bindings.secret(),
+      // A host of its own for file links, without an Access application.
+      FILES_HOST: bindings.secret(),
       ACCESS_ISSUER: bindings.secret(),
       ACCESS_AUDIENCE: bindings.secret(),
       OWNER_SUBJECT: bindings.secret(),

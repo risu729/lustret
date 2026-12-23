@@ -148,8 +148,40 @@ saves a screenshot, attaches it to a page and compares the bytes after the task
 has ended. In a separate local trial on 2026-12-23 the storage never answered a
 download of 1 kB and one of 300 MB. Both times the script's outcome arrived, the
 profile was saved and the next task started from it. The checks do not cover
-completed files above 10 MB or a real Cloudflare Container. `create_upload` and
-`create_download` are still missing.
+completed files above 10 MB or a real Cloudflare Container.
+
+### Links for the client
+
+`create_upload` and `create_download` return a link with 256 random bits from
+[`transfers.mjs`](../../runtime/transfers.mjs). The bytes never pass through the
+model or the MCP reply. An agent sends or fetches them with any HTTP client, for
+example `curl`. Such a client has no login, so whoever has the link can use it.
+These choices are open to change:
+
+- The links use a public host of their own without an Access application. The
+  host serves nothing else, and the public Worker passes its requests to the
+  private one. **The owner must approve this host before it exists.** It needs a
+  rate limit. Any request with the form of a link reaches the one object that
+  also issues links, so a flood could block both tools.
+- A link works for ten minutes. It names one version of one file. A download can
+  be repeated within that time. An upload cannot replace a complete one.
+- An upload must have exactly the announced size, up to 100 MB. That is
+  Cloudflare's
+  [limit for a request](https://developers.cloudflare.com/workers/platform/limits/#request-and-response-limits)
+  on the Free and Pro plans. The proposed SHA-256 and type are not implemented.
+- Each upload gets a folder of its own below `/files/in`, so equal names do not
+  collide. A script may see a new file about a second late, because TigrisFS
+  remembers a folder that it has just listed.
+- One object keeps the SHA-256 of every valid link. An unknown link therefore
+  creates no object. The records are deleted when the last link has expired.
+- Workers Logs would record the links, so both Workers turn them off.
+- The announced size counts against the task's 20 GiB, even if the link is never
+  used.
+- A task keeps its files for at least an hour after `create_upload`, so that a
+  late upload is deleted with the others. The bucket should also delete old
+  files by itself, because an upload that takes longer would stay.
+- A download needs the task's ID and works until the files are deleted. The
+  answer is an attachment without the file's name or type.
 
 ## Which traffic can use which route?
 
