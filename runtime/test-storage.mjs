@@ -25,6 +25,10 @@ export function sqlite(t) {
 export function nodeStorage(db) {
   return {
     async sync() {},
+    async deleteAll() {
+      const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
+      for (const { name } of tables) db.exec(`DROP TABLE ${name}`);
+    },
     sql: {
       exec(query, ...values) {
         const rows = db.prepare(query).all(...values);

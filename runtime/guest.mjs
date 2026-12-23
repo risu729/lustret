@@ -53,3 +53,71 @@ export function openBrowse(container, signal) {
     stderr: "ignore",
   });
 }
+
+// The mount needs root until it has opened /dev/fuse. It then changes to a user
+// of its own, so that nothing beside Chrome can stop or read it. It holds no
+// real storage key: the runtime answers on this name, for this task only.
+const mount = [
+  "/usr/bin/setpriv",
+  "--clear-groups",
+  "--",
+  "/usr/bin/env",
+  "-i",
+  "HOME=/nonexistent",
+  "AWS_ACCESS_KEY_ID=none",
+  "AWS_SECRET_ACCESS_KEY=none",
+  "AWS_EC2_METADATA_DISABLED=true",
+  "/usr/local/bin/tigrisfs",
+  "-f",
+  "--endpoint=http://files.lustret.internal",
+  "--region=auto",
+  "--no-detect",
+  "--no-expire-multipart",
+  "--list-type=2",
+  "--no-checksum",
+  "--no-100-continue",
+  "--no-specials",
+  "--disable-xattr",
+  // Stream a download while Chrome writes it. A rename copies up to 5 GB at
+  // once.
+  "--part-sizes=8:10000",
+  "--multipart-copy-threshold=5000",
+  "--memory-limit=256",
+  // An upload must show up soon after it ends.
+  "--stat-cache-ttl=1s",
+  "--file-mode=0600",
+  "--dir-mode=0700",
+  "--uid=10001",
+  "--gid=10001",
+  "--setuid=10003",
+  "--setgid=10003",
+  "-o",
+  "allow_other,default_permissions,nosuid,nodev,noexec",
+  "files",
+  "/files",
+];
+
+const quiet = { user: "0:0", cwd: "/", stdout: "ignore", stderr: "ignore" };
+
+export function openMount(container, signal) {
+  signal.throwIfAborted();
+  return container.exec(mount, { ...quiet, signal });
+}
+
+// The mount then writes what is left and exits.
+export function openUnmount(container, signal, options) {
+  signal.throwIfAborted();
+  return container.exec(["/usr/bin/umount", ...options, "/files"], { ...quiet, signal });
+}
+
+// Every call that waits for the mount then fails at once. The end of an exec's
+// signal did not stop the mount in a local trial.
+export function openMountKill(container, signal) {
+  signal.throwIfAborted();
+  return container.exec(["/usr/bin/pkill", "-KILL", "-x", "tigrisfs"], { ...quiet, signal });
+}
+
+export function openReport(container, signal) {
+  signal.throwIfAborted();
+  return container.exec([...guest, "files"], { ...quiet, stdout: "pipe", signal });
+}

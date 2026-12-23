@@ -1,14 +1,17 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { ownerBrowsers } from "./browsers.mjs";
 import { containerGuest } from "./container.mjs";
+import { taskFiles } from "./files.mjs";
 import { connectSite } from "./network.mjs";
 import { session } from "./session.mjs";
+import { storage } from "./storage.mjs";
 
 // The only caller is the public Worker, which has checked the owner. The binding
 // carries these values, so no request can choose them.
 const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
+const prefixOf = (task) => `tasks/${task}/`;
 
 // One object lends the browsers and named profiles of the owner.
 export class Browsers extends DurableObject {
@@ -27,7 +30,13 @@ export class Browsers extends DurableObject {
 
 // One object per task, on its own Container.
 export class Task extends DurableObject {
+  #files = taskFiles({
+    sql: this.ctx.storage.sql,
+    bucket: this.env.FILES,
+    prefix: prefixOf(this.ctx.id.name),
+  });
   #session = session({
+    files: this.#files,
     storage: this.ctx.storage,
     guest: this.guest(),
     // A stub that has failed once never works again, so use each for one call.
@@ -44,14 +53,20 @@ export class Task extends DurableObject {
     return this.ctx.exports.Browsers.getByName(owner);
   }
   guest() {
-    const { container } = this.ctx;
+    const { container, exports, id } = this.ctx;
+    const task = id.name;
     return containerGuest({
       container,
       image: container.images.browser,
       instance: "standard-1",
       // No managed Pateat yet.
-      prepare: ({ container: started }) =>
-        started.interceptOutboundHttp("network.lustret.internal", this.ctx.exports.Network),
+      async prepare({ container: started }) {
+        const { Files, Network } = exports;
+        const own = Files({ props: { task } });
+        await started.interceptOutboundHttp("network.lustret.internal", Network);
+        await started.interceptOutboundHttp("files.lustret.internal", own);
+      },
+      record: (reported) => this.#files.record(reported),
     });
   }
   open(profile) {
@@ -62,6 +77,22 @@ export class Task extends DurableObject {
   }
   alarm() {
     return this.#session.alarm();
+  }
+  allow(bytes) {
+    return this.#files.allow(bytes);
+  }
+}
+
+// Where the mount in each Container keeps the files of its task.
+export class Files extends WorkerEntrypoint {
+  fetch(request) {
+    const { task } = this.ctx.props;
+    const answer = storage({
+      bucket: this.env.FILES,
+      prefix: prefixOf(task),
+      allow: (bytes) => this.ctx.exports.Task.getByName(task).allow(bytes),
+    });
+    return answer(request);
   }
 }
 

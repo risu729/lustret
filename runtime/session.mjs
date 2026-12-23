@@ -18,6 +18,9 @@ const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
 const callLimit = minute / 2;
 const listLimit = 100;
+// How long the files stay after the end of the task. A task that nobody ends
+// can still go on for a day, so it keeps them one day more.
+const day = 24 * 60 * minute;
 
 const ignore = () => {};
 
@@ -45,8 +48,8 @@ async function limited(call) {
 // browsers object lends it to one of them from the first script until the next
 // save.
 //
-// guest.start resolves to a browser once Chrome and the relay are ready, and
-// gives it to nobody else. browser.run sends one script exactly once and
+// guest.start calls begin right before Chrome starts. It resolves to a browser
+// once Chrome and the relay are ready, and gives it to nobody else. browser.run sends one script exactly once and
 // resolves to an outcome within the limits of the public contract. A script
 // whose tab has closed is an outcome with failed set. After signal it can
 // resolve with stopped set, only if the script has ended and this browser can
@@ -55,24 +58,38 @@ async function limited(call) {
 // that as cleared. It cannot be stopped. Every one of them lists the open tabs.
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
 // running. guest.accepts tells whether it can still use a saved copy of a named
-// profile. setAlarm replaces the one alarm of the object, which calls alarm.
-export function session({ storage, guest, browsers, setAlarm, waitUntil, clock = Date.now }) {
+// profile. browser.report looks for files that were completed after a script.
+// files lists the complete files of the task and deletes them all. setAlarm
+// replaces the one alarm of the object, which calls alarm.
+export function session({
+  storage,
+  guest,
+  browsers,
+  files,
+  setAlarm,
+  waitUntil,
+  clock = Date.now,
+}) {
   const { sql } = storage;
   // held names the run that the browsers object may count, from before its start
   // until its guest is confirmed stopped. used is 1 once a browser may have
-  // changed the named profile. copy is its new saved copy.
+  // changed the named profile. copy is its new saved copy. clean is when to
+  // delete the files and every record. It is empty while a browser may run.
   sql.exec(`CREATE TABLE IF NOT EXISTS session (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
-    profile TEXT, held TEXT, used INTEGER NOT NULL, copy TEXT
+    profile TEXT, held TEXT, used INTEGER NOT NULL, copy TEXT, clean INTEGER
   )`);
   const coordinator = temporaryTask(storage, clock);
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
   // A start that has not settled can still bring a container up.
   let starting = false;
+  // The records are gone, and their tables with them.
+  let cleaned = false;
 
   function read() {
+    admitIf(!cleaned, "no_task");
     const [row] = sql.exec("SELECT * FROM session").toArray();
     admitIf(row, "no_task");
     const { owner, task, authorization, profile } = row;
@@ -105,8 +122,9 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
   // confirmed. Repeating them is safe.
   const stop = () => limited(() => guest.stop());
   async function stopGuest() {
-    const [row] = sql.exec("SELECT held, used, copy FROM session WHERE held IS NOT NULL").toArray();
+    const [row] = sql.exec("SELECT held, used, copy FROM session").toArray();
     if (run || !row) return;
+    if (row.held === null) return rest();
     setAlarm(clock() + minute);
     const late = starting;
     await stop();
@@ -114,6 +132,23 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     if (late) return;
     await limited(() => browsers.release(row.held, { used: row.used === 1, snapshot: row.copy }));
     sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
+    rest();
+  }
+  // Without a browser the only thing left to do is to clean up.
+  function rest(lifetime = null) {
+    if (lifetime !== null) sql.exec("UPDATE session SET clean = ?", clock() + lifetime);
+    else sql.exec("UPDATE session SET clean = ? WHERE clean IS NULL", clock() + day);
+    const [{ clean }] = sql.exec("SELECT clean FROM session").toArray();
+    setAlarm(clean);
+  }
+  async function cleanUp() {
+    const [row] = sql.exec("SELECT held, clean FROM session").toArray();
+    if (run || !row || row.held !== null || clock() < row.clean) return;
+    // The bucket deletes a limited number at once. Come back for the others.
+    setAlarm(clock() + minute);
+    if (!(await files.clear())) return;
+    await storage.deleteAll();
+    cleaned = true;
   }
 
   // Nothing is known about this browser any more, so the task ends with it.
@@ -144,12 +179,18 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       owned.operation = null;
       owned.idleAt = clock() + idleLimit;
       schedule();
-      return { ...receipt(state), tabs: openTabs(), files: [], result };
+      return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
+    }
+    // If Chrome never starts, the named profile keeps its saved copy.
+    function begin() {
+      lease.throwIfAborted();
+      sql.exec("UPDATE session SET used = 1");
+      return storage.sync();
     }
     if (launch) {
       starting = true;
       try {
-        owned.browser = await guest.start({ launch, lease, waitUntil });
+        owned.browser = await guest.start({ launch, lease, waitUntil, begin });
       } finally {
         starting = false;
       }
@@ -223,11 +264,18 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         throw error;
       }
       if (!admitted.accepted)
-        return { reply: { ...receipt(admitted), tabs: openTabs(), files: [], result: null } };
+        return {
+          reply: {
+            ...receipt(admitted),
+            tabs: openTabs(),
+            files: files.list(),
+            result: null,
+          },
+        };
       // No wait between admission and these lines.
       if (admitted.launch) {
         run = { lease: new AbortController(), tabs: new Map(), savingAt: null, closing: null };
-        sql.exec("UPDATE session SET used = 1");
+        sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
         if (scope.profile !== null)
           admitted.launch =
@@ -277,6 +325,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         guest: { snapshot: () => guest.snapshot(), stop },
       });
       if (owned.closing) coordinator.end(scope);
+      else sql.exec("UPDATE session SET clean = ?", clock() + 2 * day);
     } catch {
       // Without a confirmed save the task has ended.
       coordinator.end(scope);
@@ -338,7 +387,9 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       });
       return { domain, ...receipt(state) };
     },
-    status({ operation }) {
+    async status({ operation }) {
+      current();
+      if (run?.browser && !run.operation && run.savingAt === null) await run.browser.report();
       const state = coordinator.status(current(), operation);
       const { phase } = state.profile;
       const browser =
@@ -347,7 +398,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         ...receipt(state),
         browser,
         tabs: browser === "running" ? openTabs() : [],
-        files: [],
+        files: files.list(),
       };
     },
     async cancel({ operation }) {
@@ -371,6 +422,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       const closed = run;
       run = null;
       closed?.lease.abort();
+      sql.exec("UPDATE session SET clean = NULL");
       await exclusive(stopGuest);
       return { closed: true };
     },
@@ -381,13 +433,15 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       const { owner, task, authorization, profile } = scope;
       // A second open fails on the primary key.
       sql.exec(
-        "INSERT INTO session VALUES (1, ?, ?, ?, ?, NULL, 0, NULL)",
+        "INSERT INTO session VALUES (1, ?, ?, ?, ?, NULL, 0, NULL, NULL)",
         owner,
         task,
         authorization,
         profile,
       );
-      return { task, next: coordinator.open(scope).next };
+      const { next } = coordinator.open(scope);
+      rest(2 * day);
+      return { task, next };
     },
     // An exception loses its properties between Workers, so return the reason.
     async call(name, args) {
@@ -400,13 +454,17 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       }
     },
     async alarm() {
+      if (cleaned) return null;
       if (!run) {
         try {
           current();
         } catch (error) {
           if (!(error instanceof Refusal)) throw error;
         }
-        return exclusive(stopGuest);
+        return exclusive(async () => {
+          await stopGuest();
+          await cleanUp();
+        });
       }
       const now = clock();
       const { operation, browser, closing } = run;

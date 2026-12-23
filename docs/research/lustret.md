@@ -167,7 +167,7 @@ The [session](../../runtime/session.mjs) is the object of one task. It
 implements `open_session`, `execute`, `status`, `cancel`, `close_session` and
 `clear_site_data` against an interface for the guest. The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
-browse. Files are missing. The
+browse. Uploads and download links are missing. The
 [container adapter](../../runtime/container.mjs) starts, saves and stops the
 object's Container through
 [Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
@@ -178,12 +178,13 @@ entrypoint answers the public Worker's binding and nobody else, by fixed values
 in that binding. It creates a random task ID and passes each call to the object
 of that task. A second class holds the owner's browsers and profiles. The
 [test](../../runtime/worker.test.mjs) ran it in the local Workers runtime with a
-synthetic guest. The records of a closed task are never deleted yet, and asking
-for an unknown task creates an empty database. The records contain the profile's
-name, a saved copy's handle until the profile returns, and for every operation
-its IDs, its outcome and an unkeyed SHA-256 of its input. A guessed site or
-short script can be confirmed from that digest. Scripts and results are not
-stored.
+synthetic guest. The records are deleted together with the
+[files of the task](lustret-files.md#the-file-mount). Asking for an unknown task
+creates an empty database. The records contain the profile's name, a saved
+copy's handle until the profile returns, the names of files and for every
+operation its IDs, its outcome and an unkeyed SHA-256 of its input. A guessed
+site or short script can be confirmed from that digest. Scripts and results are
+not stored.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -200,8 +201,8 @@ stored.
 - The idle time starts at the end of a script. `keepOpenMinutes` applies until
   the next one.
 - The Container starts without internet access. A prepare step registers the
-  [site relay](lustret-files.md#the-site-relay) before Chrome starts. It should
-  install managed Pateat too, which is missing.
+  [site relay](lustret-files.md#the-site-relay) and the task's storage before
+  Chrome starts. It should install managed Pateat too, which is missing.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
@@ -285,12 +286,14 @@ credentials. The second one also builds the browser image and
 [runs everything together](../../runtime/built.mjs): an MCP client, both Workers
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
-starts from that copy. Another task reaches a synthetic site through the
-[site relay](lustret-files.md#the-site-relay).
+starts from that copy. Another task keeps a download through the
+[file mount](lustret-files.md#the-file-mount). The last one reaches a synthetic
+site through the [site relay](lustret-files.md#the-site-relay).
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
-[turns it off](../../runtime/engine.mjs). The Containers reach no real site. The
+[turns it off](../../runtime/engine.mjs). It also gives the Containers the FUSE
+device and the right to mount. The Containers reach no real site. The
 check does not compare the contents of the saved profile, and it does not prove
 that the image runs in a Cloudflare Container. No workflow deploys the Workers.
 

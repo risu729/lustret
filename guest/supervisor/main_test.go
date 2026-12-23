@@ -68,13 +68,20 @@ func TestPipeChild(t *testing.T) {
 		return
 	}
 	reply(version)
+	// The test has no mount.
+	expect(`{"id":2,"method":"Browser.setDownloadBehavior","params":{"behavior":"deny"}}`)
+	if mode == "download-error" {
+		reply(`{"id":2,"error":{"code":1}}`)
+		return
+	}
+	reply(`{"id":2,"result":{}}`)
 	if mode == "early-exit" {
 		return
 	}
-	expect(`{"id":2,"method":"Browser.close"}`)
+	expect(`{"id":3,"method":"Browser.close"}`)
 	switch mode {
 	case "close-error":
-		reply(`{"id":2,"error":{"code":1},"result":{}}`)
+		reply(`{"id":3,"error":{"code":1},"result":{}}`)
 		return
 	case "missing-close-reply":
 		return
@@ -83,13 +90,13 @@ func TestPipeChild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reply(`{"id":2,"result":{}}`)
+	reply(`{"id":3,"result":{}}`)
 	switch mode {
 	case "nonzero":
 		os.Exit(3)
 	case "late-reply":
 		time.Sleep(40 * time.Millisecond)
-		reply(`{"id":3,"result":{}}`)
+		reply(`{"id":4,"result":{}}`)
 	case "still-running":
 		_, _ = io.Copy(io.Discard, in)
 	}
@@ -138,6 +145,7 @@ func TestSupervise(t *testing.T) {
 	for _, tc := range []struct{ mode, input, want string }{
 		{"clean", closeLine, closed},
 		{"unverified", closeLine, ""},
+		{"download-error", closeLine, ""},
 		{"already-locked", closeLine, ""},
 		{"malformed", closeLine, ""},
 		{"event", closeLine, ""},

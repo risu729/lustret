@@ -105,6 +105,7 @@ func TestFixedCommands(t *testing.T) {
 	}{
 		{[]string{"supervisor"}, "/opt/lustret/supervisor", "10001"},
 		{[]string{"browse"}, "/opt/lustret/browse", "10001"},
+		{[]string{"files"}, "/opt/lustret/files", "10001"},
 		{[]string{"pateat", "check", "0.0.1", id, sum, "1"}, "/opt/lustret/pateat", "10002"},
 		{[]string{"pateat", "install", "65535.65535.65535", id, sum, "26214400"}, "/opt/lustret/pateat", "10002"},
 	} {
@@ -129,6 +130,7 @@ func TestRejectedCommands(t *testing.T) {
 		{"browse", "serve"},
 		{"/opt/lustret/supervisor"},
 		{"pateat"},
+		{"files", "/files/in"},
 		base[:5], append(slices.Clone(base), "extra"),
 	} {
 		reject(args)

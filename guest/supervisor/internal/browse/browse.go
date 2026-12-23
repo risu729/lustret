@@ -5,6 +5,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/risu729/lustret/guest/supervisor/internal/share"
 )
 
 const (
@@ -37,6 +39,8 @@ func Environment(id string) []string {
 		"HOME=" + State, "LANG=C.UTF-8", "PATH=/usr/bin:/bin",
 		"OPENCODE_BROWSER_HOME=" + State,
 		"OPENCODE_BROWSER_STORE_ID=" + id,
+		// Scripts attach files from here and save screenshots here.
+		"OPENCODE_BROWSER_FILE_ROOTS=" + share.Root,
 		"OPENCODE_BROWSER_AUTO_UPDATE=off",
 		// A client must not replace a lost relay outside the supervisor.
 		"OPENCODE_BROWSER_AUTOSTART=0",

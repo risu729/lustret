@@ -1,7 +1,7 @@
 // Docker's API for the local Workers runtime, with what that runtime has no
 // setting for. Containers may create user namespaces, as in a Cloudflare
 // Container. Docker's default filter forbids them, and Chrome's sandbox needs
-// them. Use this for tests with synthetic data only.
+// them. They may also mount a file system, as there. Use this for tests with synthetic data only.
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createServer, request } from "node:http";
@@ -11,6 +11,8 @@ import { promisify } from "node:util";
 
 const socket = "/var/run/docker.sock";
 const SecurityOpt = ["seccomp=unconfined", "apparmor=unconfined"];
+const device = "/dev/fuse";
+const Devices = [{ PathOnHost: device, PathInContainer: device, CgroupPermissions: "rwm" }];
 const run = promisify(execFile);
 export const docker = async (...args) => (await run("docker", args)).stdout.trim();
 
@@ -38,7 +40,13 @@ export async function engine(path, local) {
     const container = await json(incoming);
     const { Image: image } = container;
     container.Image = local.get(image) ?? image;
-    container.HostConfig = { ...container.HostConfig, SecurityOpt };
+    const { CapAdd, ...host } = container.HostConfig ?? {};
+    container.HostConfig = {
+      ...host,
+      CapAdd: [...(CapAdd ?? []), "SYS_ADMIN"],
+      Devices,
+      SecurityOpt,
+    };
     if (/^[^/]+\/[^@]+@sha256:/u.test(image) && !local.has(image))
       await docker("image", "inspect", image).catch(() => docker("pull", "-q", image));
     if (closed) throw new Error("The relay is closed");

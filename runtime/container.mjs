@@ -1,4 +1,5 @@
 import { startBrowser } from "./browser-run.mjs";
+import { mountFiles } from "./mount.mjs";
 import { openTabs, runScript } from "./script.mjs";
 
 // Every program starts through exec. This one only keeps the container up.
@@ -9,10 +10,10 @@ const ignore = () => {};
 // session for what start, snapshot and stop must guarantee.
 //
 // prepare registers the network and installs managed Pateat before Chrome
-// starts. Without it nothing in the container reaches a network. No inactivity
-// timeout is set. An object that leaves memory has lost its browser, so its
+// starts. Without it nothing in the container reaches a network. record gets the
+// complete files of the task after each script. No inactivity timeout is set. An object that leaves memory has lost its browser, so its
 // container should stop early.
-export function containerGuest({ container, image, instance, prepare }) {
+export function containerGuest({ container, image, instance, prepare, record }) {
   // A copy contains the image it was made from. Remember which one, so that no
   // restore brings an outdated Chrome back after an update.
   const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
@@ -24,7 +25,7 @@ export function containerGuest({ container, image, instance, prepare }) {
   }
   return {
     accepts,
-    async start({ launch, lease, waitUntil }) {
+    async start({ launch, lease, waitUntil, begin }) {
       lease.throwIfAborted();
       // This throws if an earlier container still runs. Nothing waits before it,
       // so a stop during a slow start cannot come first.
@@ -44,13 +45,30 @@ export function containerGuest({ container, image, instance, prepare }) {
       lost.promise.catch(ignore);
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
-      await Promise.race([lost.promise, prepare({ container, signal })]).finally(() =>
+      let files;
+      async function ready() {
+        await prepare({ container, signal });
+        files = await mountFiles({ container, signal, record });
+        await begin();
+      }
+      await Promise.race([lost.promise, ready()]).finally(() =>
         signal.removeEventListener("abort", lose),
       );
       const browser = await startBrowser({ container, lease: signal, waitUntil });
       return {
         ...browser,
-        run: (input, stop) => runScript({ container, lease: signal, input, stop }),
+        async run(input, stop) {
+          const outcome = await runScript({ container, lease: signal, input, stop });
+          // The outcome of the script is known, whatever happens to its files. A
+          // caller that stopped it does not wait for them.
+          if (!outcome.stopped) await files.report().catch(ignore);
+          return outcome;
+        },
+        report: () => files.report().catch(ignore),
+        async close() {
+          await files.close();
+          await browser.close();
+        },
         async clear(domain) {
           const cleared = await browser.clear(domain);
           return { cleared, tabs: await openTabs({ container, lease: signal }) };

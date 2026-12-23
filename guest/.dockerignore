@@ -22,11 +22,14 @@
 !supervisor/reset.go
 !supervisor/reset.js
 !supervisor/reset_test.go
+!supervisor/cmd/files/main.go
+!supervisor/cmd/files/main_test.go
 !supervisor/cmd/pateat/main.go
 !supervisor/cmd/pateat/main_test.go
 !supervisor/cmd/role/main.go
 !supervisor/cmd/role/main_test.go
 !supervisor/internal/browse/browse.go
 !supervisor/internal/receipt/receipt.go
+!supervisor/internal/share/share.go
 !debian.sh
 !install-debian.sh

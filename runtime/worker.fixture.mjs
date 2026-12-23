@@ -20,12 +20,14 @@ export class Task extends worker.Task {
   guest() {
     return {
       accepts: () => true,
-      async start({ launch, lease }) {
+      async start({ launch, lease, begin }) {
+        await begin();
         const ended = Promise.withResolvers();
         lease.addEventListener("abort", ended.resolve, { once: true });
         return {
           ended: ended.promise,
           hold() {},
+          async report() {},
           async run({ script }) {
             return {
               failed: false,

@@ -11,6 +11,9 @@ as_guest=("${drop[@]}" --reuid guest --regid guest -- env HOME=/tmp/out)
 
 install -D -m 0555 /checked/browse /opt/lustret/browse
 install -m 0555 /supervisor /pateat /role /opt/lustret/
+install -m 0555 /report /opt/lustret/files
+# The runtime mounts the files of the task here.
+install -d -m 0755 /files
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
 install -D -m 0444 /websocket-license /usr/share/doc/coder-websocket/LICENSE
 install -D -m 0555 /scripts/browse.sh /usr/local/bin/browse
@@ -59,6 +62,10 @@ rmdir /home/guest/profile
 result=0
 "${as_installer[@]}" /opt/lustret/role supervisor || result=$?
 test "${result}" = 2
+# Without the mount there are no files to report.
+result=0
+"${as_guest[@]}" /opt/lustret/role files || result=$?
+test "${result}" = 1
 # Without a running supervisor there is no relay to talk to.
 result=0
 "${as_guest[@]}" /opt/lustret/role browse </dev/null || result=$?
