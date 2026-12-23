@@ -51,3 +51,5 @@ jobs:
           status="$(bash guest/check-updates.sh "${id}")"
           echo "Debian package status is ${status}"
           test "${status}" = current
+          # Reuses the layers of the build above.
+          mise run check:runtime

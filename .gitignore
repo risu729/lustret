@@ -1,4 +1,8 @@
 /.build/
+/mcp/.cloudflare/
+/mcp/.wrangler/
+/runtime/.cloudflare/
+/runtime/.wrangler/
 node_modules/
 .dev.vars
 .dev.vars.*
