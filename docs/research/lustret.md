@@ -237,13 +237,25 @@ copy of session storage from an opener separately from tab restoration. Include
 HTTP caches, site permissions, extension state and a late response setting a
 cookie. [Initial tests](local-controls.md) and
 [later controls](browser-controls.md) found different cookie deletion scopes and
-surviving storage classes. Neither a dedicated cleanup extension nor a separate
-deletion service is an accepted requirement. Compare a bounded browser operation
-and a clean profile with the desired scope before adding either. For a
-selected-origin operation, show the actual registrable domain including private
-suffixes, its ASCII and Unicode forms, affected sibling sites and storage
-classes. Reject an empty target, a public suffix or an uncertain scope. Never
-broaden a failed deletion silently.
+surviving storage classes.
+
+The owner decided on 2026-12-23 that a site reset should basically match what
+Chrome's own settings page deletes for a site. The
+[delete button](browser-controls.md#what-chromes-own-delete-button-reaches)
+covers the registrable domain and every host under it. It removes cookies,
+storage, service workers and data embedded in the site's own pages. It also
+resets permissions, including those of other sites embedded in its pages. It
+keeps the site's data embedded in other sites and the
+sessionStorage of tabs that stay open.
+
+The remaining choices are proposals. Close the task's tabs of that site first,
+so that no page keeps its sessionStorage or writes during the deletion. Use
+Chrome's own operation instead of a cleanup extension, a separate deletion
+service or a list of storage calls. Show the registrable domain including
+private suffixes, in ASCII and Unicode, before deletion. Reject an empty target,
+a public suffix or an uncertain scope. Never broaden a failed deletion silently.
+A reset removes only the browser's copy of a login. The site's server may still
+accept that session elsewhere.
 
 ### Named profiles
 
