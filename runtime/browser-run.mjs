@@ -74,7 +74,8 @@ export async function startBrowser({ container, lease, waitUntil }) {
   }
 
   const running = supervise();
-  // Settles on every exit, including a crash. It carries no verdict.
+  // Settles on every exit, including a crash. It carries no verdict. After an
+  // unrequested exit the coordinator must end the task and stop the guest.
   const ended = running
     .then(({ exit }) => exit)
     .then(() => ready.reject(new Error("Unconfirmed browser exit")), ignore)
@@ -90,8 +91,14 @@ export async function startBrowser({ container, lease, waitUntil }) {
   async function close() {
     check(!closing);
     closing = true;
-    const late = setTimeout(() => run.abort(), closeLimit);
-    try {
+    // The run's own signal ends with the exit. Its input may settle later or
+    // never, so the limit and the lease must end this exchange themselves.
+    const refused = Promise.withResolvers();
+    refused.promise.catch(ignore);
+    const refuse = () => refused.reject(new Error("Interrupted browser exit"));
+    const late = setTimeout(refuse, closeLimit);
+    lease.addEventListener("abort", refuse, { once: true });
+    async function exchange() {
       const { input, exit } = await running;
       signal.throwIfAborted();
       check(received === started);
@@ -101,13 +108,17 @@ export async function startBrowser({ container, lease, waitUntil }) {
         exit,
         input.write(new TextEncoder().encode(`close ${id}\n`)).then(() => input.close()),
       ]);
-      lease.throwIfAborted();
       check(code === 0 && received === expected);
+    }
+    try {
+      await Promise.race([refused.promise, exchange()]);
+      lease.throwIfAborted();
     } catch {
       run.abort();
       throw new Error("Unconfirmed browser exit");
     } finally {
       clearTimeout(late);
+      lease.removeEventListener("abort", refuse);
     }
   }
 
@@ -131,17 +142,19 @@ export async function saveIdle({ task, scope, revision, lease, browser, guest })
 
   // Retire access before waiting for the guest. Always try both.
   async function abandon() {
-    let failure;
+    let ended = true;
     try {
       task.end(scope);
-    } catch (error) {
-      failure = error;
+    } catch {
+      ended = false;
     }
     // On this error the caller must keep the guest fenced.
     await stop().catch(() => {
       throw new Error("Unconfirmed guest shutdown");
     });
-    if (failure) throw failure;
+    // The guest has stopped, so no operation may run. The caller must end the
+    // task before it admits anything else.
+    if (!ended) throw new Error("Unended temporary task");
   }
 
   let saving;

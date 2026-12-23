@@ -12,7 +12,8 @@ const local = createRequire(join(packages, "probe.cjs"));
 const { Miniflare, Log, LogLevel } = await import(pathToFileURL(local.resolve("miniflare")));
 const root = new URL("../../../../", import.meta.url);
 const read = (base, path) => ({ type: "esm", contents: readFileSync(new URL(path, base), "utf8") });
-// Cloudflare documents eviction after 70 to 140 idle seconds. Pass both ends.
+// Cloudflare documents eviction after 70 to 140 idle seconds. Send
+// no request until later than that. Alarms still run every minute.
 const requestAfter = 205_000;
 
 // Behave like the supervisor: announce, wait for one named request, repeat

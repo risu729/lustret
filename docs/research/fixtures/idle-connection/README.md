@@ -1,8 +1,9 @@
 # Browser connection while a Durable Object is idle
 
 Run the [browser controller](../../../../runtime/browser-run.mjs) in local
-Durable Objects and leave them idle past the documented eviction window of
-70 to 140 seconds. The guest is synthetic. No Chrome, Container or
+Durable Objects without any client for 205 seconds. The documented eviction
+window is 70 to 140 idle seconds. Objects with an alarm still get one event
+every minute. The guest is synthetic. No Chrome, Container or
 Cloudflare account is involved.
 
 Install the pinned packages in an empty scratch directory outside the

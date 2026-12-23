@@ -94,7 +94,9 @@ Cloudflare
 [documents](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)
 that one pending operation prevents eviction for up to 15 minutes. This local
 runtime did not show that, so production may differ. The trial used neither
-Containers nor Chrome. Deployments and host failures still end the connection.
+Containers nor Chrome. It ended before the 15-minute limit, so it does not
+show that calling `hold` again renews the time or is needed at all.
+Deployments and host failures still end the connection.
 
 ## Time to the first useful action
 

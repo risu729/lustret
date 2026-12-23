@@ -132,10 +132,11 @@ test("an acknowledgement sent before the request is refused", async () => {
   await assert.rejects(running.close(), unconfirmed);
   assert.equal(early.written.length, 0);
 
-  // Here the line waits in the pipe while the request goes out.
-  const unread = fixture({ reply: (g) => g.exit(0, `closed ${other}\n`) });
-  await assert.rejects((await unread.started()).close(), unconfirmed);
-  assert.equal(unread.written.length, 1);
+  // Here the line is still unread when this side asks.
+  const unread = fixture({ reply: () => {} });
+  const browser = await unread.started();
+  unread.say(`closed ${other}\n`);
+  await assert.rejects(browser.close(), unconfirmed);
 });
 
 test("only the first close request can confirm an exit", async () => {
@@ -175,8 +176,8 @@ test("a lease lost before the end of a confirmed exit refuses it", async () => {
   const result = assert.rejects(browser.close(), unconfirmed);
   await browser.ended;
   slow.lease.abort();
-  closing.resolve();
   await result;
+  closing.resolve();
 });
 
 test("a close request that never finishes has its own limit", async (t) => {
@@ -191,6 +192,19 @@ test("a close request that never finishes has its own limit", async (t) => {
   t.mock.timers.tick(1);
   await assert.rejects(closing, unconfirmed);
   assert.equal(guest.options().signal.aborted, true);
+});
+
+test("the limit also covers an input that stays open after the exit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const guest = fixture({ stdin: { close: () => new Promise(() => {}) } });
+  const browser = await guest.started();
+  const closing = browser.close();
+  closing.catch(() => {});
+  await browser.ended;
+  t.mock.timers.tick(29_999);
+  assert.equal(await settled(closing.catch(() => {})), false);
+  t.mock.timers.tick(1);
+  await assert.rejects(closing, unconfirmed);
 });
 
 test("every hold is pending work until the run ends", async () => {
@@ -382,6 +396,55 @@ for (const step of ["snapshot", "stop"]) {
   });
 }
 
+test("an idle stop without a lease never asks Chrome to close", async (t) => {
+  const { task, next, save, steps, guest } = await idleTask(t);
+  task.complete(scope, next);
+  guest.lease.abort();
+  await assert.rejects(save(), unsaved);
+  assert.deepEqual(steps, ["stop"]);
+  assert.equal(guest.written.length, 0);
+  assert.throws(() => task.status(scope), closed);
+});
+
+test("no profile is published once the lease has ended", async (t) => {
+  // End the lease a few microtasks after the guest stops, on either side of
+  // the publication.
+  for (const delay of [0, 1, 2, 3, 4, 5, 6]) {
+    // eslint-disable-next-line no-await-in-loop
+    await t.test(`${delay} microtasks later`, async (each) => {
+      const { task, next, save, guest } = await idleTask(each);
+      task.complete(scope, next);
+      const { saved } = task;
+      let published = 0;
+      let late = false;
+      task.saved = (...values) => {
+        late = guest.lease.signal.aborted;
+        published += 1;
+        return saved(...values);
+      };
+      const revoke = async () => {
+        // eslint-disable-next-line no-await-in-loop
+        for (let step = 0; step < delay; step += 1) await undefined;
+        guest.lease.abort();
+      };
+      const result = await save({
+        stop: () => {
+          revoke();
+          return Promise.resolve();
+        },
+      }).then(
+        () => 1,
+        (error) => {
+          assert.equal(error.message, unsaved.message);
+          return 0;
+        },
+      );
+      assert.equal(late, false);
+      assert.equal(published, result);
+    });
+  }
+});
+
 test("a storage failure still stops the guest", async (t) => {
   const { task, next, save, steps } = await idleTask(t);
   task.complete(scope, next);
@@ -389,7 +452,7 @@ test("a storage failure still stops the guest", async (t) => {
   task.end = () => {
     throw new Error("synthetic storage");
   };
-  await assert.rejects(save({ snapshot: fail }), { message: "synthetic storage" });
+  await assert.rejects(save({ snapshot: fail }), { message: "Unended temporary task" });
   assert.deepEqual(steps, ["stop"]);
   // Nothing was published. The caller can still end the task.
   assert.equal(task.status(scope).profile.phase, "saving");

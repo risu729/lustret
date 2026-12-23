@@ -349,9 +349,11 @@ one Chrome run. Each close request carries a new random ID. Saving needs
 that ID in the reply, the end of the output and exit code zero. Output
 that arrives before the request, or names another ID, fails the run. It
 takes the snapshot only after this confirmation and publishes the handle
-only after the guest stops and the lease is checked again. Any failure
-ends the task without saving. An unconfirmed guest shutdown reaches the
-caller, which must keep that guest fenced.
+only after the guest stops and the lease is checked again. A refused idle
+stop leaves the task and its browser running. Once the stop has begun, any
+failure ends the task without saving. The caller hears about an unconfirmed
+guest shutdown and must keep that guest fenced. It also hears when the guest
+stopped but the task could not be ended, and must end it first.
 
 Losing the pipes loses the only proof of a clean exit. A Durable Object can
 leave memory while its SQLite rows remain. Pending work prevents that for
