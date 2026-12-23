@@ -13,7 +13,7 @@ HOSTS = ["https://*/*", "http://*/*"]
 APIS = ["storage", "offscreen", "alarms", "idle"]
 EXTENSION_POLICY = (
     "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; "
-    "connect-src 'self' https: http://localhost:* http://127.0.0.1:*"
+    "connect-src 'self' https: http://pateat.invalid"
 )
 FIELDS = {
     "manifest_version",
@@ -69,10 +69,10 @@ def review_manifest(raw, version, files):
     require(manifest["manifest_version"] == 3 and manifest["name"] == "Pateat")
     require(manifest["version"] == version)
     require(manifest["host_permissions"] == HOSTS and manifest["permissions"] == APIS)
-    if "content_security_policy" in manifest:
-        require(
-            manifest["content_security_policy"] == {"extension_pages": EXTENSION_POLICY}
-        )
+    # The default policy would block the vault client's WebAssembly.
+    require(
+        manifest["content_security_policy"] == {"extension_pages": EXTENSION_POLICY}
+    )
 
     if "background" in manifest:
         worker = manifest["background"]

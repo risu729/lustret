@@ -34,6 +34,7 @@ export default defineConfig({
       Files: exports.worker(),
       Network: exports.worker(),
       Runtime: exports.worker(),
+      Vault: exports.worker(),
       Browsers: exports.durableObject({ storage: "sqlite" }),
       Transfers: exports.durableObject({ storage: "sqlite" }),
       Task: exports.durableObject({ storage: "sqlite", container: guest }),

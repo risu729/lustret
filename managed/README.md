@@ -21,7 +21,8 @@ Buffers. The proposed combined release contract requires the following.
   over the signed header and archive and checks the ID against the key.
 - [The Python helper](manifest.py) reads the signed ZIP from stdin
   without extracting files. It checks CRCs, paths, duplicate JSON keys,
-  version and the exact MV3 permissions and hosts. It limits static
+  version and the exact MV3 permissions, hosts and Content Security Policy,
+  which allows the vault's private name. It limits static
   injection to the allowed host patterns and flags across all scripts.
   Limits are 1,024 entries, 512 characters per path,
   128 MiB combined uncompressed data and a 64 KiB manifest.

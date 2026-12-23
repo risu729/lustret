@@ -9,6 +9,8 @@ import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
+import { build, id, pack, release } from "../managed/release.fixture.mjs";
+import { verifyManaged } from "../managed/verify.mjs";
 import { docker, engine } from "./engine.mjs";
 
 const settings = {
@@ -65,7 +67,39 @@ const network = {
   },
 };
 
-async function connected(t) {
+// A small extension in place of managed Pateat, with the manifest that a release
+// must have. It asks for the vault as Pateat does and shows nothing.
+function synthetic() {
+  const background = `const ask = async (body) => {
+  const reply = await fetch("http://pateat.invalid/vault", {
+    method: "POST", body: JSON.stringify(body), credentials: "omit", redirect: "error",
+  });
+  return reply.json();
+};
+ask({ op: "session" }).then((account) => ask({ op: "scan", previous: null, account }));`;
+  const crx = pack(build({}, { background }));
+  return { crx, receipt: verifyManaged(release(crx, Buffer.from("synthetic"))) };
+}
+
+async function managed(runtime) {
+  const { crx, receipt } = synthetic();
+  Object.assign(runtime.config.env, {
+    PATEAT: { type: "json", value: receipt },
+    ASSETS: { type: "worker", worker: "recludat-vault" },
+    VAULT: { type: "worker", worker: "recludat-vault", exportName: "PateatHost" },
+  });
+  const contents = await readFile(new URL("vault.fixture.mjs", import.meta.url), "utf8");
+  return {
+    config: {
+      name: "recludat-vault",
+      compatibilityDate: "2026-12-17",
+      env: { CRX: { type: "text", value: crx.toString("base64") } },
+      manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents } } },
+    },
+  };
+}
+
+async function connected(t, { pateat = false } = {}) {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
   const [front, back] = await Promise.all([
@@ -108,7 +142,7 @@ async function connected(t) {
   server = new Miniflare({
     cf: false,
     containerEngine: `unix://${socket}`,
-    workers: [front, back, network],
+    workers: [front, back, network, ...(pateat ? [await managed(back)] : [])],
   });
 
   const jwt = await new SignJWT({ type: "app" })
@@ -138,7 +172,12 @@ async function connected(t) {
   const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
   // What a client does with a link. It sends no login.
   const send = (url, init) => server.dispatchFetch(url, init);
-  return { use, guests, send };
+  // What the synthetic vault was asked.
+  const asked = async () => {
+    const vault = await server.getWorker("recludat-vault");
+    return (await vault.fetch("https://vault.example.test/")).json();
+  };
+  return { use, guests, send, asked };
 }
 
 const limit = { timeout: 90_000 };
@@ -268,4 +307,39 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
     "failed",
   ]);
   await use("close_session", { task });
+});
+
+test("only the managed extension reaches the vault, for its own launch", limit, async (t) => {
+  const { use, asked } = await connected(t, { pateat: true });
+  const { task, next: operation } = await use("open_session", {});
+  const { result } = await use("execute", {
+    task,
+    operation,
+    // Neither the script itself nor a page can ask in the extension's name.
+    script: `const url = "http://pateat.invalid/vault";
+const init = {
+  method: "POST", body: '{"op":"scan","previous":"forged"}',
+  headers: { origin: "chrome-extension://${id}" },
+};
+let own = "answer";
+try { await fetch(url, init); } catch ({ message }) { own = message; }
+const page_ = await page.evaluate(
+  ([to, options]) => fetch(to, options).then(({ ok }) => ok, () => false), [url, init]);
+return JSON.stringify([own, page_]);`,
+  });
+  const [own, web] = JSON.parse(result.text);
+  assert.match(own, /^fetch is not available in execute/u);
+  assert.equal(web, false);
+  await use("close_session", { task });
+  const calls = await asked();
+  const [[session, body], end] = calls;
+  const { launchId, ...account } = session;
+  assert.deepEqual(account, { userId: "synthetic user", keyGeneration: "synthetic generation" });
+  assert.deepEqual(body, {
+    op: "scan",
+    previous: null,
+    account: { connectionId: "primary", ...account, region: "eu" },
+  });
+  assert.deepEqual(end, ["end", launchId]);
+  assert.equal(calls.length, 2);
 });
