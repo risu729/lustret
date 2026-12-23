@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { ownerBrowsers } from "./browsers.mjs";
 import { containerGuest } from "./container.mjs";
 import { session } from "./session.mjs";
 import { nodeStorage } from "./test-storage.mjs";
@@ -136,17 +137,27 @@ const contains = (directory, value) =>
 
 let at = Date.now();
 let alarm = null;
-const task = session({
-  storage: nodeStorage(new DatabaseSync("/work/task.sqlite")),
-  guest: containerGuest({ container, image, prepare: async () => {} }),
-  slots: { take: async () => true, release: async () => {} },
-  setAlarm: (time) => {
-    alarm = time;
-  },
-  waitUntil: (work) => work,
-  clock: () => at,
-});
-let { next } = task.open({ owner: "fixture", task: "one", authorization: "current" });
+let next;
+const shared = ownerBrowsers(nodeStorage(new DatabaseSync("/work/owner.sqlite")), () => at);
+function open(name) {
+  const opened = session({
+    storage: nodeStorage(new DatabaseSync(`/work/${name}.sqlite`)),
+    guest: containerGuest({ container, image, prepare: async () => {} }),
+    browsers: {
+      take: async (...args) => shared.take(...args),
+      release: async (...args) => shared.release(...args),
+    },
+    setAlarm: (time) => {
+      alarm = time;
+    },
+    waitUntil: (work) => work,
+    clock: () => at,
+  });
+  const scope = { owner: "fixture", task: name, authorization: "current", profile: "shared" };
+  ({ next } = opened.open(scope));
+  return opened;
+}
+let task = open("one");
 
 async function execute(script, tab) {
   const from = performance.now();
@@ -210,9 +221,18 @@ const restored = await execute(
 assert.match(restored.result.text, /^Moss 42/u);
 assert(accepts(relay) && !accepts("/work/first-relay"));
 
+// Closing saves the named profile for another task.
+assert.deepEqual(await task.call("close_session", {}), { closed: true });
+assert(copies === 2 && !container.running);
+task = open("two");
+const second = await execute(
+  `await page.goto("${origin}/done"); return await page.textContent("h1")`,
+);
+assert.match(second.result.text, /^Moss 42/u);
+
 // Losing the relay in a script must not look like an ended operation.
 const lost = next;
-const cut = execute(`await page.waitForTimeout(20_000)`, restored.tabs[0].tab);
+const cut = execute(`await page.waitForTimeout(20_000)`, second.tabs[0].tab);
 await sleep(1000);
 const serve = others().filter((pid) =>
   readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("browse\0serve"),
@@ -224,4 +244,5 @@ assert.deepEqual(await task.call("status", { operation: lost }), { refused: "no_
 assert.deepEqual(await task.call("close_session", {}), { closed: true });
 assert(children.size === 0 && others().length === 0 && alarm !== null);
 site.close();
-console.log("PASS one task ran, was cancelled, saved and restored");
+assert.deepEqual(shared.take("three", "shared"), { snapshot: null });
+console.log("PASS two tasks ran, were cancelled, saved and restored");

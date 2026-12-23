@@ -37,8 +37,10 @@ async function limited(call) {
   }
 }
 
-// The Durable Object of one task with an unnamed profile. It owns an admitted
-// operation until it ends, even if the caller has left.
+// The Durable Object of one task. It owns an admitted operation until it ends,
+// even if the caller has left. A named profile outlives its tasks. The owner's
+// browsers object lends it to one of them from the first script until the next
+// save.
 //
 // guest.start resolves to a browser once Chrome and the relay are ready, and
 // gives it to nobody else. browser.run sends one script exactly once and
@@ -47,15 +49,18 @@ async function limited(call) {
 // resolve with stopped set, only if the script has ended and this browser can
 // still be used. It rejects when that is uncertain. Every one of them lists the
 // open tabs. guest.stop resolves only after a confirmed shutdown, also if no
-// guest was running. setAlarm replaces the one alarm of the object, which calls
+// guest was running. guest.accepts tells whether it can still use a saved copy
+// of a named profile. setAlarm replaces the one alarm of the object, which calls
 // alarm.
-export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Date.now }) {
+export function session({ storage, guest, browsers, setAlarm, waitUntil, clock = Date.now }) {
   const { sql } = storage;
-  // guest is 1 while a guest may run or a slot may be held.
+  // held names the run that the browsers object may count, from before its start
+  // until its guest is confirmed stopped. used is 1 once a browser may have
+  // changed the named profile. copy is its new saved copy.
   sql.exec(`CREATE TABLE IF NOT EXISTS session (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
-    guest INTEGER NOT NULL
+    profile TEXT, held TEXT, used INTEGER NOT NULL, copy TEXT
   )`);
   const coordinator = temporaryTask(storage, clock);
   // The browser of this instance. A new instance cannot take over an old one.
@@ -66,8 +71,8 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   function read() {
     const [row] = sql.exec("SELECT * FROM session").toArray();
     admitIf(row, "no_task");
-    const { owner, task, authorization } = row;
-    return { owner, task, authorization };
+    const { owner, task, authorization, profile } = row;
+    return { owner, task, authorization, profile };
   }
   // End a task whose browser belonged to an earlier instance.
   function current() {
@@ -85,7 +90,7 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
     setAlarm(Math.min(next, due));
   }
 
-  // Take a slot, admit a first script and stop the guest one at a time.
+  // Take a browser, admit a first script and stop the guest one at a time.
   let tail = Promise.resolve();
   function exclusive(action) {
     const result = tail.then(action);
@@ -96,15 +101,15 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   // confirmed. Repeating them is safe.
   const stop = () => limited(() => guest.stop());
   async function stopGuest() {
-    const [row] = sql.exec("SELECT task FROM session WHERE guest = 1").toArray();
+    const [row] = sql.exec("SELECT held, used, copy FROM session WHERE held IS NOT NULL").toArray();
     if (run || !row) return;
     setAlarm(clock() + minute);
     const late = starting;
     await stop();
     // Stop it again when the start has settled, or at the next alarm.
     if (late) return;
-    await limited(() => slots.release(row.task));
-    sql.exec("UPDATE session SET guest = 0");
+    await limited(() => browsers.release(row.held, { used: row.used === 1, snapshot: row.copy }));
+    sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
   }
 
   // Nothing is known about this browser any more, so the task ends with it.
@@ -181,19 +186,23 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
     const digest = await sha256(JSON.stringify(["execute", script, tab ?? null]));
     return exclusive(async () => {
       const scope = current();
+      admitIf(!run?.closing, "no_task");
       // Everything else is a replay or a refusal and needs no browser.
+      let snapshot = null;
       const wanted = coordinator.status(scope).next === operation;
       if (wanted) admitIf(tab === undefined || run?.tabs.has(tab), "no_tab");
       if (wanted && !run) {
         await stopGuest().catch(() => {
           throw new Refusal("profile_unavailable");
         });
-        // Before the slot, so that a crash after this line gives it back.
+        // Before the call, so that a crash after this line gives it back.
         setAlarm(clock() + minute);
-        sql.exec("UPDATE session SET guest = 1");
-        const taken = await limited(() => slots.take(scope.task));
-        if (!taken) sql.exec("UPDATE session SET guest = 0");
-        admitIf(taken, "too_many_browsers");
+        const held = crypto.randomUUID();
+        sql.exec("UPDATE session SET held = ?", held);
+        const taken = await limited(() => browsers.take(held, scope.profile));
+        if (taken.refused) sql.exec("UPDATE session SET held = NULL");
+        admitIf(!taken.refused, taken.refused);
+        ({ snapshot } = taken);
       }
       let admitted;
       try {
@@ -205,8 +214,17 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
       }
       if (!admitted.accepted)
         return { reply: { ...receipt(admitted), tabs: openTabs(), files: [], result: null } };
-      // No wait between admission and this line.
-      if (admitted.launch) run = { lease: new AbortController(), tabs: new Map(), savingAt: null };
+      // No wait between admission and these lines.
+      if (admitted.launch) {
+        run = { lease: new AbortController(), tabs: new Map(), savingAt: null, closing: null };
+        sql.exec("UPDATE session SET used = 1");
+        // The newest copy of a named profile, which another task may have saved.
+        if (scope.profile !== null)
+          admitted.launch =
+            snapshot !== null && guest.accepts(snapshot)
+              ? { kind: "restore", snapshot }
+              : { kind: "fresh" };
+      }
       run.operation = {
         id: operation,
         stopping: new AbortController(),
@@ -226,14 +244,21 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
     try {
       const { revision } = coordinator.status(scope).profile;
       const { browser, lease } = owned;
+      // One turn without a wait writes both records, or neither.
+      function saved(...args) {
+        const state = coordinator.saved(...args);
+        if (scope.profile !== null) sql.exec("UPDATE session SET copy = ?", args[2]);
+        return state;
+      }
       await saveIdle({
-        task: coordinator,
+        task: { ...coordinator, saved },
         scope,
         revision,
         lease: lease.signal,
         browser,
         guest: { snapshot: () => guest.snapshot(), stop },
       });
+      if (owned.closing) coordinator.end(scope);
     } catch {
       // Without a confirmed save the task has ended.
       coordinator.end(scope);
@@ -245,6 +270,27 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   function requestStop(operation) {
     operation.stoppedAt ??= clock();
     operation.stopping.abort();
+  }
+  function save(owned) {
+    owned.savingAt = clock();
+    owned.save = stopIdle(owned, read());
+    waitUntil(owned.save);
+  }
+  // Closing must not lose the logins of a named profile. The alarm still limits
+  // each step.
+  async function closeNamed(owned) {
+    const { operation } = owned;
+    if (operation) {
+      requestStop(operation);
+      schedule();
+      await operation.work;
+    }
+    if (run !== owned) return;
+    if (owned.savingAt === null) {
+      save(owned);
+      schedule();
+    }
+    await owned.save;
   }
 
   const tools = {
@@ -276,6 +322,11 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
     },
     async close_session() {
       const scope = read();
+      if (run && scope.profile !== null) {
+        run.closing ??= closeNamed(run);
+        waitUntil(run.closing);
+        await run.closing;
+      }
       coordinator.end(scope);
       const closed = run;
       run = null;
@@ -287,9 +338,15 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
 
   return {
     open(scope) {
-      const { owner, task, authorization } = scope;
+      const { owner, task, authorization, profile } = scope;
       // A second open fails on the primary key.
-      sql.exec("INSERT INTO session VALUES (1, ?, ?, ?, 0)", owner, task, authorization);
+      sql.exec(
+        "INSERT INTO session VALUES (1, ?, ?, ?, ?, NULL, 0, NULL)",
+        owner,
+        task,
+        authorization,
+        profile,
+      );
       return { task, next: coordinator.open(scope).next };
     },
     // An exception loses its properties between Workers, so return the reason.
@@ -312,8 +369,9 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
         return exclusive(stopGuest);
       }
       const now = clock();
-      const { operation, browser } = run;
+      const { operation, browser, closing } = run;
       browser?.hold();
+      if (closing) waitUntil(closing);
       if (operation) {
         const age = now - operation.startedAt;
         if (age >= operationLimit) requestStop(operation);
@@ -328,10 +386,8 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
         waitUntil(run.save);
         if (now - run.savingAt >= saveLimit) run.lease.abort();
       } else if (now >= run.idleAt) {
-        run.savingAt = now;
         // An alarm that waited for the save could not end it.
-        run.save = stopIdle(run, read());
-        waitUntil(run.save);
+        save(run);
       }
       schedule();
     },

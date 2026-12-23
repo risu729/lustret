@@ -38,7 +38,7 @@ const tools = {
   },
   close_session: {
     description:
-      "End a task and its browser. A profile without a name is deleted. Its completed files stay available for 24 hours.",
+      "End a task and its browser. A profile without a name is deleted. A named one is saved first, which also stops a running operation. Its completed files stay available for 24 hours.",
     annotations: { ...destroy, idempotentHint: true, openWorldHint: false },
   },
   create_upload: {

@@ -3,13 +3,18 @@ import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import * as v from "valibot";
 import { outputs, parseReply } from "../mcp/tools.mjs";
+import { ownerBrowsers } from "./browsers.mjs";
 import { session } from "./session.mjs";
-import { slots } from "./slots.mjs";
 import { sqlite } from "./test-storage.mjs";
 
 const minute = 60_000;
 const day = 86_400_000;
-const scope = { owner: "synthetic", task: crypto.randomUUID(), authorization: "current" };
+const scope = {
+  owner: "synthetic",
+  task: crypto.randomUUID(),
+  authorization: "current",
+  profile: null,
+};
 const page = (id, title = "Synthetic") => ({ id, title });
 const outcome = (extra = {}) => ({
   failed: false,
@@ -22,12 +27,12 @@ const outcome = (extra = {}) => ({
 });
 
 // Only the guest is synthetic. run answers each script. It can wait.
-function setup(t, { run = () => outcome(), ...faults } = {}) {
+function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {}) {
   const db = sqlite(t);
-  const pool = slots(sqlite(t).open());
+  const shared = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
   const log = [];
   const pending = [];
-  const state = { at: 100, alarm: null, log, pending, pool, faults, db };
+  const state = { at: 100, alarm: null, log, pending, pool: shared, faults, db };
   function browser(lease) {
     const exit = Promise.withResolvers();
     lease.addEventListener("abort", () => exit.resolve(), { once: true });
@@ -50,6 +55,7 @@ function setup(t, { run = () => outcome(), ...faults } = {}) {
     };
   }
   const guest = {
+    accepts: (snapshot) => snapshot !== "outdated",
     async start({ launch, lease }) {
       log.push(["start", launch]);
       await faults.start?.(lease);
@@ -69,7 +75,10 @@ function setup(t, { run = () => outcome(), ...faults } = {}) {
     state.task = session({
       storage: db.open(),
       guest,
-      slots: { take: async (id) => pool.take(id), release: async (id) => pool.release(id) },
+      browsers: {
+        take: async (...args) => shared.take(...args),
+        release: async (...args) => shared.release(...args),
+      },
       setAlarm: (at) => {
         state.alarm = at;
       },
@@ -102,15 +111,28 @@ function setup(t, { run = () => outcome(), ...faults } = {}) {
     await state.reached(name);
   };
   state.reopen();
-  const opened = state.task.open(scope);
+  const opened = state.task.open({ ...scope, profile });
   v.parse(outputs.open_session, opened);
   state.first = opened.next;
   return state;
 }
 
-const others = ["1", "2", "3", "4", "5"];
-// Whether every slot is free. It takes them all.
-const free = ({ pool }) => others.every((other) => pool.take(other));
+const unused = { used: false, snapshot: null };
+// Take every browser that is left.
+function occupy({ pool }) {
+  const runs = [];
+  for (;;) {
+    const run = crypto.randomUUID();
+    if (pool.take(run, null).refused) return runs;
+    runs.push(run);
+  }
+}
+const vacate = ({ pool }, runs) => runs.forEach((run) => pool.release(run, unused));
+function free(state) {
+  const runs = occupy(state);
+  vacate(state, runs);
+  return runs.length === 5;
+}
 
 // Resolve to the value once the signal is aborted.
 const aborted = (signal, value) =>
@@ -163,7 +185,7 @@ test("a task that was never opened refuses every call", async (t) => {
   const empty = session({
     storage: sqlite(t).open(),
     guest: {},
-    slots: {},
+    browsers: {},
     setAlarm: assert.fail,
     waitUntil: assert.fail,
   });
@@ -225,17 +247,17 @@ test("three minutes without use save the profile for the same task", async (t) =
   const idle = await state.call("status");
   assert.deepEqual([idle.browser, idle.next, idle.tabs], ["stopped", next, []]);
   assert.deepEqual(state.names().slice(-4), ["close", "snapshot", "stop", "stop"]);
-  assert(free(state));
+  const runs = occupy(state);
+  assert.equal(runs.length, 5);
 
   // Another five browsers run now. A refusal keeps the saved profile.
   assert.deepEqual(await state.execute(next), { refused: "too_many_browsers" });
-  others.forEach((other) => state.pool.release(other));
+  vacate(state, runs);
   // A refused operation gives the slot back at once.
   assert.deepEqual(await state.execute(next, { repeats: state.first }), {
     refused: "nothing_to_repeat",
   });
   assert(free(state));
-  state.pool.release("1");
   state.reopen();
   const resumed = await state.execute(next);
   assert.equal(resumed.operation.phase, "completed");
@@ -387,7 +409,7 @@ test("an unconfirmed stop keeps the slot and the saved profile", async (t) => {
   await state.until(100 + 3 * minute);
   works = false;
   assert.deepEqual(await state.execute(next), { refused: "profile_unavailable" });
-  assert(!free(state));
+  assert.equal(occupy(state).length, 4);
   works = true;
   state.pool.release = release;
   await state.until(state.at + minute);
@@ -404,7 +426,6 @@ test("a late start is stopped again before its slot is free", async (t) => {
   held.resolve();
   assert.deepEqual(await running, { refused: "no_task" });
   assert.deepEqual(state.names(), ["start", "stop", "stop"]);
-  others.forEach((other) => state.pool.release(other));
   assert(free(state));
 });
 
@@ -458,4 +479,192 @@ test("a shutdown that never answers does not block later calls", async (t) => {
   assert.deepEqual(await state.call("status"), { refused: "no_task" });
   assert(!free(state));
   assert.equal(state.alarm, state.at + minute);
+});
+
+const work = (extra) => ({ profile: "work", ...extra });
+const started = ({ log }) => log.filter(([name]) => name === "start").map(([, launch]) => launch);
+
+test("closing saves a named profile for the next task", async (t) => {
+  const one = setup(t, work());
+  await one.execute(one.first);
+  const two = setup(t, work({ pool: one.pool }));
+  assert.deepEqual(await two.execute(two.first), { refused: "profile_in_use" });
+  assert.deepEqual(await one.call("close_session"), { closed: true });
+  assert.deepEqual(await one.call("status"), { refused: "no_task" });
+  assert.deepEqual(one.names().slice(-4), ["close", "snapshot", "stop", "stop"]);
+  // The refused operation is still unused.
+  assert.equal((await two.execute(two.first)).operation.phase, "completed");
+  assert.deepEqual(started(two), [{ kind: "restore", snapshot: "private-handle" }]);
+});
+
+test("an idle task lends its named profile and gets the newest copy back", async (t) => {
+  const one = setup(t, work());
+  const { next } = await one.execute(one.first);
+  await one.until(100 + 3 * minute);
+  const two = setup(t, work({ pool: one.pool, snapshot: () => "newer" }));
+  await two.execute(two.first);
+  assert.deepEqual(await one.execute(next), { refused: "profile_in_use" });
+  await two.call("close_session");
+  assert.equal((await one.execute(next)).operation.phase, "completed");
+  assert.deepEqual(started(one), [{ kind: "fresh" }, { kind: "restore", snapshot: "newer" }]);
+});
+
+test("a refused operation gives a named copy back unused", async (t) => {
+  const state = setup(t, work());
+  const { next } = await state.execute(state.first);
+  await state.until(100 + 3 * minute);
+  assert.deepEqual(await state.execute(next, { repeats: state.first }), {
+    refused: "nothing_to_repeat",
+  });
+  await state.execute(next);
+  assert.deepEqual(started(state).at(-1), { kind: "restore", snapshot: "private-handle" });
+});
+
+test("a copy from an earlier image starts a fresh named profile", async (t) => {
+  const state = setup(t, work({ snapshot: () => "outdated" }));
+  const { next } = await state.execute(state.first);
+  await state.until(100 + 3 * minute);
+  assert.equal((await state.execute(next)).operation.phase, "completed");
+  assert.deepEqual(started(state).at(-1), { kind: "fresh" });
+});
+
+test("an alarm is set before a browser is taken", async (t) => {
+  const state = setup(t);
+  const held = gate();
+  const taken = gate();
+  state.pool.take = () => {
+    taken.resolve();
+    return held.promise;
+  };
+  const running = state.execute(state.first);
+  await taken.promise;
+  assert.equal(state.alarm, state.at + minute);
+  held.resolve({ refused: "too_many_browsers" });
+  assert.deepEqual(await running, { refused: "too_many_browsers" });
+});
+
+test("a closing task has ended before its profile is free", async (t) => {
+  const state = setup(t, work());
+  const { next } = await state.execute(state.first);
+  const { release } = state.pool;
+  let status;
+  state.pool.release = (...args) => {
+    status = state.call("status", { operation: next });
+    release(...args);
+  };
+  await state.call("close_session");
+  assert.deepEqual(await status, { refused: "no_task" });
+});
+
+test("a lost reply about a named profile keeps its copy", async (t) => {
+  const state = setup(t, work());
+  const { next } = await state.execute(state.first);
+  await state.until(100 + 3 * minute);
+  const { take } = state.pool;
+  state.pool.take = (...args) => {
+    take(...args);
+    throw new Error("synthetic");
+  };
+  await assert.rejects(state.execute(next));
+  state.pool.take = take;
+  state.reopen();
+  await state.until(state.at + minute);
+  assert.equal((await state.execute(next)).operation.phase, "completed");
+  assert.deepEqual(started(state).at(-1), { kind: "restore", snapshot: "private-handle" });
+});
+
+test("a lost reply never brings an earlier copy back", async (t) => {
+  const one = setup(t, work());
+  const { next } = await one.execute(one.first);
+  await one.until(100 + 3 * minute);
+  const two = setup(t, work({ pool: one.pool, snapshot: () => "newer" }));
+  await two.execute(two.first);
+  await two.call("close_session");
+  const { take } = one.pool;
+  one.pool.take = (...args) => {
+    take(...args);
+    throw new Error("synthetic");
+  };
+  await assert.rejects(one.execute(next));
+  one.pool.take = take;
+  await one.execute(next);
+  assert.deepEqual(started(one).at(-1), { kind: "restore", snapshot: "newer" });
+});
+
+test("a task that is closing admits nothing", async (t) => {
+  const held = gate();
+  const state = setup(t, work({ run: () => held.promise }));
+  const running = state.execute(state.first);
+  await state.reached("run");
+  const closing = state.call("close_session");
+  assert.deepEqual(await state.execute(crypto.randomUUID()), { refused: "no_task" });
+  held.resolve(outcome());
+  const { next } = await running;
+  assert.deepEqual(await state.execute(next), { refused: "no_task" });
+  await closing;
+  assert.equal(started(state).length, 1);
+});
+
+test("closing during a script stops it and still saves a named profile", async (t) => {
+  const state = setup(
+    t,
+    work({ run: (_input, signal) => aborted(signal, { stopped: true, tabs: [] }) }),
+  );
+  const running = state.execute(state.first);
+  await state.reached("run");
+  const closing = state.call("close_session");
+  const again = state.call("close_session");
+  assert.equal((await running).operation.phase, "unknown");
+  assert.deepEqual([await closing, await again], [{ closed: true }, { closed: true }]);
+  assert.equal(state.names().filter((name) => name === "snapshot").length, 1);
+  assert.deepEqual(state.pool.take("1", "work"), { snapshot: "private-handle" });
+});
+
+test("closing during the start waits and saves a named profile", async (t) => {
+  const held = gate();
+  const state = setup(t, work({ start: () => held.promise }));
+  const running = state.execute(state.first);
+  await state.reached("start");
+  const closing = state.call("close_session");
+  held.resolve();
+  assert.deepEqual(await closing, { closed: true });
+  assert.equal((await running).operation.phase, "cancelled");
+  assert.deepEqual(state.pool.take("1", "work"), { snapshot: "private-handle" });
+});
+
+test("closing gives up on a script that does not stop", async (t) => {
+  const state = setup(t, work({ run: never }));
+  const running = state.execute(state.first);
+  await state.reached("run");
+  const closing = state.call("close_session");
+  await turn();
+  await state.until(100 + 0.5 * minute);
+  assert.deepEqual(await closing, { closed: true });
+  assert.deepEqual(await running, { refused: "no_task" });
+  assert(!state.names().includes("snapshot"));
+  assert.deepEqual(state.pool.take("1", "work"), { snapshot: null });
+});
+
+test("a copy reaches the named profile even if the first try fails", async (t) => {
+  const state = setup(t, work());
+  await state.execute(state.first);
+  const { release } = state.pool;
+  state.pool.release = failed;
+  await state.until(100 + 3 * minute);
+  assert.deepEqual(state.pool.take("1", "work"), { refused: "profile_in_use" });
+  state.pool.release = release;
+  state.reopen();
+  await state.until(state.at + minute);
+  assert.deepEqual(state.pool.take("1", "work"), { snapshot: "private-handle" });
+});
+
+test("a crash keeps no copy of a named profile", async (t) => {
+  const state = setup(t, work());
+  const { next } = await state.execute(state.first);
+  await state.until(100 + 3 * minute);
+  await state.execute(next);
+  state.crash();
+  await turn();
+  await turn();
+  assert.deepEqual(state.pool.take("1", "work"), { snapshot: null });
 });

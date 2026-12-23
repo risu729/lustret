@@ -98,7 +98,7 @@ ensure exclusive ownership before launch.
    ID. The [browser controller](../runtime/browser-run.mjs) enforces this.
    Lost input before the command triggers an attempted close and a failure.
    A signal, timeout or abnormal exit cannot authorize saving. Discard the
-   guest on failure and keep its [lease](../runtime/named.mjs) until
+   guest on failure and keep its [named profile](../runtime/browsers.mjs) until
    shutdown is confirmed. Successful Chrome exit alone says nothing about
    remaining guest processes, mounts or the contents of a snapshot.
 

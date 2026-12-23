@@ -5,7 +5,7 @@ Run the [task session](../../../../runtime/session.mjs), the
 [browser controller](../../../../runtime/browser-run.mjs), the
 [container adapter](../../../../runtime/container.mjs) and the
 [guest supervisor](../../../../guest/supervisor/) with real Chrome and browse.
-The clock, the slots and the Container API are simulated.
+The clock and the Container API are simulated.
 
 Follow the [input setup](../delivery/README.md#prepare-the-inputs). Use an
 unprivileged user on Linux amd64 with nested user namespaces, bubblewrap,
@@ -30,7 +30,8 @@ key and builds the supervisor offline, as the image does.
    contain the relay's token. An old tab handle is refused. The next script
    finds the page's marker in the restored profile, after a new pairing. The new
    relay refuses the old token.
-5. Kill the relay during a script. The task must end without reporting the
-   operation as completed. No process may remain.
+5. Close the task. Another task finds the marker in the same named profile.
+6. Kill the relay during a script. The task must end without reporting the
+   operation as completed. No process and no copy of the profile may remain.
 
 See the [results and limitations](../../runtime.md#running-a-whole-task).

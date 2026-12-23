@@ -16,13 +16,14 @@ export function containerGuest({ container, image, instance, prepare }) {
   // A copy contains the image it was made from. Remember which one, so that no
   // restore brings an outdated Chrome back after an update.
   const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
+  const accepts = (snapshot) => snapshot.split(" ")[1] === digest;
   function source({ kind, snapshot }) {
     if (kind !== "restore") return { image };
-    const [id, made] = snapshot.split(" ");
-    if (made !== digest) throw new Error("Outdated copy");
-    return { containerSnapshot: { id } };
+    if (!accepts(snapshot)) throw new Error("Outdated copy");
+    return { containerSnapshot: { id: snapshot.split(" ")[0] } };
   }
   return {
+    accepts,
     async start({ launch, lease, waitUntil }) {
       lease.throwIfAborted();
       // This throws if an earlier container still runs. Nothing waits before it,

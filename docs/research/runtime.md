@@ -201,9 +201,11 @@ below are from one of them.
 | Three simulated minutes without use | Clean exit, no process left, copy of the profile without the relay's token |
 | First script after the restore | 0.9 s, the page's localStorage marker survived |
 
-Every run used loopback pages and one machine. It replaced Container exec with
-child processes, so it did not check the role, the real limits of a Container or
-its snapshots.
+A later version of the trial also passed a named profile to a second task
+through the [container adapter](../../runtime/container.mjs). Three of three
+runs passed. Every run used loopback pages and one machine. It replaced
+Container exec with child processes, so it did not check the role, the real
+limits of a Container or its snapshots.
 
 Browse 0.5.1 answered some functions inside `execute` with "This tool runs only
 inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It

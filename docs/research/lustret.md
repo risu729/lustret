@@ -163,11 +163,11 @@ that `status` can tell after a lost reply. It names the reason of every refusal.
 
 ### One Durable Object per task
 
-The [session](../../runtime/session.mjs) is the object of one task with an
-unnamed profile. It implements `open_session`, `execute`, `status`, `cancel` and
-`close_session` against an interface for the guest. The
+The [session](../../runtime/session.mjs) is the object of one task. It
+implements `open_session`, `execute`, `status`, `cancel` and `close_session`
+against an interface for the guest. The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
-browse. Named profiles, files, the site reset and the Worker are missing. The
+browse. Files, the site reset and the Worker are missing. The
 [container adapter](../../runtime/container.mjs) starts, saves and stops the
 object's Container through
 [Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
@@ -175,9 +175,10 @@ Only synthetic Containers have run it.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
-- The first script takes one of five [slots](../../runtime/slots.mjs) before the
-  operation is admitted. A refusal leaves the operation ID and a saved profile
-  unused. The slot returns only after a confirmed shutdown.
+- The first script takes one of [five browsers](../../runtime/browsers.mjs) and
+  its named profile before the operation is admitted. A refusal leaves the
+  operation ID and a saved profile unused. Both return only after a confirmed
+  shutdown.
 - `cancel` waits for the guest. A confirmed stop keeps the browser and marks the
   operation unknown. The reply lists the open tabs, so that the agent can check
   the page. Without a confirmed stop within 30 seconds the task ends, because
@@ -191,9 +192,9 @@ Only synthetic Containers have run it.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
-  After an image update a restore fails and the task ends, so that no task keeps
-  an outdated Chrome. The owner accepted the same for
-  [named profiles](#named-profiles).
+  After an image update a task with an unnamed profile ends at its next script,
+  so that no task keeps an outdated Chrome. A
+  [named profile](#named-profiles) starts fresh.
 - A confirmed shutdown means that Cloudflare no longer reports the Container as
   running. A trial must check how that behaves when the connection to the
   Container fails.
@@ -206,8 +207,6 @@ Only synthetic Containers have run it.
   without a tab gets a new one. `personNeeded` stays false until managed Pateat
   can report it. A script cannot
   [close a tab or call `handoff()`](runtime.md#running-a-whole-task).
-- Canceling the first operation after a restore ends the task, as an
-  [interrupted restore](#unnamed-profiles) does.
 
 The [click timeouts](runtime.md#clicks-that-never-ended) seen with `execute`
 disappeared without paced input. Always include a short text result. Recheck the
@@ -357,22 +356,20 @@ settings or a network. Keep tabs, files and operation receipts task-local.
 The first version permits one task at a time. See
 [concurrent use](https://github.com/risu729/lustret/issues/12) for later work.
 
-The private [SQLite lease](../../runtime/named.mjs) uses a separate
-namespace keyed by the verified owner and canonical profile ID. Acquire
-with the observed idle revision. A successful acquisition returns a new
-run number and consumes the previous restore pointer in one transaction.
-A different image or profile compatibility key starts a fresh generation
-under the same name. A lost reply cannot replay a restore.
+One private [Durable Object per owner](../../runtime/browsers.mjs) counts the
+running browsers and holds the saved copy of every named profile. The first
+script of a task borrows the profile under a new random ID. The profile returns
+only after the guest is confirmed stopped. If a browser had started, its new
+copy replaces the earlier one, also if there is none. A crash after a logout
+therefore cannot bring the earlier login back. A timeout alone never returns a
+profile. A repeated or late message cannot affect a later run. A copy from
+another image, or one that Cloudflare may already have deleted, starts a fresh
+profile under the same name.
 
-Keep the original task, authorization, run and pending transition revision
-outside the guest. Check them after each external call. Never attach the
-latest revision to a delayed callback. Only allow browser commands during
-the active phase. Drain outstanding work and verify Chrome's clean exit
-before saving. A verified save remains private until the controller confirms
-shutdown of that run. On uncertain shutdown or profile invalidation, discard
-any pending save and quarantine the run until shutdown can be verified.
-Only the trusted controller can perform teardown with the original scope
-after task access ends. A task timeout alone cannot release the profile.
+An idle save returns the profile as well. The task keeps its ID and borrows the
+newest copy again for its next script. Another task can use the profile in
+between. `close_session` stops a running script, saves the profile and then ends
+the task. Without a confirmed stop within 30 seconds nothing is saved.
 
 The owner accepted two consequences on 2026-12-23. After a crash the
 previous saved copy stays unused, so sites may need a new login. After an
@@ -382,23 +379,15 @@ each image update for the first version.
 [Keeping logins across image updates](https://github.com/risu729/lustret/issues/22)
 is later work.
 
-Persist an authoritative revocation independently of these callbacks.
-If a save or stop won the race, an invalidation with the old revision
-fails. Keep restores and traffic disabled until the controller reconciles
-the affected run, checks the latest authorization and invalidates any
-remaining copy. A rejected callback cannot establish that this was done.
+Files that a script leaves in `/tmp` are part of a snapshot. Remove them before
+a save, because another task must not see them. This is missing. So is a way to
+invalidate a saved copy after a revocation.
 
-On 2026-12-21 UTC a loopback trial with Node 26.15.1, Miniflare
-5.20261216.0 and workerd 1.20261216.1 used SQLite-backed Durable Objects.
-One of 32 synthetic tasks acquired the profile. After clean release, one
-of the other 31 received the compatible handle. During each occupied
-phase all 32 competing acquisitions failed. Five runtime restarts covered
-pending save, idle, interrupted launch and quarantine. Late callbacks
-failed and invalidation before release removed the saved handle. A
-different compatibility key returned a fresh launch. The
-[offline tests](../../runtime/named.test.mjs)
-exercise the same transitions on disk. The trial simulated lifecycle events.
-It did not start Containers, stop a real guest or create provider snapshots.
+The [session trial](runtime.md#running-a-whole-task) passed one named profile
+from one task to another. An earlier loopback trial on 2026-12-21 UTC used
+SQLite-backed Durable Objects in workerd 1.20261216.1. One of 32 competing tasks
+got the profile and the others got it only after a clean return. That trial used
+an earlier lease with more steps. No trial has used real Containers.
 
 ### Unnamed profiles
 
@@ -451,7 +440,7 @@ already knows the next ID. The runtime must verify that the guest is ready
 before committing dispatch. A disconnect leaves the task busy. The
 runtime can report an interruption only after it has disabled the old
 controller and confirmed that the same guest can be used safely. Otherwise
-end the task. An interrupted restore permanently closes the task. Expiry
+end the task. A new controller closes a task that was restoring. Expiry
 and explicit closure retire the next operation ID and clear the pointer
 together. The [tests](../../runtime/temporary-task.test.mjs) simulate
 storage failures during both admission and dispatch.
