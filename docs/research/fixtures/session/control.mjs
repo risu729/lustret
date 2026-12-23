@@ -95,7 +95,14 @@ const container = {
     return { id: copy };
   },
   async destroy() {
-    for (const pid of others()) process.kill(pid, "SIGKILL");
+    for (const pid of others()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (error) {
+        // It ended by itself after the listing.
+        assert.equal(error.code, "ESRCH");
+      }
+    }
     await until(() => children.size === 0 && others().length === 0);
     rmSync(relay, { recursive: true, force: true });
     container.running = false;
