@@ -176,16 +176,18 @@ reset and the Worker around it are missing.
   operation is admitted. A refusal leaves the operation ID and a saved profile
   unused. The slot returns only after a confirmed shutdown.
 - `cancel` waits for the guest. A confirmed stop keeps the browser and marks the
-  operation unknown. Without one the task ends, because nobody knows what the
-  browser still does. Losing the browser at any other time also ends the task.
-  The guest is stopped in both cases and an alarm repeats a failed stop.
+  operation unknown. The reply lists the open tabs, so that the agent can check
+  the page. Without a confirmed stop within 30 seconds the task ends, because
+  nobody knows what the browser still does. Losing the browser at any other time
+  also ends the task. The guest is stopped in both cases and an alarm repeats a
+  failed stop.
 - The idle time starts at the end of a script. `keepOpenMinutes` applies until
   the next one.
 - Tab handles are random and die with the browser. Chrome can reuse its own tab
   numbers after a restart.
-- A start may take one to two minutes. A script is stopped after ten minutes and
-  loses its browser a minute later if it did not stop. Both limits are proposals
-  to bound the cost.
+- A start may take two minutes, a script ten and a save five. A script is then
+  stopped as with `cancel`. The other two end the task. All limits here are
+  proposals to bound the cost.
 - Canceling the first operation after a restore ends the task, as an
   [interrupted restore](#unnamed-profiles) does.
 

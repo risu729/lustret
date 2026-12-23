@@ -5,10 +5,15 @@ import { temporaryTask } from "./temporary-task.mjs";
 const minute = 60_000;
 // The owner chose three minutes without use. A call can ask for up to 30.
 const idleMinutes = 3;
-// Checked once a minute. A start or a script that never ends would keep a
-// paid browser open.
-const startLimit = minute;
+// The alarm checks these. A step that never ends would keep a paid browser
+// open.
+const startLimit = 2 * minute;
 const operationLimit = 10 * minute;
+const saveLimit = 5 * minute;
+// How long a script may take to stop when asked.
+const stopLimit = minute / 2;
+// For one call that stops the guest or changes a slot.
+const callLimit = minute / 2;
 const listLimit = 100;
 
 const ignore = () => {};
@@ -22,15 +27,28 @@ function receipt({ operation, next, firstUnknown }) {
   return { operation, next, firstUnknown };
 }
 
+async function limited(call) {
+  const late = Promise.withResolvers();
+  const timer = setTimeout(() => late.reject(new Error("Late reply")), callLimit);
+  try {
+    return await Promise.race([call(), late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // The Durable Object of one task with an unnamed profile. It owns an admitted
 // operation until it ends, even if the caller has left.
 //
 // guest.start resolves to a browser once Chrome and the relay are ready, and
-// gives it to nobody else. browser.run sends one script exactly once. It
-// resolves to null only if the script was stopped on request and this browser
-// can still be used. It rejects when that is uncertain. guest.stop resolves
-// only after a confirmed shutdown, also if no guest was running. setAlarm
-// replaces the one alarm of the object, which calls alarm.
+// gives it to nobody else. browser.run sends one script exactly once and
+// resolves to an outcome within the limits of the public contract. A script
+// whose tab has closed is an outcome with failed set. After signal it can
+// resolve with stopped set, only if the script has ended and this browser can
+// still be used. It rejects when that is uncertain. Every one of them lists the
+// open tabs. guest.stop resolves only after a confirmed shutdown, also if no
+// guest was running. setAlarm replaces the one alarm of the object, which calls
+// alarm.
 export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Date.now }) {
   const { sql } = storage;
   // guest is 1 while a guest may run or a slot may be held.
@@ -42,6 +60,8 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   const coordinator = temporaryTask(storage, clock);
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
+  // A start that has not settled can still bring a container up.
+  let starting = false;
 
   function read() {
     const [row] = sql.exec("SELECT * FROM session").toArray();
@@ -58,10 +78,14 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   function schedule() {
     if (!run) return;
     const next = clock() + minute;
-    setAlarm(run.operation ? next : Math.min(next, run.idleAt));
+    let due = run.idleAt;
+    if (run.savingAt !== null) due = next;
+    else if (run.operation)
+      due = run.browser ? (run.operation.stoppedAt ?? next) + stopLimit : next;
+    setAlarm(Math.min(next, due));
   }
 
-  // Starting and stopping the guest never overlap.
+  // Take a slot, admit a first script and stop the guest one at a time.
   let tail = Promise.resolve();
   function exclusive(action) {
     const result = tail.then(action);
@@ -70,12 +94,16 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   }
   // The guest stays recorded, and an alarm stays set, until both steps are
   // confirmed. Repeating them is safe.
+  const stop = () => limited(() => guest.stop());
   async function stopGuest() {
     const [row] = sql.exec("SELECT task FROM session WHERE guest = 1").toArray();
     if (run || !row) return;
     setAlarm(clock() + minute);
-    await guest.stop();
-    await slots.release(row.task);
+    const late = starting;
+    await stop();
+    // Stop it again when the start has settled, or at the next alarm.
+    if (late) return;
+    await limited(() => slots.release(row.task));
     sql.exec("UPDATE session SET guest = 0");
   }
 
@@ -118,7 +146,8 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   }
 
   async function perform(owned, scope, { launch, profile }, input, idleLimit) {
-    const { id, stop } = owned.operation;
+    const { id, stopping } = owned.operation;
+    const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
     function finish(state, result) {
       owned.operation = null;
@@ -127,21 +156,32 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
       return { ...receipt(state), tabs: openTabs(), files: [], result };
     }
     if (launch) {
-      const browser = await guest.start({ launch, lease: owned.lease.signal, waitUntil });
-      owned.browser = browser;
-      waitUntil(browser.ended.then(() => run === owned && !owned.saving && abandon(owned)));
+      starting = true;
+      try {
+        owned.browser = await guest.start({ launch, lease, waitUntil });
+      } finally {
+        starting = false;
+      }
+      const lost = () => run === owned && owned.savingAt === null && abandon(owned);
+      waitUntil(owned.browser.ended.then(lost));
     }
     // Nothing was sent, so this cancels the operation. A restored profile is
     // not ready before its first operation, so there it also ends the task.
-    if (stop.signal.aborted)
+    if (stopping.signal.aborted)
       return finish(coordinator.interrupted(scope, id, profile.revision), null);
     const { revision } = coordinator.dispatch(scope, id, profile.revision).profile;
-    const outcome = await owned.browser.run(input, stop.signal);
-    if (run !== owned) throw new Error("Ended task");
-    if (!outcome) return finish(coordinator.interrupted(scope, id, revision), null);
-    const { failed, personNeeded, tabs } = outcome;
+    const gone = Promise.withResolvers();
+    const leave = () => gone.reject(new Error("Lost browser"));
+    lease.addEventListener("abort", leave, { once: true });
+    const work = owned.browser.run(input, stopping.signal);
+    const outcome = await Promise.race([gone.promise, work]).finally(() =>
+      lease.removeEventListener("abort", leave),
+    );
+    lease.throwIfAborted();
+    label(outcome.tabs);
+    if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
+    const { failed, personNeeded } = outcome;
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
-    label(tabs);
     return finish(ended, render(outcome));
   }
 
@@ -169,7 +209,7 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
         // Before the slot, so that a crash after this line gives it back.
         setAlarm(clock() + minute);
         sql.exec("UPDATE session SET guest = 1");
-        const taken = await slots.take(scope.task);
+        const taken = await limited(() => slots.take(scope.task));
         if (!taken) sql.exec("UPDATE session SET guest = 0");
         admitIf(taken, "too_many_browsers");
       }
@@ -184,8 +224,13 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
       if (!admitted.accepted)
         return { reply: { ...receipt(admitted), tabs: openTabs(), files: [], result: null } };
       // No wait between admission and this line.
-      if (admitted.launch) run = { lease: new AbortController(), tabs: new Map(), saving: false };
-      run.operation = { id: operation, stop: new AbortController(), startedAt: clock() };
+      if (admitted.launch) run = { lease: new AbortController(), tabs: new Map(), savingAt: null };
+      run.operation = {
+        id: operation,
+        stopping: new AbortController(),
+        startedAt: clock(),
+        stoppedAt: null,
+      };
       const input = { script, tab: run.tabs.get(tab)?.id ?? null };
       const work = own(run, scope, admitted, input, (keepOpenMinutes ?? idleMinutes) * minute);
       run.operation.work = work.catch(ignore);
@@ -196,17 +241,28 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
   }
 
   async function stopIdle(owned, scope) {
-    owned.saving = true;
     try {
       const { revision } = coordinator.status(scope).profile;
       const { browser, lease } = owned;
-      await saveIdle({ task: coordinator, scope, revision, lease: lease.signal, browser, guest });
+      await saveIdle({
+        task: coordinator,
+        scope,
+        revision,
+        lease: lease.signal,
+        browser,
+        guest: { snapshot: () => guest.snapshot(), stop },
+      });
     } catch {
       // Without a confirmed save the task has ended.
       coordinator.end(scope);
     }
     if (run === owned) run = null;
-    await exclusive(stopGuest);
+    // On failure the alarm tries again.
+    await exclusive(stopGuest).catch(ignore);
+  }
+  function requestStop(operation) {
+    operation.stoppedAt ??= clock();
+    operation.stopping.abort();
   }
 
   const tools = {
@@ -217,15 +273,22 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
     status({ operation }) {
       const state = coordinator.status(current(), operation);
       const { phase } = state.profile;
-      const browser = phase === "new" ? "not_started" : run && !run.saving ? "running" : "stopped";
-      return { ...receipt(state), browser, tabs: run?.saving ? [] : openTabs(), files: [] };
+      const browser =
+        phase === "new" ? "not_started" : run && run.savingAt === null ? "running" : "stopped";
+      return {
+        ...receipt(state),
+        browser,
+        tabs: browser === "running" ? openTabs() : [],
+        files: [],
+      };
     },
     async cancel({ operation }) {
       const scope = current();
       coordinator.status(scope, operation);
       const running = run?.operation;
       admitIf(running?.id === operation, "not_running");
-      running.stop.abort();
+      requestStop(running);
+      schedule();
       await running.work;
       return receipt(coordinator.status(scope, operation));
     },
@@ -266,19 +329,29 @@ export function session({ storage, guest, slots, setAlarm, waitUntil, clock = Da
         }
         return exclusive(stopGuest);
       }
-      schedule();
-      run.browser?.hold();
-      const { operation } = run;
+      const now = clock();
+      const { operation, browser } = run;
+      browser?.hold();
       if (operation) {
+        const age = now - operation.startedAt;
+        if (age >= operationLimit) requestStop(operation);
         // Each call is new pending work with its own time limit.
         waitUntil(operation.work);
-        const age = clock() - operation.startedAt;
-        if (age >= operationLimit) operation.stop.abort();
-        // It did not start, or it did not stop when asked.
-        if (age >= (run.browser ? operationLimit + minute : startLimit)) await abandon(run);
-      } else if (!run.saving && clock() >= run.idleAt) {
-        await stopIdle(run, read());
+        const { stoppedAt } = operation;
+        const late = browser
+          ? stoppedAt !== null && now - stoppedAt >= stopLimit
+          : age >= startLimit;
+        if (late) return abandon(run);
+      } else if (run.savingAt !== null) {
+        waitUntil(run.save);
+        if (now - run.savingAt >= saveLimit) run.lease.abort();
+      } else if (now >= run.idleAt) {
+        run.savingAt = now;
+        // An alarm that waited for the save could not end it.
+        run.save = stopIdle(run, read());
+        waitUntil(run.save);
       }
+      schedule();
     },
   };
 }

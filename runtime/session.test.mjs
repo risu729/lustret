@@ -91,6 +91,8 @@ function setup(t, { run = () => outcome(), ...faults } = {}) {
     if (!due) return;
     state.alarm = null;
     await state.task.alarm();
+    // A save runs on after its alarm.
+    await turn();
     await state.until(end);
   };
   state.names = () => log.map((entry) => (Array.isArray(entry) ? entry[0] : entry));
@@ -115,6 +117,7 @@ const aborted = (signal, value) =>
   new Promise((resolve) => {
     signal.addEventListener("abort", () => resolve(value), { once: true });
   });
+const never = () => new Promise(() => {});
 const failed = () => Promise.reject(new Error("synthetic"));
 
 function gate() {
@@ -283,7 +286,9 @@ test("a call during the save does not reach the browser", async (t) => {
 });
 
 test("cancel tells a confirmed stop from an uncertain one", async (t) => {
-  const state = setup(t, { run: (_input, signal) => aborted(signal, null) });
+  const state = setup(t, {
+    run: (_input, signal) => aborted(signal, { stopped: true, tabs: [page(3)] }),
+  });
   const running = state.execute(state.first, { script: "buy" });
   await state.reached("run");
   assert.deepEqual(await state.call("cancel", { operation: crypto.randomUUID() }), {
@@ -292,7 +297,11 @@ test("cancel tells a confirmed stop from an uncertain one", async (t) => {
   const cancelled = await state.call("cancel", { operation: state.first });
   assert.equal(cancelled.operation.phase, "unknown");
   assert.equal(cancelled.firstUnknown, state.first);
-  assert.deepEqual([(await running).operation.phase, (await running).result], ["unknown", null]);
+  const { operation, result, tabs } = await running;
+  assert.deepEqual([operation.phase, result], ["unknown", null]);
+  // The agent has to look at this tab before it repeats the script.
+  assert.deepEqual((await state.call("status")).tabs, tabs);
+  assert.equal(tabs.length, 1);
   assert.deepEqual(await state.call("cancel", { operation: state.first }), {
     refused: "not_running",
   });
@@ -346,7 +355,7 @@ test("a failed save ends the task", async (t) => {
 });
 
 test("close ends the task during a script and can be repeated", async (t) => {
-  const state = setup(t, { run: () => new Promise(() => {}) });
+  const state = setup(t, { run: never });
   const running = state.execute(state.first);
   await state.reached("run");
   assert.deepEqual(await state.call("close_session"), { closed: true });
@@ -365,7 +374,7 @@ test("close during the wait for a slot starts nothing", async (t) => {
 });
 
 test("a new instance stops the guest of the old one before anything else", async (t) => {
-  const state = setup(t, { run: () => new Promise(() => {}) });
+  const state = setup(t, { run: never });
   void state.execute(state.first);
   await state.reached("run");
   state.reopen();
@@ -386,7 +395,7 @@ test("an unconfirmed stop keeps the slot and the saved profile", async (t) => {
   state.pool.release = () => {
     throw new Error("synthetic");
   };
-  await assert.rejects(state.until(100 + 3 * minute), /synthetic/u);
+  await state.until(100 + 3 * minute);
   works = false;
   assert.deepEqual(await state.execute(next), { refused: "profile_unavailable" });
   assert(!free(state));
@@ -396,20 +405,68 @@ test("an unconfirmed stop keeps the slot and the saved profile", async (t) => {
   assert.equal((await state.execute(next)).operation.phase, "completed");
 });
 
-test("a start that never ends loses its browser", async (t) => {
+test("a late start is stopped again before its slot is free", async (t) => {
+  const held = gate();
+  const state = setup(t, { start: () => held.promise });
+  const running = state.execute(state.first);
+  await state.reached("start");
+  assert.deepEqual(await state.call("close_session"), { closed: true });
+  assert(!free(state));
+  held.resolve();
+  assert.deepEqual(await running, { refused: "no_task" });
+  assert.deepEqual(state.names(), ["start", "stop", "stop"]);
+  others.forEach((other) => state.pool.release(other));
+  assert(free(state));
+});
+
+test("a start that never ends loses its browser after two minutes", async (t) => {
   const state = setup(t, { start: (lease) => aborted(lease).then(failed) });
   const running = state.execute(state.first);
   await state.reached("start");
-  await state.until(state.at + minute);
+  await state.until(state.at + 2 * minute - 1);
+  assert.equal((await state.call("status")).operation.phase, "accepted");
+  await state.until(state.at + 1);
   assert.deepEqual(await running, { refused: "no_task" });
 });
 
-test("a script is stopped after ten minutes", async (t) => {
-  const deaf = setup(t, { run: () => new Promise(() => {}) });
-  const lost = deaf.execute(deaf.first);
-  await deaf.reached("run");
-  await deaf.until(100 + 10 * minute);
-  assert.equal((await deaf.call("status")).operation.phase, "dispatched");
-  await deaf.until(100 + 11 * minute);
+test("a script that does not stop loses its browser after 30 seconds", async (t) => {
+  const limited = setup(t, { run: never });
+  const lost = limited.execute(limited.first);
+  await limited.reached("run");
+  await limited.until(100 + 10 * minute);
+  assert.equal((await limited.call("status")).operation.phase, "dispatched");
+  await limited.until(100 + 10.5 * minute);
   assert.deepEqual(await lost, { refused: "no_task" });
+
+  const cancelled = setup(t, { run: never });
+  void cancelled.execute(cancelled.first);
+  await cancelled.reached("run");
+  const cancelling = cancelled.call("cancel", { operation: cancelled.first });
+  await turn();
+  await cancelled.until(100 + 0.5 * minute);
+  assert.deepEqual(await cancelling, { refused: "no_task" });
+  assert(cancelled.names().includes("stop"));
+});
+
+test("a save that never ends loses the profile after five minutes", async (t) => {
+  const state = setup(t, { snapshot: never });
+  const { next } = await state.execute(state.first);
+  await state.until(100 + 8 * minute - 1);
+  assert.deepEqual(await state.execute(next), { refused: "saving" });
+  await state.until(100 + 8 * minute);
+  assert.deepEqual(await state.execute(next), { refused: "no_task" });
+  assert(free(state));
+});
+
+test("a shutdown that never answers does not block later calls", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const state = setup(t, { stop: never });
+  await state.execute(state.first);
+  const closing = assert.rejects(state.call("close_session"), /Late reply/u);
+  await state.reached("stop");
+  t.mock.timers.tick(minute / 2);
+  await closing;
+  assert.deepEqual(await state.call("status"), { refused: "no_task" });
+  assert(!free(state));
+  assert.equal(state.alarm, state.at + minute);
 });
