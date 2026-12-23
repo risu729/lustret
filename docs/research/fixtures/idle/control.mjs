@@ -20,6 +20,8 @@ import { DatabaseSync } from "node:sqlite";
 import { temporaryTask } from "./temporary-task.mjs";
 import { nodeStorage } from "./test-storage.mjs";
 
+const outcome = { failed: false, personNeeded: false };
+
 assert(process.getuid() !== 0 && process.cwd() === "/work");
 assert(process.env.TRIAL_PARENT_NETWORK);
 assert(process.env.TRIAL_PARENT_PIDS);
@@ -195,13 +197,13 @@ async function begin(t, mark, expected, cut = "") {
     await stop("signal");
     assert.equal(t.status().next, null);
     api.end(scope);
-    assert.throws(() => api.complete(scope, id), denied);
+    assert.throws(() => api.complete(scope, id, outcome), denied);
     rmSync(live, { recursive: true });
     t.checkClosed("unknown");
     return;
   }
   t.time += 1_000;
-  t.next = api.complete(scope, id).next;
+  t.next = api.complete(scope, id, outcome).next;
   assert(t.next);
   return stop;
 }

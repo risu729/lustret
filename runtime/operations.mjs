@@ -1,3 +1,5 @@
+import { admitIf, Refusal } from "./refusal.mjs";
+
 // Private, one SQLite store per authenticated task. The coordinator checks the
 // live owner, task, authorization, lease and guest isolation before each call.
 // Only the coordinator reports dispatch, completion, recovery or reconciliation.
@@ -13,6 +15,16 @@ function scopeValues({ owner, task, authorization }) {
   return values;
 }
 
+// How a completed operation ended is null in every other phase.
+function outcome({ id, phase, failed = null, person_needed: person = null }) {
+  return {
+    id,
+    phase,
+    failed: failed === null ? null : failed === 1,
+    personNeeded: person === null ? null : person === 1,
+  };
+}
+
 export function operations(storage) {
   const { sql } = storage;
   sql.exec(`CREATE TABLE IF NOT EXISTS operation_task (
@@ -23,7 +35,10 @@ export function operations(storage) {
   sql.exec(`CREATE TABLE IF NOT EXISTS operations (
     seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL,
     repeats TEXT, phase TEXT NOT NULL CHECK (phase IN
-      ('accepted','dispatched','completed','cancelled','unknown','reconciled'))
+      ('accepted','dispatched','completed','cancelled','unknown','reconciled')),
+    failed INTEGER, person_needed INTEGER,
+    CHECK ((phase = 'completed') = (failed IS NOT NULL)),
+    CHECK ((phase = 'completed') = (person_needed IS NOT NULL))
   )`);
   sql.exec("CREATE INDEX IF NOT EXISTS by_phase ON operations (phase, seq)");
 
@@ -35,19 +50,19 @@ export function operations(storage) {
       "SELECT next_id FROM operation_task WHERE owner = ? AND task = ? AND authorization = ?",
       ...scopeValues(scope),
     );
-    check(row);
+    admitIf(row, "no_task");
     return row;
   }
   function current(scope, action) {
     return storage.transactionSync(() => {
       const row = task(scope);
-      check(row.next_id !== null);
+      admitIf(row.next_id !== null, "no_task");
       return action(row.next_id);
     });
   }
   function find(id) {
     check(typeof id === "string" && id.length === 36);
-    return first("SELECT id, phase, digest, repeats FROM operations WHERE id = ?", id);
+    return first("SELECT * FROM operations WHERE id = ?", id);
   }
   function busy() {
     return first("SELECT 1 FROM operations WHERE phase IN ('accepted','dispatched') LIMIT 1");
@@ -57,18 +72,25 @@ export function operations(storage) {
       "SELECT id FROM operations WHERE phase = 'unknown' ORDER BY seq LIMIT 1",
     );
     return {
-      operation: row ? { id: row.id, phase: row.phase } : null,
+      operation: row ? outcome(row) : null,
       next: busy() ? null : next,
       firstUnknown: unresolved?.id ?? null,
     };
   }
-  function change(scope, id, transitions) {
+  function change(scope, id, transitions, { failed = null, personNeeded = null } = {}) {
     return current(scope, (next) => {
       const row = find(id);
-      const phase = row && transitions[row.phase];
-      check(phase);
-      sql.exec("UPDATE operations SET phase = ? WHERE id = ?", phase, id);
-      return view(next, { id, phase });
+      admitIf(row, "no_operation");
+      const phase = transitions[row.phase];
+      admitIf(phase, "not_running");
+      const ended = [failed, personNeeded].map((flag) => (flag === null ? null : Number(flag)));
+      sql.exec(
+        "UPDATE operations SET phase = ?, failed = ?, person_needed = ? WHERE id = ?",
+        phase,
+        ...ended,
+        id,
+      );
+      return view(next, find(id));
     });
   }
   // Never infer that a dispatched action did nothing. Even killing Chrome
@@ -89,10 +111,8 @@ export function operations(storage) {
     status(scope, id = undefined) {
       return current(scope, (next) => {
         const row =
-          id === undefined
-            ? first("SELECT id, phase FROM operations ORDER BY seq DESC LIMIT 1")
-            : find(id);
-        check(id === undefined || row);
+          id === undefined ? first("SELECT * FROM operations ORDER BY seq DESC LIMIT 1") : find(id);
+        admitIf(id === undefined || row, "no_operation");
         return view(next, row);
       });
     },
@@ -104,18 +124,19 @@ export function operations(storage) {
       return current(scope, (next) => {
         const prior = find(id);
         if (prior) {
-          check(prior.digest === digest && prior.repeats === repeats);
+          admitIf(prior.digest === digest && prior.repeats === repeats, "stale_operation");
           return { accepted: false, ...view(next, prior) };
         }
-        check(id === next && !busy());
+        admitIf(!busy(), "busy");
+        admitIf(id === next, "stale_operation");
         const unresolved = first(
           "SELECT id FROM operations WHERE phase = 'unknown' AND digest = ? ORDER BY seq DESC LIMIT 1",
           digest,
         );
-        const unknown = unresolved?.id ?? null;
-        // Tell the owner which operation to name. Status shows only the oldest.
-        if (repeats !== unknown)
-          throw Object.assign(new Error("Unavailable operation"), { unknown });
+        // Tell the agent which operation to name. Status shows only the oldest.
+        if (unresolved && repeats !== unresolved.id)
+          throw new Refusal("unknown_outcome", unresolved.id);
+        admitIf(unresolved || repeats === null, "nothing_to_repeat");
         sql.exec(
           "INSERT INTO operations (id, digest, repeats, phase) VALUES (?, ?, ?, 'accepted')",
           id,
@@ -130,7 +151,11 @@ export function operations(storage) {
     // Commit this transition before sending the operation to the guest. Only
     // the successful caller may send it once. Disable transport retries.
     dispatch: (scope, id) => change(scope, id, { accepted: "dispatched" }),
-    complete: (scope, id) => change(scope, id, { dispatched: "completed" }),
+    // Store how it ended with it. The reply that says so can get lost.
+    complete(scope, id, { failed, personNeeded }) {
+      check(typeof failed === "boolean" && typeof personNeeded === "boolean");
+      return change(scope, id, { dispatched: "completed" }, { failed, personNeeded });
+    },
     cancel: (scope, id) => change(scope, id, { accepted: "cancelled", dispatched: "unknown" }),
     // Require independent evidence from the destination, never a client flag.
     reconcile: (scope, id) => change(scope, id, { unknown: "reconciled" }),

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { sqlite } from "./test-storage.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 
+const ended = { failed: false, personNeeded: false };
 const day = 86_400_000;
 const scope = Object.freeze({ owner: "synthetic", task: "one", authorization: "current" });
 const read = "a".repeat(64);
@@ -28,7 +29,7 @@ function setup(t) {
 function idle(task, id) {
   const start = task.admit(scope, id, read);
   const sent = task.dispatch(scope, id, start.profile.revision);
-  const done = task.complete(scope, id);
+  const done = task.complete(scope, id, ended);
   const saving = task.beginIdleStop(scope, sent.profile.revision);
   task.saved(scope, saving, "private-handle");
   return done.next;
@@ -80,10 +81,10 @@ test("the saved pointer is consumed once, even with a known next ID before save"
   assert.throws(() => task.beginIdleStop(scope, rev), denied);
   task.dispatch(scope, id, rev);
   assert.throws(() => task.beginIdleStop(scope, rev), denied);
-  const { next } = task.complete(scope, id);
+  const { next } = task.complete(scope, id, ended);
   const saving = task.beginIdleStop(scope, rev);
   assert.equal(task.status(scope).next, null);
-  assert.throws(() => task.admit(scope, next, submit), denied);
+  assert.throws(() => task.admit(scope, next, submit), { reason: "saving" });
   assert.throws(() => task.saved(scope, rev, "late"), denied);
   task.saved(scope, saving, "private-handle");
   time(100 + day - 1);
@@ -100,7 +101,7 @@ test("the saved pointer is consumed once, even with a known next ID before save"
   assert.equal(dispatched.profile.phase, "active");
   assert.throws(() => restored.dispatch(scope, next, dispatched.profile.revision), denied);
   assert.throws(() => restored.saved(scope, saving, "late"), denied);
-  assert.equal(restored.complete(scope, next).profile.expiresAt, 99 + 2 * day);
+  assert.equal(restored.complete(scope, next, ended).profile.expiresAt, 99 + 2 * day);
 });
 
 test("a missing reply blocks further work until the guest is quiescent", (t) => {
@@ -113,18 +114,22 @@ test("a missing reply blocks further work until the guest is quiescent", (t) => 
   assert.equal(state.operation.phase, "dispatched");
   assert.throws(() => fresh.beginIdleStop(scope, rev), denied);
   assert.throws(() => fresh.interrupted(scope, id, rev + 1), denied);
+  assert.equal(fresh.status(scope).operation.phase, "dispatched");
+  const other = crypto.randomUUID();
+  assert.throws(() => fresh.interrupted(scope, other, rev), { reason: "no_operation" });
   const { next, firstUnknown } = fresh.interrupted(scope, id, rev);
   assert.equal(firstUnknown, id);
   assert.throws(() => fresh.admit(scope, next, submit), {
     message: "Unavailable operation",
-    unknown: id,
+    reason: "unknown_outcome",
+    operation: id,
   });
   const later = fresh.admit(scope, next, submit, id);
   assert.equal(later.accepted, true);
-  assert.throws(() => fresh.interrupted(scope, id, rev), denied);
-  assert.throws(() => fresh.complete(scope, id), denied);
+  assert.throws(() => fresh.interrupted(scope, id, rev), { reason: "not_running" });
+  assert.throws(() => fresh.complete(scope, id, ended), denied);
   fresh.dispatch(scope, next, later.profile.revision);
-  assert.equal(fresh.complete(scope, next).firstUnknown, id);
+  assert.equal(fresh.complete(scope, next, ended).firstUnknown, id);
   assert.equal(fresh.reconcile(scope, id).firstUnknown, null);
 });
 
@@ -160,8 +165,8 @@ for (const action of ["status", "replay", "next", "late save"])
     const after = reopen();
     assert.equal(db.read("SELECT snapshot FROM unnamed_profile")[0].snapshot, null);
     assert.equal(db.read("SELECT next_id FROM operation_task")[0].next_id, null);
-    assert.throws(() => after.status(scope), denied);
-    assert.throws(() => after.admit(scope, next, submit), denied);
+    assert.throws(() => after.status(scope), { reason: "no_task" });
+    assert.throws(() => after.admit(scope, next, submit), { reason: "no_task" });
   });
 
 test("close or revocation wins even before startup or during save", (t) => {
@@ -172,7 +177,7 @@ test("close or revocation wins even before startup or during save", (t) => {
       rev = task.admit(scope, id, read).profile.revision;
       task.dispatch(scope, id, rev);
       if (stage === "saving") {
-        task.complete(scope, id);
+        task.complete(scope, id, ended);
         rev = task.beginIdleStop(scope, rev);
       }
     }
@@ -180,7 +185,7 @@ test("close or revocation wins even before startup or during save", (t) => {
     const other = { ...scope, authorization: "older" };
     const wrong = { ...scope, task: "two" };
     for (const change of [other, wrong, { ...scope, owner: "other" }]) {
-      assert.throws(() => task.status(change), denied);
+      assert.throws(() => task.status(change), { reason: "no_task" });
       assert.throws(() => task.admit(change, id, read), denied);
       assert.throws(() => task.end(change), denied);
       assert.deepEqual(task.status(scope), before);
@@ -191,7 +196,7 @@ test("close or revocation wins even before startup or during save", (t) => {
     const after = reopen();
     after.end(scope);
     assert.throws(() => after.saved(scope, rev, "late"), denied);
-    assert.throws(() => after.complete(scope, id), denied);
+    assert.throws(() => after.complete(scope, id, ended), denied);
     assert.throws(() => after.open(scope), denied);
   }
 });
@@ -213,7 +218,7 @@ for (const phase of ["active", "saving"]) {
     const { id, task, reopen } = setup(t);
     const start = task.admit(scope, id, read);
     const { profile } = task.dispatch(scope, id, start.profile.revision);
-    const { next } = task.complete(scope, id);
+    const { next } = task.complete(scope, id, ended);
     if (phase === "saving") task.beginIdleStop(scope, profile.revision);
     const restarted = reopen();
     assert.equal(restarted.status(scope).profile.phase, phase);

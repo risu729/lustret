@@ -21,7 +21,7 @@ test -x "${node}"
 network=$(readlink /proc/self/ns/net)
 pids=$(readlink /proc/self/ns/pid)
 files=()
-for name in temporary-task operations unnamed test-storage; do
+for name in temporary-task operations refusal unnamed test-storage; do
 	files+=(--ro-bind "${sourceRoot}/runtime/${name}.mjs" "/trial/${name}.mjs")
 done
 exec timeout -k 8s 240s bwrap \

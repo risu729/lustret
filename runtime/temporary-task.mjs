@@ -1,4 +1,5 @@
 import { operations } from "./operations.mjs";
+import { admitIf } from "./refusal.mjs";
 import { unnamedProfile } from "./unnamed.mjs";
 
 // Private coordinator for a single authenticated task. Only the trusted
@@ -35,7 +36,7 @@ export function temporaryTask(storage, clock = Date.now) {
       return action(state);
     });
     // Neither table may roll back an observed expiry or a failed restore.
-    requireTask(result !== ended);
+    admitIf(result !== ended, "no_task");
     return result;
   }
 
@@ -63,6 +64,7 @@ export function temporaryTask(storage, clock = Date.now) {
         } else if (state.phase === "active") {
           profile.use(scope, state.revision);
         } else {
+          admitIf(state.phase !== "saving", "saving");
           requireTask(state.phase === "idle");
           const { snapshot } = profile.resume(scope, state.revision);
           launch = { kind: "restore", snapshot };
@@ -82,16 +84,17 @@ export function temporaryTask(storage, clock = Date.now) {
         return report(profile.status(scope), ledger.dispatch(scope, id));
       });
     },
-    complete(scope, id) {
-      return run(scope, (state) => report(state, ledger.complete(scope, id)));
+    complete(scope, id, outcome) {
+      return run(scope, (state) => report(state, ledger.complete(scope, id, outcome)));
     },
     // A disconnect alone changes nothing. Keep the outstanding operation
     // until the old controller has been fenced and this guest is confirmed
     // quiescent and reusable. On a lost or unverified guest use end instead.
     interrupted(scope, id, revision) {
       return run(scope, (state) => {
-        requireTask(state.revision === revision && ledger.status(scope).operation?.id === id);
+        // Refuses an operation that is not outstanding, so id is the latest.
         const receipt = ledger.cancel(scope, id);
+        requireTask(state.revision === revision);
         if (state.phase === "restoring") return finish(scope);
         return report(state, receipt);
       });
