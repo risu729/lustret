@@ -1,6 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { startBrowser } from "./runtime/browser-run.mjs";
 
+const minute = 60_000;
+
 // The product controller runs unchanged. Only its container is a stand-in.
 // With "loopback" stdin and stdout are one HTTP exchange with a real server.
 function loopback(url) {
@@ -16,8 +18,8 @@ function loopback(url) {
   };
 }
 
-// With "memory" the guest lives in this isolate. No runtime I/O is pending
-// while it waits, so nothing but waitUntil can hold the object.
+// With "memory" the guest lives in this isolate. No connection is open while
+// it waits, so only the controller can hold the object.
 function memory() {
   return {
     async exec() {
@@ -46,25 +48,32 @@ export class Run extends DurableObject {
   instance = crypto.randomUUID();
   browser = null;
 
-  async start(url, guest, mode) {
-    const lease = new AbortController();
-    this.browser = await startBrowser({
-      container: guest === "loopback" ? loopback(url) : memory(),
-      lease: lease.signal,
-      waitUntil: mode === "waitUntil" ? (work) => this.ctx.waitUntil(work) : () => {},
-    });
+  async start(kind, url) {
+    const watched = kind !== "none" && kind !== "pending";
+    if (kind === "loopback" || kind === "memory") {
+      this.browser = await startBrowser({
+        container: kind === "loopback" ? loopback(url) : memory(),
+        lease: new AbortController().signal,
+        waitUntil: (work) => this.ctx.waitUntil(work),
+      });
+    }
+    // The controls hold no browser.
+    if (kind === "pending") this.ctx.waitUntil(new Promise(() => {}));
     await this.ctx.storage.put("started", this.instance);
+    if (watched) await this.ctx.storage.setAlarm(Date.now() + minute);
   }
 
-  async alarmIn(milliseconds) {
-    await this.ctx.storage.setAlarm(Date.now() + milliseconds);
+  // What the controller asks of its Durable Object while Chrome runs.
+  async alarm() {
+    this.browser?.hold();
+    await this.ctx.storage.setAlarm(Date.now() + minute);
   }
 
   async stop() {
+    const started = await this.ctx.storage.get("started");
     const result = {
-      row: (await this.ctx.storage.get("started")) !== undefined,
-      sameInstance: (await this.ctx.storage.get("started")) === this.instance,
-      connected: this.browser !== null,
+      row: started !== undefined,
+      sameInstance: started === this.instance,
       confirmed: false,
     };
     try {
@@ -74,14 +83,6 @@ export class Run extends DurableObject {
       // No handle or no confirmation. Either way nothing may be saved.
     }
     return result;
-  }
-
-  async alarm() {
-    await this.ctx.storage.put("alarm", await this.stop());
-  }
-
-  async result() {
-    return (await this.ctx.storage.get("alarm")) ?? null;
   }
 }
 

@@ -12,8 +12,8 @@ const local = createRequire(join(packages, "probe.cjs"));
 const { Miniflare, Log, LogLevel } = await import(pathToFileURL(local.resolve("miniflare")));
 const root = new URL("../../../../", import.meta.url);
 const read = (base, path) => ({ type: "esm", contents: readFileSync(new URL(path, base), "utf8") });
-const alarmAfter = 35_000;
-const requestAfter = 60_000;
+// Cloudflare documents eviction after 70 to 140 idle seconds. Pass both ends.
+const requestAfter = 205_000;
 
 // Behave like the supervisor: announce, wait for one named request, repeat
 // its ID and exit. Count connections that vanish without a request.
@@ -75,34 +75,16 @@ async function call(name, method, ...args) {
 
 try {
   await mf.ready;
-  const cases = ["loopback", "memory"].flatMap((guest) =>
-    ["waitUntil", "none"].map((mode) => ({ guest, mode, name: `${guest}-${mode}` })),
-  );
-  await Promise.all(
-    cases.flatMap(({ guest, mode, name }) => [
-      call(`${name}-alarm`, "start", url, guest, mode).then(() =>
-        call(`${name}-alarm`, "alarmIn", alarmAfter),
-      ),
-      call(`${name}-request`, "start", url, guest, mode),
-    ]),
-  );
+  const kinds = ["none", "pending", "alarm", "memory", "loopback"];
+  await Promise.all(kinds.map((kind) => call(kind, "start", kind, url)));
   await sleep(requestAfter);
-  const results = await Promise.all(
-    cases.map(async ({ guest, mode, name }) => {
-      const [alarm, request] = await Promise.all([
-        call(`${name}-alarm`, "result"),
-        call(`${name}-request`, "stop"),
-      ]);
-      return { guest, mode, rows: { alarm, request } };
-    }),
-  );
-  for (const { guest, mode, rows } of results) {
-    console.log(JSON.stringify({ guest, mode, ...rows }));
-    // Print a different outcome too. Only waitUntil is a requirement.
-    for (const row of Object.values(rows)) {
-      assert.equal(row.confirmed, row.connected);
-      if (mode === "waitUntil") assert(row.sameInstance && row.confirmed);
-    }
+  const results = await Promise.all(kinds.map((kind) => call(kind, "stop")));
+  for (const [index, kind] of kinds.entries()) {
+    const result = results[index];
+    console.log(kind, JSON.stringify(result));
+    // The controls only show what this workerd does. Do not require it.
+    if (kind === "memory" || kind === "loopback")
+      assert(result.row && result.sameInstance && result.confirmed);
   }
   const versions = Object.fromEntries(
     ["miniflare", "workerd"].map((name) => [name, local(`${name}/package.json`).version]),

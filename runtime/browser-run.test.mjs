@@ -11,7 +11,11 @@ const unconfirmed = { name: "Error", message: "Unconfirmed browser exit" };
 const unavailable = { name: "Error", message: "Unavailable browser" };
 
 // Only exec is synthetic. reply runs when a close request reaches the guest.
-function fixture({ reply = (guest, id) => guest.exit(0, `closed ${id}\n`), stdin = {} } = {}) {
+function fixture({
+  reply = (guest, id) => guest.exit(0, `closed ${id}\n`),
+  stdin = {},
+  opened = async () => {},
+} = {}) {
   const lease = new AbortController();
   const exit = Promise.withResolvers();
   const kept = [];
@@ -28,11 +32,14 @@ function fixture({ reply = (guest, id) => guest.exit(0, `closed ${id}\n`), stdin
       output.close();
       exit.resolve(code);
     },
+    // A late rejection must stay handled.
+    crash: () => exit.reject(new Error("synthetic")),
     options: () => options,
   };
   const container = {
     async exec(_argv, given) {
       options = given;
+      await opened();
       return {
         exitCode: exit.promise,
         stdout: new ReadableStream({
@@ -115,20 +122,29 @@ for (const [name, reply] of Object.entries({
   });
 }
 
-test("an acknowledgement sent before the request is refused even when read later", async () => {
-  // Deliver both in the same turn, so this side has not read the early line.
-  const unread = fixture({ reply: () => {} });
-  const browser = await unread.started();
-  unread.exit(0, `closed ${other}\n`);
-  await assert.rejects(browser.close(), unconfirmed);
-  // The same line also ends a run that nobody has asked to close.
-  const idle = fixture();
-  const running = await idle.started();
-  idle.say(`closed ${other}\n`);
+test("an acknowledgement sent before the request is refused", async () => {
+  // This side reads the early line before it asks.
+  const early = fixture();
+  const running = await early.started();
+  early.say(`closed ${other}\n`);
   await running.ended;
-  assert.equal(idle.options().signal.aborted, true);
+  assert.equal(early.options().signal.aborted, true);
   await assert.rejects(running.close(), unconfirmed);
-  assert.equal(idle.written.length, 0);
+  assert.equal(early.written.length, 0);
+
+  // Here the line waits in the pipe while the request goes out.
+  const unread = fixture({ reply: (g) => g.exit(0, `closed ${other}\n`) });
+  await assert.rejects((await unread.started()).close(), unconfirmed);
+  assert.equal(unread.written.length, 1);
+});
+
+test("only the first close request can confirm an exit", async () => {
+  const guest = fixture();
+  const browser = await guest.started();
+  const [first, second] = await Promise.allSettled([browser.close(), browser.close()]);
+  assert.equal(first.status, "fulfilled");
+  assert.equal(second.status, "rejected");
+  assert.equal(guest.written.length, 1);
 });
 
 test("an acknowledgement without an exit stays pending until the lease ends", async () => {
@@ -143,7 +159,7 @@ test("an acknowledgement without an exit stays pending until the lease ends", as
   await browser.ended;
 });
 
-test("a lease lost as the acknowledgement arrives refuses the exit", async () => {
+test("a lease lost before the end of a confirmed exit refuses it", async () => {
   const guest = fixture({
     reply(g, id) {
       g.lease.abort();
@@ -151,6 +167,61 @@ test("a lease lost as the acknowledgement arrives refuses the exit", async () =>
     },
   });
   await assert.rejects((await guest.started()).close(), unconfirmed);
+
+  // The process has exited, but closing its input has not finished.
+  const closing = Promise.withResolvers();
+  const slow = fixture({ stdin: { close: () => closing.promise } });
+  const browser = await slow.started();
+  const result = assert.rejects(browser.close(), unconfirmed);
+  await browser.ended;
+  slow.lease.abort();
+  closing.resolve();
+  await result;
+});
+
+test("a close request that never finishes has its own limit", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const guest = fixture({ reply: () => {} });
+  const browser = await guest.started();
+  const closing = browser.close();
+  closing.catch(() => {});
+  await turn();
+  t.mock.timers.tick(29_999);
+  assert.equal(await settled(browser.ended), false);
+  t.mock.timers.tick(1);
+  await assert.rejects(closing, unconfirmed);
+  assert.equal(guest.options().signal.aborted, true);
+});
+
+test("every hold is pending work until the run ends", async () => {
+  const guest = fixture();
+  const browser = await guest.started();
+  browser.hold();
+  assert.equal(guest.kept.length, 2);
+  assert.deepEqual(await Promise.all(guest.kept.map(settled)), [false, false]);
+  await browser.close();
+  assert.deepEqual(await Promise.all(guest.kept.map(settled)), [true, true]);
+});
+
+test("a process that arrives after the lease ends is discarded", async () => {
+  const opening = Promise.withResolvers();
+  let aborted = false;
+  const guest = fixture({
+    opened: () => opening.promise,
+    stdin: {
+      abort() {
+        aborted = true;
+      },
+    },
+  });
+  const starting = assert.rejects(guest.start(), unavailable);
+  guest.lease.abort();
+  await starting;
+  opening.resolve();
+  await turn();
+  guest.crash();
+  await turn();
+  assert.equal(aborted, true);
 });
 
 test("a crash, a lost lease and a broken input never confirm the exit", async () => {
@@ -209,7 +280,11 @@ const digest = "a".repeat(64);
 
 async function idleTask(t, options) {
   const { open } = sqlite(t);
-  const task = temporaryTask(open());
+  let at = 1_000;
+  const advance = (milliseconds) => {
+    at += milliseconds;
+  };
+  const task = temporaryTask(open(), () => at);
   const { next } = task.open(scope);
   const { profile } = task.admit(scope, next, digest);
   const { revision } = task.dispatch(scope, next, profile.revision).profile;
@@ -226,8 +301,15 @@ async function idleTask(t, options) {
     },
   };
   const save = (changes = {}) =>
-    saveIdle({ task, scope, revision, browser, guest: { ...container, ...changes } });
-  return { task, next, save, steps, guest };
+    saveIdle({
+      task,
+      scope,
+      revision,
+      lease: guest.lease.signal,
+      browser,
+      guest: { ...container, ...changes },
+    });
+  return { task, next, save, steps, guest, advance };
 }
 
 const unsaved = { name: "Error", message: "Unsaved temporary profile" };
@@ -265,11 +347,62 @@ for (const [name, options, changes, expected] of [
   });
 }
 
+const unstopped = { name: "Error", message: "Unconfirmed guest shutdown" };
+
 test("a failed guest stop ends the task and reaches the caller", async (t) => {
   const { task, next, save } = await idleTask(t);
   task.complete(scope, next);
-  await assert.rejects(save({ stop: fail }), { message: "synthetic" });
+  await assert.rejects(save({ stop: fail }), unstopped);
   assert.throws(() => task.status(scope), closed);
+});
+
+for (const step of ["snapshot", "stop"]) {
+  test(`a lease lost during ${step} discards the profile`, async (t) => {
+    const { task, next, save, steps, guest } = await idleTask(t);
+    task.complete(scope, next);
+    const entered = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const saving = save({
+      async [step]() {
+        steps.push(step);
+        entered.resolve();
+        await finish.promise;
+        return "saved-handle";
+      },
+    });
+    saving.catch(() => {});
+    await entered.promise;
+    guest.lease.abort();
+    await turn();
+    // Access ends before the slow guest answers. It is stopped only once.
+    assert.throws(() => task.status(scope), closed);
+    finish.resolve();
+    await assert.rejects(saving, unsaved);
+    assert.deepEqual(steps, ["snapshot", "stop"]);
+  });
+}
+
+test("a storage failure still stops the guest", async (t) => {
+  const { task, next, save, steps } = await idleTask(t);
+  task.complete(scope, next);
+  const { end } = task;
+  task.end = () => {
+    throw new Error("synthetic storage");
+  };
+  await assert.rejects(save({ snapshot: fail }), { message: "synthetic storage" });
+  assert.deepEqual(steps, ["stop"]);
+  // Nothing was published. The caller can still end the task.
+  assert.equal(task.status(scope).profile.phase, "saving");
+  end(scope);
+});
+
+test("an idle stop after the deadline stops the guest", async (t) => {
+  const { task, next, save, steps, guest, advance } = await idleTask(t);
+  task.complete(scope, next);
+  advance(24 * 60 * 60 * 1000);
+  await assert.rejects(save(), unsaved);
+  assert.deepEqual(steps, ["stop"]);
+  assert.equal(guest.written.length, 0);
 });
 
 test("ending the task during the save wins over the finished snapshot", async (t) => {

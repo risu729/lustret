@@ -74,23 +74,27 @@ and retention nor the recovery of a login, tab or form.
 On 2026-12-23 UTC the [connection trial](fixtures/idle-connection/) ran the
 [browser controller](../../runtime/browser-run.mjs) in SQLite-backed
 Durable Objects with Node 26.15.1, Miniflare 5.20261216.0 and workerd
-1.20261217.1. Each object started one synthetic guest and then received
-nothing until an alarm at 35 seconds or a request at 60 seconds. Each row
-covers one object for each event.
+1.20261217.1. One object of each kind ran for 205 seconds before a request
+asked it to close. No client was connected in between.
 
-| Guest | `waitUntil` | Same object | Exit confirmed |
-| --- | --- | ---: | ---: |
-| In the same isolate | No | 0 of 2 | 0 of 2 |
-| In the same isolate | Yes | 2 of 2 | 2 of 2 |
-| HTTP exchange on loopback | No | 2 of 2 | 2 of 2 |
-| HTTP exchange on loopback | Yes | 2 of 2 | 2 of 2 |
+| Kind | Same object after 205 seconds | Exit confirmed |
+| --- | --- | --- |
+| No pending work | No | No browser |
+| One endless promise in `waitUntil` | No | No browser |
+| An alarm every minute without pending work | No | No browser |
+| Controller, guest in the same isolate | Yes | Yes |
+| Controller, guest over HTTP on loopback | Yes | Yes |
 
-The object without pending work left memory. Its SQLite row survived but
-the connection did not. An open HTTP exchange also kept the object in
-memory here. Do not rely on that, because a Container exec may behave
-differently. The trial used neither Containers nor Chrome, and it does not
-bound how long Cloudflare keeps an object with pending work. Deployments
-and host failures still end the connection.
+The controller combines both controls. Its object sets an alarm every minute
+and calls `hold`, which passes the run to `waitUntil` again. In a separate
+trial a timer that only renewed pending work every 20 or 60 seconds did not
+keep the object either. Every SQLite row survived.
+
+Cloudflare
+[documents](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)
+that one pending operation prevents eviction for up to 15 minutes. This local
+runtime did not show that, so production may differ. The trial used neither
+Containers nor Chrome. Deployments and host failures still end the connection.
 
 ## Time to the first useful action
 

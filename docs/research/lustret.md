@@ -349,13 +349,19 @@ one Chrome run. Each close request carries a new random ID. Saving needs
 that ID in the reply, the end of the output and exit code zero. Output
 that arrives before the request, or names another ID, fails the run. It
 takes the snapshot only after this confirmation and publishes the handle
-only after the guest stops. Any failure ends the task without saving.
-A failed guest stop reaches the caller, which must keep that guest fenced.
+only after the guest stops and the lease is checked again. Any failure
+ends the task without saving. An unconfirmed guest shutdown reaches the
+caller, which must keep that guest fenced.
 
-Losing the pipes loses the only proof of a clean exit. A Durable Object
-can leave memory while its SQLite rows remain. The controller therefore
-passes the whole run to `waitUntil`. After a restart it cannot rebuild the
-connection, so the task ends unsaved. See the
+Losing the pipes loses the only proof of a clean exit. A Durable Object can
+leave memory while its SQLite rows remain. Pending work prevents that for
+[at most 15 minutes per operation](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/),
+and an incoming event restarts the idle period. The Durable Object must
+therefore set an alarm for every minute of the run and call `hold` from it. The
+same alarm can check for inactivity. A deployment or a host failure still ends
+the connection. The new controller must report the restart to the task
+coordinator and stop the guest. That ends a task that was active, saving or
+restoring. An idle task keeps its snapshot. See the
 [idle connection trial](persistence.md#keeping-the-connection-while-idle).
 
 ## Verification and later work

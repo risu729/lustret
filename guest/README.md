@@ -84,8 +84,8 @@ ensure exclusive ownership before launch.
 2. Drain the task, close its tabs, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. Startup and shutdown each
-   have a 15-second bound on the browser exchange. The caller bounds the entire
-   run.
+   have a 15-second bound on the browser exchange. The controller allows 30
+   seconds for the whole close. Its caller bounds startup through the lease.
 3. Require the complete output `started\nclosed <id>\n` with the same ID
    **and** exit code zero. Output from before this request cannot name its
    ID. The [browser controller](../runtime/browser-run.mjs) enforces this.
