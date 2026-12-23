@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"crypto/tls"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -216,6 +218,10 @@ func TestProxyReportsRefusalsAndFailures(t *testing.T) {
 	t.Cleanup(site.Close)
 	var asked []string
 	client := proxied(t, site, &asked)
+	// The names of sites must not reach the supervisor's output.
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	for host, want := range map[string]string{"own.example.com": "Forbidden", "gone.example.com": "Bad Gateway"} {
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+host+"/", http.NoBody)
 		if err != nil {
@@ -231,6 +237,9 @@ func TestProxyReportsRefusalsAndFailures(t *testing.T) {
 		if status, _ := fetch(t, client, "http://"+host+"/", nil); status != http.StatusBadGateway {
 			t.Fatalf("%s: status %d", host, status)
 		}
+	}
+	if logged.Len() != 0 {
+		t.Fatalf("logged %q", logged.String())
 	}
 }
 

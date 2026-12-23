@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -29,6 +30,9 @@ const (
 	// How long Chrome may keep sending after the site has ended.
 	linger = 10 * time.Second
 )
+
+// An error names the site. Chrome learns of it from the status.
+var silent = log.New(io.Discard, "", 0)
 
 var errWindow = errors.New("more data than the window allows")
 
@@ -199,6 +203,7 @@ func newNetwork(address string, client *http.Client) *network {
 			},
 		},
 		FlushInterval: -1,
+		ErrorLog:      silent,
 	}
 	return n
 }
@@ -258,6 +263,7 @@ func serveNetwork(ctx context.Context) bool {
 	server := &http.Server{
 		Handler:           newNetwork(networkURL, &http.Client{Transport: &http.Transport{}}),
 		ReadHeaderTimeout: 30 * time.Second,
+		ErrorLog:          silent,
 	}
 	go func() { _ = server.Serve(listener) }()
 	return true
