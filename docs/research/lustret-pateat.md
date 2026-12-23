@@ -180,8 +180,10 @@ SHA-256 of its exact managed CRX. Renovate can update both together, including
 major versions. Limit the zero-day release age exception to this dependency.
 Automatic adoption requires enforced CI on the exact PR. The owner accepted
 automatic updates and a new signing key for each release on 2026-12-23. The
-[Renovate configuration](../../.github/renovate.json) has no rule for the
-managed CRX yet. A change to the source
+[Renovate configuration](../../.github/renovate.json) reads the pin from
+`managed/pateat.lock` and merges updates after CI. The rule stays inactive until
+the first managed release adds that file. Before then, make CI fetch the pinned
+release and run the [verifier](../../managed/README.md). A change to the source
 or grants requires separate review. Check the tested commit, publisher, tag,
 actual asset bytes, signature, signed ID, version, permissions and
 compatibility. A valid signature from a new key alone cannot identify the

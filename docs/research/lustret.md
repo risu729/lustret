@@ -62,14 +62,15 @@ anonymous access outside any device or browser sign-in. See the
 
 Target
 [MCP 2026-07-28 over Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
-at `/mcp`. The owner confirmed on 2026-12-23 that only this version needs
-support. There is no requirement for an externally exposed stdio service.
-Verify discovery, method and tool headers, metadata,
-origin, caching and cancellation on both sides of the actual Portal before
-claiming compatibility. If an intermediary requires a different version, record
-the failing exchange with synthetic data and revisit that boundary. Keep
-discovery and tool listing independent of Chrome startup, profile access and
-login. A stateless HTTP handler can use durable task state.
+at `/mcp`. The
+[shared policy](https://github.com/risu729/handbook/blob/main/development/mcp-version.md)
+requires only this version. There is no requirement for an externally exposed
+stdio service. Verify discovery, method and tool headers, metadata, origin,
+caching and cancellation on both sides of the actual Portal before claiming
+compatibility. If an intermediary requires a different version, record the
+failing exchange with synthetic data and revisit that boundary. Keep discovery
+and tool listing independent of Chrome startup, profile access and login. A
+stateless HTTP handler can use durable task state.
 
 The [timing study](runtime.md) used a short-lived browse CLI communicating over
 standard input and output **inside the guest**. This is one possible
@@ -121,10 +122,15 @@ separately.
 | `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |
 
 These are candidate operations. An unnamed profile can resume only after a
-[clean idle stop](#unnamed-profiles). Whether completed files survive closing
-a task remains open.
-The public tool count, a separate site-state
-reset operation and the mechanism for confirming one are open. Always include
+[clean idle stop](#unnamed-profiles). The owner chose on 2026-12-23 to keep
+completed files available for 24 hours after a task ends. Access then needs
+the owner's authorization and the original task reference. Issue short-lived
+links on demand. Discarding or revoking the task ends access at once.
+
+The owner chose `execute` as the only tool for operating pages. The supporting
+tools, a separate site-state reset and the mechanism for confirming one are
+open. Resolve the [click timeouts](runtime.md#local-mcp-with-browse-051) seen
+with `execute` before release. Always include
 a short text result. Pair screenshots with the tab, viewport and scale.
 Recheck the frame and document after navigation or layout changes. Cover
 popups, nested cross-origin frames, DOM and accessibility views, canvas
@@ -143,7 +149,9 @@ or disconnects, check the operation. The site may have accepted it even if the
 CLI stopped. Keep an unresolved outcome visible after cancellation, a new
 operation ID, a session restart or a profile restore. Require evidence from the
 destination before retrying. The owner confirmed on 2026-12-23 that Lustret must
-not retry by itself. It returns the error to the agent. Apply the same rule to
+not retry by itself. It returns the error to the agent. The agent may repeat the
+operation in the same task after checking the page, if it says explicitly that
+it repeats the unresolved one. Apply the same rule to
 delayed background work. New scripts or another profile can still repeat an
 action. Neither script inspection nor a successful login establishes
 authorization to submit, delete, spend or publish. Recheck the target and the
@@ -153,7 +161,8 @@ The [private SQLite prototype](../../runtime/operations.mjs) serializes one
 operation per task. Status reports the oldest unresolved operation even after
 newer actions. Recovery cancels accepted work and marks dispatched work unknown.
 Identical input with a new ID stays blocked until the coordinator verifies the
-outcome independently. A previous ID only returns status, even after
+outcome independently. The prototype does not yet support the agent's explicit
+repeat. A previous ID only returns status, even after
 reconciliation. The [restart trial](runtime.md#streamable-http-on-loopback) uses
 a fixed button and a synthetic task. A real coordinator must supply the
 authenticated scope, check the current lease, bind normalized inputs, stop the
