@@ -53,6 +53,8 @@ async function seed() {
   });
   const cache = await caches.open("marker");
   await cache.put("/marker", new Response("1"));
+  await navigator.serviceWorker.register("/worker.js");
+  await navigator.serviceWorker.ready;
 }
 
 async function read() {
@@ -107,10 +109,6 @@ try {
     origins.map(async (origin, index) => {
       const page = await open(`${origin}/seed`);
       await page.evaluate(seed);
-      await page.evaluate(async () => {
-        await navigator.serviceWorker.register("/worker.js");
-        await navigator.serviceWorker.ready;
-      });
       return { name: hosts[index], page, frame: () => page.mainFrame() };
     }),
   );
@@ -152,7 +150,12 @@ try {
     }, origins);
 
   const before = await survey("Before");
-  console.log("Location permission", await permissions());
+  // Frames have no cookies here, because partitioned ones need HTTPS.
+  const seeded = { cookies: 2, local: 1, session: 1, databases: 1, caches: 1, workers: 1 };
+  for (const host of hosts) assert.deepEqual(before[host], seeded);
+  for (const frame of [`${other} in ${app}`, `${app} in ${other}`])
+    assert.deepEqual(before[frame], { ...seeded, cookies: 0 });
+  assert.deepEqual(await permissions(), ["allow", "allow", "allow", "allow"]);
   const entry = settings.locator("site-entry").filter({ hasText: site }).first();
   await entry.locator("#removeSiteButton").click();
   const dialog = settings.locator("cr-dialog[open]");
@@ -161,7 +164,8 @@ try {
   // Deletion reports no completion to the page.
   await sleep(2000);
   await survey("After, in open documents");
-  console.log("Location permission", await permissions());
+  // The other site was listed too, because of its embedded frame.
+  assert.deepEqual(await permissions(), ["ask", "ask", "ask", "ask"]);
   await Promise.all(
     documents.map(async ({ page }) => {
       const url = new URL(page.url());
@@ -171,9 +175,9 @@ try {
   );
   const after = await survey("After, in reloaded documents");
 
-  const gone = { cookies: 0, local: 0, databases: 0, caches: 0, workers: 0 };
+  const gone = { cookies: 0, local: 0, session: 1, databases: 0, caches: 0, workers: 0 };
   for (const name of [...hosts.slice(0, 3), `${other} in ${app}`])
-    assert.partialDeepStrictEqual(after[name], gone);
+    assert.deepEqual(after[name], gone);
   for (const name of [other, `${app} in ${other}`]) assert.deepEqual(after[name], before[name]);
   console.log(browser.version());
   await browser.close();

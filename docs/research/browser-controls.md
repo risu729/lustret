@@ -129,7 +129,8 @@ On 2026-12-23 UTC the [settings trial](fixtures/site-reset/) pressed the delete
 button for `example.test` on `chrome://settings/content/all` in Chromium
 159.0.8154.112. The dialog asked to delete data and permissions "for
 example.test and all sites under it". Cookies, local storage, IndexedDB, Cache
-Storage and service workers behaved alike in one run.
+Storage and service workers behaved alike. The two frames had no cookies,
+because partitioned cookies need HTTPS.
 
 | Seeded data | After deletion |
 | --- | --- |
