@@ -119,6 +119,16 @@ test("long text and extra images are cut and say so", async () => {
   assert.deepEqual([screenshots, truncated], [[{ mimeType: "image/webp", data: "AAAA" }], true]);
 });
 
+test("a reply too long to read still ends the operation", async () => {
+  const flood = image("image/png", 33 * 1024 * 1024);
+  const fixture = setup(browse(() => ({ content: [text("x"), flood] })));
+  const outcome = await fixture.run({ script: "1", tab: 7 });
+  assert.deepEqual(
+    [outcome.failed, outcome.truncated, outcome.text, outcome.screenshots, outcome.tabs.length],
+    [false, true, "", [], 1],
+  );
+});
+
 test("a stop cancels the script and waits until its tab is idle", async () => {
   let polls = 0;
   const running = browse(() => undefined);
@@ -145,7 +155,14 @@ test("a stop before the script sends nothing", async () => {
 
 for (const [what, answer, options] of [
   ["a malformed reply", () => ({ content: [] }), { raw: () => ["{\n"] }],
-  ["a flood", () => ({ content: [] }), { raw: () => ["a".repeat(33 * 1024 * 1024)] }],
+  ["a flood", () => ({ content: [] }), { raw: () => ["a".repeat(33 * 1024 * 1024) + "\n"] }],
+  [
+    "a lost relay",
+    () => ({
+      content: [text("execute failed: the browse relay at http://127.0.0.1:19988 failed: closed")],
+      isError: true,
+    }),
+  ],
   ["an incomplete reply", () => ({ content: [], resultType: "input_required" })],
 ])
   test(`${what} leaves the outcome open`, async () => {

@@ -9,8 +9,11 @@ const textLimit = 128 * 1024;
 const imageLimit = 4 * 1024 * 1024;
 const images = 4;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
-// Everything one client may print, so that a page cannot fill the memory.
-const outputLimit = 32 * 1024 * 1024;
+// The longest reply to read, so that a page cannot fill the memory.
+const lineLimit = 32 * 1024 * 1024;
+const replyId = /^\{"jsonrpc":"2\.0","id":(\d+),/u;
+// What browse answers when it lost the relay. The script may have run.
+const relayLost = /^execute failed: the browse relay at /u;
 // The task stops a script earlier. Without this browse stops it after a minute.
 const scriptLimit = 15 * 60 * 1000;
 const pollInterval = 250;
@@ -21,22 +24,38 @@ function check(ok) {
   if (!ok) throw new Error("Unavailable browser client");
 }
 
+// Only screenshots make a reply this long. The operation did end, so report that
+// without its result. Browse prints the ID first.
+function oversized(head) {
+  const id = replyId.exec(head)?.[1];
+  check(id);
+  return { id: Number(id), result: { resultType: "complete", content: [], oversized: true } };
+}
+
 // The newline-delimited messages that browse prints.
 async function* messages(stdout) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  let received = 0;
   let parts = [];
+  let head = "";
+  let length = 0;
+  const add = (part) => {
+    if (head.length < 64) head += part.slice(0, 64);
+    length += part.length;
+    if (length > lineLimit) parts = [];
+    else parts.push(part);
+  };
   for await (const chunk of stdout) {
-    received += chunk.byteLength;
-    check(received <= outputLimit);
     const lines = decoder.decode(chunk, { stream: true }).split("\n");
-    parts.push(lines.shift());
+    add(lines.shift());
     for (const line of lines) {
-      yield JSON.parse(parts.join(""));
-      parts = [line];
+      yield length > lineLimit ? oversized(head) : JSON.parse(parts.join(""));
+      parts = [];
+      head = "";
+      length = 0;
+      add(line);
     }
   }
-  check(parts.join("") === "" && decoder.decode() === "");
+  check(length === 0 && decoder.decode() === "");
 }
 
 // Requests can overlap. Browse answers each one by its ID, and a cancelled one
@@ -86,7 +105,7 @@ async function listTabs(client) {
   });
 }
 
-function render({ content, isError = false }) {
+function render({ content, isError = false, oversized: cut = false }) {
   check(Array.isArray(content) && typeof isError === "boolean");
   // Browse starts with its own number for the tab. The task has other handles.
   const text = content
@@ -94,6 +113,7 @@ function render({ content, isError = false }) {
     .map((part) => part.text)
     .join("\n")
     .replace(/^tab: \d+\n\n/u, "");
+  check(!isError || !relayLost.test(text));
   const all = content.filter(({ type }) => type === "image");
   const screenshots = all
     .filter(({ data, mimeType }) => imageTypes.has(mimeType) && data.length <= imageLimit)
@@ -104,7 +124,7 @@ function render({ content, isError = false }) {
     // Only managed Pateat can tell, and it is not connected yet.
     personNeeded: false,
     text: text.slice(0, textLimit).toWellFormed(),
-    truncated: text.length > textLimit || screenshots.length < all.length,
+    truncated: cut || text.length > textLimit || screenshots.length < all.length,
     screenshots,
   };
 }

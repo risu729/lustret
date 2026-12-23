@@ -198,7 +198,7 @@ below are from one of them.
 | First script, with a new profile | 1.2 s including Chrome, relay and pairing |
 | Next script, one click and a new page | 0.1 s |
 | Cancel a script that sent a request every 0.1 s | 7 ms, and no request in the following second |
-| Three simulated minutes without use | Clean exit, copy of the profile, no relay token on disk |
+| Three simulated minutes without use | Clean exit, no process left, copy of the profile without the relay's token |
 | First script after the restore | 0.9 s, the page's localStorage marker survived |
 
 Every run used loopback pages and one machine. It replaced Container exec with
@@ -206,13 +206,19 @@ child processes, so it did not check the role, the real limits of a Container or
 its snapshots.
 
 Browse 0.5.1 answered some functions inside `execute` with "This tool runs only
-inside the browse relay": `handoff()` and `page.close()`. It did so over its MCP
-server, its CLI and the relay's HTTP route. A script therefore cannot close a
-tab or wait for a person. Popups and tabs stay open until the browser stops.
+inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It
+did so over its MCP server, its CLI and the relay's HTTP route. A script
+therefore cannot close a tab or wait for a person. Popups and tabs stay open
+until the browser stops.
 
 Killing the client or sending `notifications/cancelled` both stopped a running
 script. Browse sent no reply to the cancelled request. Its `tabs` tool then no
 longer marked the tab as `busy`.
+
+When the relay died during a script, the client answered with an ordinary tool
+error. By default it then started another relay that outlived the supervisor.
+Lustret sets `OPENCODE_BROWSER_AUTOSTART=0` and treats that error as a lost
+browser. An unnamed task ends with it.
 
 ## Streamable HTTP on loopback
 

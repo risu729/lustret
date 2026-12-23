@@ -44,10 +44,11 @@ FROM compiler AS supervisor
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off
 # Create the destination as the compiler first. A directory created by
 # COPY with the source files' 0444 mode cannot be traversed.
-RUN --network=none mkdir -p cmd/pateat cmd/role internal/receipt
-COPY --chmod=0444 supervisor/go.mod supervisor/main.go supervisor/main_test.go chrome.lock ./
+RUN --network=none mkdir -p cmd/pateat cmd/role internal/browse internal/receipt
+COPY --chmod=0444 supervisor/go.mod supervisor/main.go supervisor/main_test.go supervisor/relay.go supervisor/relay_test.go chrome.lock ./
 COPY --chmod=0444 supervisor/cmd/pateat/main.go supervisor/cmd/pateat/main_test.go ./cmd/pateat/
 COPY --chmod=0444 supervisor/cmd/role/main.go supervisor/cmd/role/main_test.go ./cmd/role/
+COPY --chmod=0444 supervisor/internal/browse/browse.go ./internal/browse/
 COPY --chmod=0444 supervisor/internal/receipt/receipt.go ./internal/receipt/
 RUN --network=none go test ./... \
     && go build -trimpath -buildvcs=false -ldflags="-s -w" -o pateat ./cmd/pateat \

@@ -1,7 +1,7 @@
 // A private test driver. Only runs inside the throwaway sandbox of run.sh.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Writable } from "node:stream";
@@ -57,6 +57,7 @@ const container = {
               OPENCODE_BROWSER_HOME: relay,
               OPENCODE_BROWSER_STORE_ID: id,
               OPENCODE_BROWSER_AUTO_UPDATE: "off",
+              OPENCODE_BROWSER_AUTOSTART: "0",
               OPENCODE_BROWSER_HUMAN_INPUT: "off",
             },
             stdio: ["pipe", "pipe", "ignore"],
@@ -76,13 +77,37 @@ const container = {
   },
 };
 
-async function until(ready) {
+async function until(ready, end = performance.now() + 10_000) {
   if (ready()) return;
+  assert(performance.now() < end, "Nothing changed for too long");
   await sleep(20);
-  await until(ready);
+  await until(ready, end);
 }
 
+// Every process of the sandbox except its first one and this driver.
+const others = () =>
+  readdirSync("/proc")
+    .filter((name) => /^\d+$/u.test(name))
+    .map(Number)
+    .filter((pid) => pid !== 1 && pid !== process.pid);
+
+const relayToken = () => readFileSync(`${relay}/relay-token`, "utf8").trim();
+const relayStatus = async (token) => {
+  const response = await fetch("http://127.0.0.1:19988/tools/call", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "tabs", arguments: { action: "list" } }),
+  });
+  await response.text();
+  return response.status;
+};
+const contains = (directory, value) =>
+  readdirSync(directory, { recursive: true, withFileTypes: true }).some(
+    (entry) => entry.isFile() && readFileSync(`${entry.parentPath}/${entry.name}`).includes(value),
+  );
+
 let copies = 0;
+let firstToken;
 const guest = {
   async start({ launch, lease, waitUntil }) {
     rmSync(profile, { recursive: true, force: true });
@@ -95,16 +120,20 @@ const guest = {
     };
   },
   async snapshot() {
-    // No token of the relay may reach a saved copy.
-    assert(!existsSync(relay));
+    // The clean close ended every process and deleted the relay's state. Chrome's
+    // empty zygote processes can take some more milliseconds.
+    await until(() => others().length === 0, performance.now() + 500);
+    assert(!existsSync(relay) && !contains(profile, firstToken));
     copies += 1;
     const target = `/work/copy-${copies}`;
     cpSync(profile, target, { recursive: true, verbatimSymlinks: true });
     return target;
   },
   async stop() {
-    for (const child of children) child.kill("SIGKILL");
-    await until(() => children.size === 0);
+    // Like a Container stop, this ends every process and drops the disk.
+    for (const pid of others()) process.kill(pid, "SIGKILL");
+    await until(() => children.size === 0 && others().length === 0);
+    rmSync(relay, { recursive: true, force: true });
   },
 };
 
@@ -143,6 +172,8 @@ const first = await execute(`await page.goto("${origin}/");
   await page.fill("#project", "Moss 42"); await page.click("#check");
   return await page.textContent("#result")`);
 assert.match(first.result.text, /^Verified/u);
+firstToken = relayToken();
+assert.equal(await relayStatus(firstToken), 200);
 const [{ tab }] = first.tabs;
 const link = await execute(`await page.click("#next"); return await page.textContent("h1")`, tab);
 assert.match(link.result.text, /^Moss 42/u);
@@ -179,7 +210,21 @@ const restored = await execute(
   `await page.goto("${origin}/done"); return await page.textContent("h1")`,
 );
 assert.match(restored.result.text, /^Moss 42/u);
+assert.equal(await relayStatus(relayToken()), 200);
+assert.equal(await relayStatus(firstToken), 401);
+
+// Losing the relay in a script must not look like an ended operation.
+const lost = next;
+const cut = execute(`await page.waitForTimeout(20_000)`, restored.tabs[0].tab);
+await sleep(1000);
+const serve = others().filter((pid) =>
+  readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("browse\0serve"),
+);
+assert.equal(serve.length, 1);
+process.kill(serve[0], "SIGKILL");
+assert.equal((await cut).refused, "no_task");
+assert.deepEqual(await task.call("status", { operation: lost }), { refused: "no_task" });
 assert.deepEqual(await task.call("close_session", {}), { closed: true });
-assert(children.size === 0 && alarm !== null);
+assert(children.size === 0 && others().length === 0 && alarm !== null);
 site.close();
 console.log("PASS one task ran, was cancelled, saved and restored");

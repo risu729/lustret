@@ -80,10 +80,11 @@ ensure exclusive ownership before launch.
 1. Expect `started` on a line after Chrome reports its pinned version and the
    [relay](supervisor/relay.go) has paired the packaged extension. Each run gets
    a new relay token in `/tmp/lustret-browse`. The supervisor refuses to start
-   if that directory exists and deletes it before it confirms a close, so that
-   no token enters a saved profile. The private pipe carries fixed commands for
-   the version, the extension's own pages and the close. No caller can supply
-   flags, URLs or debugging commands. Losing the relay ends the run.
+   if that directory exists and deletes it before it confirms a close. The
+   extension keeps its own old pairing in the profile. A new relay does not know
+   it. The private pipe carries fixed commands for the version, the extension's
+   own pages and the close. No caller can supply flags, URLs or debugging
+   commands. Losing the relay ends the run.
 2. Run one [`openBrowse`](../runtime/guest.mjs) client per script through
    `role browse`. It speaks MCP on its standard streams and offers `execute`,
    `status` and `tabs`. The role refuses to start it without a running relay.

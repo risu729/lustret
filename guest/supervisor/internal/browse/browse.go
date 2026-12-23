@@ -12,8 +12,8 @@ const (
 	Program = "/opt/lustret/browse"
 	// Address is where the relay listens. Only the guest can reach it.
 	Address = "127.0.0.1:19988"
-	// State holds the relay's token and pairing for one browser run. The
-	// supervisor creates and deletes it, so it never enters a saved profile.
+	// State holds the relay's token and pairings for one browser run. The
+	// supervisor creates and deletes it. The next relay knows no old pairing.
 	State = "/tmp/lustret-browse"
 
 	identity = "/opt/lustret/extension.id"
@@ -38,6 +38,8 @@ func Environment(id string) []string {
 		"OPENCODE_BROWSER_HOME=" + State,
 		"OPENCODE_BROWSER_STORE_ID=" + id,
 		"OPENCODE_BROWSER_AUTO_UPDATE=off",
+		// A client must not replace a lost relay outside the supervisor.
+		"OPENCODE_BROWSER_AUTOSTART=0",
 		// With paced input about half of the clicks in the trials never ended.
 		"OPENCODE_BROWSER_HUMAN_INPUT=off",
 	}

@@ -25,9 +25,11 @@ key and builds the supervisor offline, as the image does.
 2. Return a screenshot. Throw an error. The tab must stay usable.
 3. Cancel a script that sends requests. The outcome is unknown and no further
    request may arrive. The next script uses the same tab.
-4. Pass three minutes without use. The copy must not contain the relay's token.
-   An old tab handle is refused. The next script finds the page's marker in the
-   restored profile, after a new pairing.
-5. Close the task. No child process may remain.
+4. Pass three minutes without use. No process may remain and the copy must not
+   contain the relay's token. An old tab handle is refused. The next script
+   finds the page's marker in the restored profile, after a new pairing. The new
+   relay refuses the old token.
+5. Kill the relay during a script. The task must end without reporting the
+   operation as completed. No process may remain.
 
 See the [results and limitations](../../runtime.md#running-a-whole-task).
