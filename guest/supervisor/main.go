@@ -36,7 +36,8 @@ var product string
 func chrome(ctx context.Context) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, binary,
 		"--headless", "--no-first-run", "--no-default-browser-check",
-		"--remote-debugging-pipe", "--user-data-dir="+profile, "about:blank")
+		"--remote-debugging-pipe", "--user-data-dir="+profile,
+		"--proxy-server=http://"+proxyAddress, "about:blank")
 	cmd.Dir = home
 	cmd.Env = []string{"HOME=" + home, "LANG=C.UTF-8", "PATH=/usr/bin:/bin"}
 	return cmd
@@ -327,7 +328,7 @@ func main() {
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	ok := supervise(chrome(ctx), profile, newRelay(), os.Stdin, os.Stdout, 15*time.Second)
+	ok := serveNetwork(ctx) && supervise(chrome(ctx), profile, newRelay(), os.Stdin, os.Stdout, 15*time.Second)
 	interrupted := ctx.Err() != nil
 	stop()
 	if !ok || interrupted {
