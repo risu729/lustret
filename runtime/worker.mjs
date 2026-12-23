@@ -29,12 +29,19 @@ export class Task extends DurableObject {
   #session = session({
     storage: this.ctx.storage,
     guest: this.guest(),
-    browsers: this.ctx.exports.Browsers.getByName(owner),
+    // A stub that has failed once never works again, so use each for one call.
+    browsers: {
+      take: (...args) => this.#owned().take(...args),
+      release: (...args) => this.#owned().release(...args),
+    },
     // Storage holds back every reply until this write is safe.
     setAlarm: (at) => this.ctx.waitUntil(this.ctx.storage.setAlarm(at)),
     waitUntil: (work) => this.ctx.waitUntil(work),
   });
 
+  #owned() {
+    return this.ctx.exports.Browsers.getByName(owner);
+  }
   guest() {
     const { container } = this.ctx;
     return containerGuest({

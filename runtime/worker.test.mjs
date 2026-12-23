@@ -47,6 +47,7 @@ function serve(directory) {
           env: {
             OWNER: binding(props),
             OTHER: binding({ ...props, consumer: "other" }),
+            WIDER: binding({ ...props, scope: "other" }),
             UNKNOWN: binding({}),
           },
         },
@@ -104,23 +105,40 @@ test(
     const directory = await storage(t);
     const first = serve(directory);
     const unused = await call(first, "open_session");
-    const { task, next } = await call(first, "open_session");
+    const { task, next } = await call(first, "open_session", { profile: "shop" });
     await call(first, "execute", { task, operation: next, script: "1" });
     await first.dispose();
     const second = serve(directory);
     t.after(() => second.dispose());
     assert.deepEqual(await call(second, "status", { task }), { refused: "no_task" });
     assert.equal((await call(second, "status", { task: unused.task })).next, unused.next);
+    const held = async () => (await call(second, "list_profiles")).profiles[0].busy;
+    assert.equal(await held(), true);
+    await send(second, "alarm", task);
+    assert.equal(await held(), false);
   },
 );
+
+test("a reset of the shared object strands no profile", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const { task, next } = await call(server, "open_session", { profile: "shop" });
+  await call(server, "execute", { task, operation: next, script: "1" });
+  await send(server, "reset");
+  await send(server, "OWNER", "close_session", { task });
+  await send(server, "alarm", task);
+  const [{ busy }] = (await call(server, "list_profiles")).profiles;
+  assert.equal(busy, false);
+});
 
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
   const replies = await Promise.all(
-    ["OTHER", "UNKNOWN"].map((name) => send(server, name, "list_profiles", {})),
+    ["OTHER", "WIDER", "UNKNOWN"].map((name) => send(server, name, "list_profiles", {})),
   );
   assert.deepEqual(await Promise.all(replies.map((reply) => reply.text())), [
+    "Unknown consumer",
     "Unknown consumer",
     "Unknown consumer",
   ]);

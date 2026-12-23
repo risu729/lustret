@@ -24,6 +24,7 @@ export function sqlite(t) {
 
 export function nodeStorage(db) {
   return {
+    async sync() {},
     sql: {
       exec(query, ...values) {
         const rows = db.prepare(query).all(...values);

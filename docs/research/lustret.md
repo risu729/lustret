@@ -179,8 +179,11 @@ in that binding. It creates a random task ID and passes each call to the object
 of that task. A second class holds the owner's browsers and profiles. The
 [test](../../runtime/worker.test.mjs) ran it in the local Workers runtime with a
 synthetic guest. It has no deployment configuration yet. The records of a closed
-task are never deleted yet. They contain IDs, times and a saved copy's handle,
-and no scripts or results.
+task are never deleted yet, and asking for an unknown task creates an empty
+database. The records contain the profile's name, a saved copy's handle until
+the profile returns, and for every operation its IDs, its outcome and an unkeyed
+SHA-256 of its input. A guessed site or short script can be confirmed from that
+digest. Scripts and results are not stored.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
