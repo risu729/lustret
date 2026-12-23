@@ -4,15 +4,15 @@ The [Dockerfile](Dockerfile) builds the Linux x64 browser component.
 It includes Google Chrome Stable, CJK fonts, the native browse CLI and
 relay, the matching local Chrome extension and the TigrisFS binary.
 The [process supervisor](supervisor/main.go) can start and close one
-browser. The image has no automatic session entrypoint. Relay coordination,
-filesystem mounts, profile restoration, managed sign-in and deployment
+browser with its relay. The image has no automatic session entrypoint.
+Filesystem mounts, profile restoration, managed sign-in and deployment
 still require integration. The managed CRX is supplied at launch.
 
 ## Running a guest command
 
 The [private launcher](../runtime/guest.mjs) fixes the executable, working
-directory, role and streams for each Container exec. Chrome's supervisor
-uses UID and GID 10001. The installer uses 10002. All participating
+directory, role and streams for each Container exec. Chrome's supervisor and the
+browse client use UID and GID 10001. The installer uses 10002. All participating
 processes stay inside a single trusted guest.
 
 With Durable Object scheduling, the
@@ -77,16 +77,22 @@ rejects a symlink, an unexpected owner, group or other permissions, Chrome locks
 and a debugging port file. It never removes such files. The controller must
 ensure exclusive ownership before launch.
 
-1. Expect `started` on a line after Chrome reports its pinned version. The
-   two private pipe commands are `Browser.getVersion` and `Browser.close`.
-   No caller can supply flags, URLs or debugging commands. Check extension
-   and relay readiness separately before enabling traffic.
-2. Drain the task, close its tabs, then write `close <id>` followed by LF to
+1. Expect `started` on a line after Chrome reports its pinned version and the
+   [relay](supervisor/relay.go) has paired the packaged extension. Each run gets
+   a new relay token in `/tmp/lustret-browse`. The supervisor refuses to start
+   if that directory exists and deletes it before it confirms a close, so that
+   no token enters a saved profile. The private pipe carries fixed commands for
+   the version, the extension's own pages and the close. No caller can supply
+   flags, URLs or debugging commands. Losing the relay ends the run.
+2. Run one [`openBrowse`](../runtime/guest.mjs) client per script through
+   `role browse`. It speaks MCP on its standard streams and offers `execute`,
+   `status` and `tabs`. The role refuses to start it without a running relay.
+3. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
-   reply, process exit, pipe EOF and absence of locks. Startup and shutdown each
-   have a 15-second bound on the browser exchange. The controller allows 30
+   reply, process exit, pipe EOF and absence of locks. Startup, pairing
+   and shutdown each have a 15-second bound. The controller allows 30
    seconds for the whole close. Its caller bounds startup through the lease.
-3. Require the complete output `started\nclosed <id>\n` with the same ID
+4. Require the complete output `started\nclosed <id>\n` with the same ID
    **and** exit code zero. Output from before this request cannot name its
    ID. The [browser controller](../runtime/browser-run.mjs) enforces this.
    Lost input before the command triggers an attempted close and a failure.

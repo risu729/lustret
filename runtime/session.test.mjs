@@ -196,17 +196,10 @@ test("an operation outlives its call and blocks another one", async (t) => {
   assert.deepEqual(state.names(), ["start", "run"]);
 });
 
-test("tab handles belong to one browser and screenshots name them", async (t) => {
-  const shot = { width: 1, height: 1, scale: 1, mimeType: "image/png", data: "AAAA" };
+test("tab handles belong to one browser", async (t) => {
   const replies = [
     outcome({ tabs: [page(7), page(8)] }),
-    outcome({
-      tabs: [page(8, "Renamed"), page(9)],
-      screenshots: [
-        { tab: 8, ...shot },
-        { tab: 7, ...shot },
-      ],
-    }),
+    outcome({ tabs: [page(8, "Renamed"), page(9)] }),
     outcome({ tabs: [page(8)] }),
   ];
   const state = setup(t, { run: () => replies.shift() });
@@ -214,10 +207,6 @@ test("tab handles belong to one browser and screenshots name them", async (t) =>
   const [seven, eight] = one.tabs;
   const two = await state.execute(one.next);
   assert.deepEqual(two.tabs[0], { tab: eight.tab, title: "Renamed" });
-  assert.deepEqual(
-    two.result.screenshots.map(({ tab }) => tab),
-    [eight.tab],
-  );
   assert.deepEqual(await state.execute(two.next, { tab: seven.tab }), { refused: "no_tab" });
   await state.until(state.at + 4 * minute);
   // The restored browser uses number 8 again.

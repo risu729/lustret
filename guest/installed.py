@@ -28,8 +28,9 @@ class Installed(Trial):
 
 
 def check_shutdown():
-    """Use a separate private profile before installing any extensions."""
+    """Use a separate private profile and the relay that the supervisor starts."""
     profile = Path("/home/guest/profile")
+    relay = Path("/tmp/lustret-browse")
     assert not profile.exists()
     command = ["/opt/lustret/supervisor"]
     # Repeat with the same profile. Loss of the controller must prevent a save.
@@ -42,10 +43,11 @@ def check_shutdown():
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         ) as child:
-            assert select.select([child.stdout], [], [], 17)[0]
+            assert select.select([child.stdout], [], [], 32)[0]
             assert child.stdout.readline() == b"started\n"
             assert (profile / "SingletonLock").is_symlink()
             assert not (profile / "DevToolsActivePort").exists()
+            assert (relay / "relay-token").is_file()
             second = subprocess.run(
                 command,
                 input=b"close %b\n" % str(uuid.uuid4()).encode(),
@@ -60,6 +62,8 @@ def check_shutdown():
                 (0, b"closed %b\n" % request) if request else (1, b"")
             )
         assert not any(profile.glob("Singleton*"))
+        # The token must be gone before a controller can save the disk.
+        assert not relay.exists()
         prefs = json.loads((profile / "Default/Preferences").read_text())
         assert prefs["profile"]["exit_type"] == "Normal"
     print(
@@ -106,7 +110,6 @@ def diagnose_startup():
 
 def main():
     trial = Installed()
-    check_shutdown()
     version = Path("/trial/browse.lock").read_text().split()[1].removeprefix("v")
     root = Path("/opt/lustret")
     eid = (root / "extension.id").read_text().strip()
@@ -121,6 +124,7 @@ def main():
         "external_version": version,
     }
     shutil.copyfile(descriptor, CONFIG / descriptor.name)
+    check_shutdown()
 
     # A caller-supplied ID must never override the image's ID.
     os.environ["OPENCODE_BROWSER_STORE_ID"] = ("b" if eid.startswith("a") else "a") * 32

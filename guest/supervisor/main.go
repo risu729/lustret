@@ -1,6 +1,7 @@
-// Command supervisor owns one Chrome process and its private debugging pipe.
-// It accepts only a request to close the browser. No browser protocol message
-// or child output crosses the outer control channel.
+// Command supervisor owns one Chrome process, its private debugging pipe and
+// the browse relay paired with it. It accepts only a request to close the
+// browser. No browser protocol message or child output crosses the outer
+// control channel.
 package main
 
 import (
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -59,6 +61,7 @@ type browser struct {
 	reply   *os.File
 	frames  *bufio.Reader
 	child   *exec.Cmd
+	last    int
 	exited  chan struct{}
 	exitErr error
 }
@@ -88,7 +91,7 @@ func start(cmd *exec.Cmd) (*browser, error) {
 		release(send)
 		return nil, err
 	}
-	b := &browser{send, receive, bufio.NewReaderSize(receive, 64<<10), cmd, make(chan struct{}), nil}
+	b := &browser{send, receive, bufio.NewReaderSize(receive, 64<<10), cmd, 0, make(chan struct{}), nil}
 	go func() {
 		b.exitErr = cmd.Wait()
 		close(b.exited)
@@ -108,13 +111,21 @@ func (b *browser) finish() {
 	}
 }
 
+type request struct {
+	ID     int    `json:"id"`
+	Method string `json:"method"`
+	Params any    `json:"params,omitempty"`
+}
+
 // No subscriptions. Expect exactly one bounded NUL-delimited reply to each
 // fixed command. An unexpected event, EOF or extra reply fails the run.
-func (b *browser) exchange(request string, id int, deadline time.Time) bool {
-	if b.command.SetWriteDeadline(deadline) != nil || b.reply.SetReadDeadline(deadline) != nil {
+func (b *browser) call(method string, params, result any, deadline time.Time) bool {
+	b.last++
+	command, err := json.Marshal(request{b.last, method, params})
+	if err != nil || b.command.SetWriteDeadline(deadline) != nil || b.reply.SetReadDeadline(deadline) != nil {
 		return false
 	}
-	if _, err := io.WriteString(b.command, request+"\x00"); err != nil {
+	if _, err := b.command.Write(append(command, 0)); err != nil {
 		return false
 	}
 	frame, err := b.frames.ReadSlice(0)
@@ -122,15 +133,44 @@ func (b *browser) exchange(request string, id int, deadline time.Time) bool {
 		return false
 	}
 	var answer struct {
-		ID     int
-		Error  json.RawMessage
-		Result *struct{ Product string }
+		ID            int
+		Error, Result json.RawMessage
 	}
-	if json.Unmarshal(frame[:len(frame)-1], &answer) != nil ||
-		answer.ID != id || answer.Error != nil || answer.Result == nil {
-		return false
+	return json.Unmarshal(frame[:len(frame)-1], &answer) == nil &&
+		answer.ID == b.last && answer.Error == nil && answer.Result != nil &&
+		json.Unmarshal(answer.Result, result) == nil
+}
+
+func (b *browser) verified(deadline time.Time) bool {
+	var version struct{ Product string }
+	return b.call("Browser.getVersion", nil, &version, deadline) && version.Product == product
+}
+
+type target struct{ TargetID, Type, URL string }
+
+func (b *browser) targets(origin string, deadline time.Time) []target {
+	var list struct{ TargetInfos []target }
+	if !b.call("Target.getTargets", nil, &list, deadline) {
+		return nil
 	}
-	return id == 2 || answer.Result.Product == product
+	return slices.DeleteFunc(list.TargetInfos, func(t target) bool {
+		return !strings.HasPrefix(t.URL, origin)
+	})
+}
+
+func (b *browser) open(address string, deadline time.Time) bool {
+	return b.call("Target.createTarget", map[string]string{"url": address}, &struct{}{}, deadline)
+}
+
+// The extension opens a page of its own on installation too.
+func (b *browser) closePages(origin string, deadline time.Time) bool {
+	for _, t := range b.targets(origin, deadline) {
+		if t.Type == "page" &&
+			!b.call("Target.closeTarget", map[string]string{"targetId": t.TargetID}, &struct{}{}, deadline) {
+			return false
+		}
+	}
+	return true
 }
 
 // The controller names each close request with a fresh UUID. Only a reply
@@ -153,7 +193,14 @@ func requested(input io.Reader) string {
 	return name
 }
 
-func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, limit time.Duration) bool {
+// companion is the program that drives the browser for the controller.
+type companion interface {
+	connect(b *browser, end time.Time) bool
+	gone() <-chan struct{}
+	stop() bool
+}
+
+func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, output io.Writer, limit time.Duration) bool {
 	if product == "" || !unlocked(path) {
 		return false
 	}
@@ -162,7 +209,8 @@ func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, li
 		return false
 	}
 	defer b.finish()
-	if !b.exchange(`{"id":1,"method":"Browser.getVersion"}`, 1, time.Now().Add(limit)) {
+	defer driver.stop()
+	if !b.verified(time.Now().Add(limit)) || !driver.connect(b, time.Now().Add(limit)) {
 		return false
 	}
 	if _, err := io.WriteString(output, "started\n"); err != nil {
@@ -170,22 +218,25 @@ func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, li
 	}
 	stop := make(chan string, 1)
 	go func() { stop <- requested(input) }()
-	var request string
+	var name string
 	select {
 	case <-b.exited:
 		return false
-	case request = <-stop:
+	case <-driver.gone():
+	case name = <-stop:
 	}
-	// Try to close on a lost controller too, without authorizing a save.
+	// Try to close on a lost controller or driver too, without authorizing a
+	// save.
+	stopped := driver.stop()
 	end := time.Now().Add(limit)
-	if !b.exchange(`{"id":2,"method":"Browser.close"}`, 2, end) {
+	if !b.call("Browser.close", nil, &struct{}{}, end) {
 		return false
 	}
 	select {
 	case <-time.After(time.Until(end)):
 		return false
 	case <-b.exited:
-		if request == "" || b.exitErr != nil || !unlocked(path) {
+		if name == "" || !stopped || b.exitErr != nil || !unlocked(path) {
 			return false
 		}
 		// An extra frame can arrive after the acknowledgment. A child
@@ -193,7 +244,7 @@ func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, li
 		if _, err := b.frames.ReadByte(); !errors.Is(err, io.EOF) {
 			return false
 		}
-		_, err := io.WriteString(output, "closed "+request+"\n")
+		_, err := io.WriteString(output, "closed "+name+"\n")
 		return err == nil
 	}
 }
@@ -206,7 +257,7 @@ func main() {
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	ok := supervise(chrome(ctx), profile, os.Stdin, os.Stdout, 15*time.Second)
+	ok := supervise(chrome(ctx), profile, newRelay(), os.Stdin, os.Stdout, 15*time.Second)
 	interrupted := ctx.Err() != nil
 	stop()
 	if !ok || interrupted {

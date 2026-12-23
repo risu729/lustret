@@ -113,6 +113,13 @@ func (hook onStarted) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// absent stands in for browse where only Chrome matters.
+type absent struct{}
+
+func (absent) connect(*browser, time.Time) bool { return true }
+func (absent) gone() <-chan struct{}            { return nil }
+func (absent) stop() bool                       { return true }
+
 func TestSupervise(t *testing.T) {
 	previous := product
 	product = "Chrome/1"
@@ -193,7 +200,7 @@ func TestSupervise(t *testing.T) {
 					context.AfterFunc(ctx, func() { _ = held.Close() })
 				}
 			}))
-			ok := supervise(cmd, cmd.Dir, input, report, time.Second)
+			ok := supervise(cmd, cmd.Dir, absent{}, input, report, time.Second)
 			if ok != (tc.want == closed) || output.String() != tc.want {
 				t.Fatalf("supervise returned %t with %q, expected %q", ok, output.String(), tc.want)
 			}

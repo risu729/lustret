@@ -1,0 +1,33 @@
+# A whole task with real Chrome
+
+Run the [task session](../../../../runtime/session.mjs), the
+[script client](../../../../runtime/script.mjs), the
+[browser controller](../../../../runtime/browser-run.mjs) and the
+[guest supervisor](../../../../guest/supervisor/) with real Chrome and browse.
+The clock, the snapshot store, the slots and Container exec are simulated.
+
+Follow the [input setup](../delivery/README.md#prepare-the-inputs). Use an
+unprivileged user on Linux amd64 with nested user namespaces, bubblewrap,
+OpenSSL and Chrome's shared libraries, and the repository's Go and Node
+versions.
+
+```sh
+mise exec -- bash docs/research/fixtures/session/run.sh "$chrome" "$scratch"
+```
+
+[The launcher](run.sh) starts a new network namespace with only loopback and
+temporary writable mounts. [The setup](guest.sh) packs the extension with a new
+key and builds the supervisor offline, as the image does.
+[The driver](control.mjs) prints one line per script and `PASS` at the end.
+
+1. Fill in a form and click in the first script. Follow the link in the second.
+   The page accepts trusted input only.
+2. Return a screenshot. Throw an error. The tab must stay usable.
+3. Cancel a script that sends requests. The outcome is unknown and no further
+   request may arrive. The next script uses the same tab.
+4. Pass three minutes without use. The copy must not contain the relay's token.
+   An old tab handle is refused. The next script finds the page's marker in the
+   restored profile, after a new pairing.
+5. Close the task. No child process may remain.
+
+See the [results and limitations](../../runtime.md#running-a-whole-task).

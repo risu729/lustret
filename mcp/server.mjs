@@ -23,7 +23,7 @@ const tools = {
   },
   execute: {
     description:
-      "Run JavaScript that drives the browser of a task. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. If personNeeded is true, stop and tell the user what the page asks for. A null result means that this call did not see the operation end. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
+      "Run JavaScript that drives the browser of a task. script is the body of an async function: return a value to get it, or a screenshot from await page.screenshot(). It has a Playwright-style page for the tab (goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector, evaluate). await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. console output is returned too. page.close, context.newPage and handoff do not work here. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. If personNeeded is true, stop and tell the user what the page asks for. A null result means that this call did not see the operation end. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
     annotations: { ...destroy, openWorldHint: true },
   },
   status: {
@@ -97,9 +97,8 @@ function render(name, reply) {
   const acted = name === "execute" || (name === "clear_site_data" && !reply.confirm);
   const isError = acted && !succeeded(reply.operation);
   if (!reply.result) return { isError, content: [text(JSON.stringify(reply))] };
-  const { screenshots } = reply.result;
-  const shown = screenshots.map(({ tab, width, height, scale }) => ({ tab, width, height, scale }));
-  const result = { ...reply.result, screenshots: shown };
+  // The text says how large each image is if the script returned it.
+  const { screenshots, ...result } = reply.result;
   return {
     isError,
     content: [
