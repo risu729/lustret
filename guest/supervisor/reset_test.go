@@ -13,17 +13,23 @@ import (
 func TestUnder(t *testing.T) {
 	const domain = "example.test"
 	for address, want := range map[string]bool{
-		"https://example.test/":               true,
-		"http://a.b.example.test:8080/x":      true,
-		"blob:https://app.example.test/id":    true,
-		"https://notexample.test/":            false,
-		"https://example.test.other.test/":    false,
-		"https://other.test/?u=example.test":  false,
-		"https://example.test@other.test/":    false,
-		"chrome-extension://example/x.html":   false,
-		"about:blank":                         false,
-		"data:text/html,https://example.test": false,
-		"https://[broken/":                    false,
+		"https://example.test/":                    true,
+		"http://a.b.example.test:8080/x":           true,
+		"blob:https://app.example.test/id":         true,
+		"https://example.test/#/50% off":           true,
+		"https://example.test/%zz":                 true,
+		"https://example.test?x":                   true,
+		"https://user@example.test:1/":             true,
+		"https://other.test/@example.test/":        false,
+		"https://other.test/https://example.test/": false,
+		"https://notexample.test/":                 false,
+		"https://example.test.other.test/":         false,
+		"https://other.test/?u=example.test":       false,
+		"https://example.test@other.test/":         false,
+		"chrome-extension://example/x.html":        false,
+		"about:blank":                              false,
+		"data:text/html,https://example.test":      false,
+		"https://[broken/":                         false,
 	} {
 		if under(address, domain) != want {
 			t.Errorf("unexpected scope of %s", address)

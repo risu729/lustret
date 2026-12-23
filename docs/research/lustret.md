@@ -201,8 +201,9 @@ Only synthetic Containers have run it.
 - Tab handles are random and die with the browser. Chrome can reuse its own tab
   numbers after a restart.
 - A start may take two minutes, a script ten and a save five. A script is then
-  stopped as with `cancel`. The other two end the task. All limits here are
-  proposals to bound the cost.
+  stopped as with `cancel`. The other two end the task. A site reset cannot stop
+  and may go on for 90 seconds after a `cancel`. All limits here are proposals
+  to bound the cost.
 - One [browse client](../../runtime/script.mjs) runs per script. A script
   without a tab gets a new one. `personNeeded` stays false until managed Pateat
   can report it. A script cannot
@@ -350,13 +351,19 @@ The remaining choices are proposals. They are implemented and open to change.
 - The [guest](../../guest/supervisor/reset.go) closes the task's tabs of that
   site first, so that no page keeps its sessionStorage or writes during the
   deletion. A `beforeunload` handler cannot prevent that. An `about:blank` popup
-  of the site stays open.
+  of the site stays open. So does a tab that has moved on to another site. Going
+  back in it can bring the old page with its sessionStorage and scripts back.
 - It then makes the [same calls](../../guest/supervisor/reset.js) as the button
   in Chrome's settings instead of using a cleanup extension or a list of storage
-  calls. It waits until Chrome lists nothing of the site any more.
+  calls. It waits until that page would show no data of the site any more.
+- A request that outlives its page, such as an analytics beacon, can set a
+  cookie after the reset. So can a navigation that another site has started. In
+  a test both restored a cookie. Check the page before relying on the logged-out
+  state.
 - The operation ends as failed if a tab does not close, if data remains or if
   Chrome's own list of suffixes splits the domain into several sites. In the
-  last case nothing was deleted. A failed deletion is never broadened.
+  last case the tabs are closed and nothing is deleted. A failed deletion is
+  never broadened.
 
 A reset removes only the browser's copy of a login. The site's server may still
 accept that session elsewhere. A tab of another site that embeds this one stays

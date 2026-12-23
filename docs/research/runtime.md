@@ -207,7 +207,7 @@ runs passed. Every run used loopback pages and one machine. It replaced
 Container exec with child processes, so it did not check the role, the real
 limits of a Container or its snapshots.
 
-A third version added a site reset, and all five runs passed. Two pages at
+A third version added a site reset, and all nine runs passed. Two pages at
 `app.example.localhost` and `other.localhost` each stored a cookie,
 localStorage, sessionStorage, an IndexedDB database and a service worker. Both
 were clicked, tried to stay open through `beforeunload` and wrote again while

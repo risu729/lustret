@@ -3,7 +3,6 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -20,13 +19,17 @@ const (
 //go:embed reset.js
 var reset string
 
-// under reports whether an address belongs to the domain or a host under it.
+// under reports whether an address belongs to the domain or a host under it. Go's
+// own parser rejects some paths that Chrome accepts, so look at the host only.
 func under(address, domain string) bool {
-	parsed, err := url.Parse(strings.TrimPrefix(address, "blob:"))
-	if err != nil {
+	scheme, rest, _ := strings.Cut(strings.TrimPrefix(address, "blob:"), "://")
+	if scheme != "http" && scheme != "https" {
 		return false
 	}
-	host := parsed.Hostname()
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	host, _, _ := strings.Cut(rest[strings.LastIndex(rest, "@")+1:], ":")
 	return host == domain || strings.HasSuffix(host, "."+domain)
 }
 

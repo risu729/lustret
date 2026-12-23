@@ -369,6 +369,22 @@ test("a browser lost during a site reset ends the task", async (t) => {
   assert(free(state));
 });
 
+test("a slow site reset outlives a cancel and keeps the profile", async (t) => {
+  const held = gate();
+  const state = setup(t, { profile: "shared", clear: () => held.promise });
+  const args = { operation: state.first, site: "example.com", confirm: "example.com" };
+  const clearing = state.call("clear_site_data", args);
+  await state.reached("clear");
+  const cancelling = state.call("cancel", { operation: state.first });
+  await turn();
+  await state.until(state.at + 1.5 * minute - 1);
+  held.resolve({ cleared: true, tabs: [] });
+  assert.equal((await cancelling).operation.phase, "completed");
+  assert.equal((await clearing).operation.failed, false);
+  await state.call("close_session");
+  assert.deepEqual(state.pool.take("next", "shared"), { snapshot: "private-handle" });
+});
+
 test("a cancel before the browser is ready sends nothing", async (t) => {
   const held = gate();
   const state = setup(t, { start: () => held.promise });

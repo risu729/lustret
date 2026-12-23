@@ -13,6 +13,8 @@ const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
 // How long a script may take to stop when asked.
 const stopLimit = minute / 2;
+// A site reset cannot stop. The supervisor ends it within about 65 seconds.
+const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
 const callLimit = minute / 2;
 const listLimit = 100;
@@ -88,7 +90,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
     let due = run.idleAt;
     if (run.savingAt !== null) due = next;
     else if (run.operation)
-      due = run.browser ? (run.operation.stoppedAt ?? next) + stopLimit : next;
+      due = run.browser ? (run.operation.stoppedAt ?? next) + run.operation.stopLimit : next;
     setAlarm(Math.min(next, due));
   }
 
@@ -184,8 +186,9 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
   }
 
   // input is everything that decides what the operation does to a site. send
-  // gets the browser, a signal to stop and the number of the chosen tab.
-  async function admit({ operation, repeats = null, keepOpenMinutes, tab, input, send }) {
+  // gets the browser, a signal to stop and the number of the chosen tab. limit is
+  // how long it may go on after that signal.
+  async function admit({ operation, repeats = null, keepOpenMinutes, tab, input, send, limit }) {
     const digest = await sha256(JSON.stringify(input));
     const { reply, outcome } = await exclusive(async () => {
       const scope = current();
@@ -233,6 +236,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         stopping: new AbortController(),
         startedAt: clock(),
         stoppedAt: null,
+        stopLimit: limit,
       };
       const target = run.tabs.get(tab)?.id ?? null;
       const work = own(
@@ -309,6 +313,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         ...args,
         tab,
         input: ["execute", script, tab ?? null],
+        limit: stopLimit,
         send: (browser, stopping, id) => browser.run({ script, tab: id }, stopping),
       }),
     async clear_site_data({ site, confirm, ...args }) {
@@ -321,6 +326,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
       const state = await admit({
         ...args,
         input: ["clear_site_data", domain],
+        limit: resetLimit,
         async send(browser) {
           const { cleared, tabs } = await browser.clear(domain);
           return { failed: !cleared, personNeeded: false, tabs };
@@ -409,7 +415,7 @@ export function session({ storage, guest, browsers, setAlarm, waitUntil, clock =
         waitUntil(operation.work);
         const { stoppedAt } = operation;
         const late = browser
-          ? stoppedAt !== null && now - stoppedAt >= stopLimit
+          ? stoppedAt !== null && now - stoppedAt >= operation.stopLimit
           : age >= startLimit;
         if (late) return abandon(run);
       } else if (run.savingAt !== null) {

@@ -92,9 +92,10 @@ ensure exclusive ownership before launch.
    [deletes one site's data](supervisor/reset.go). The supervisor closes the
    site's tabs, opens Chrome's own site settings page in a tab of its own and
    makes the [same calls](supervisor/reset.js) as its delete button. It answers
-   `cleared <id>` once Chrome lists nothing of the site any more. It answers
-   `failed <id>` if a tab stays open, if Chrome splits the domain into several
-   sites or if data remains after 20 seconds. Any other result ends the run.
+   `cleared <id>` once that page would show no data of the site any more. It
+   answers `failed <id>` if a tab stays open, if Chrome splits the domain into
+   several sites or if data remains after 20 seconds. Any other result ends the
+   run.
 4. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. Startup, pairing
