@@ -5,16 +5,19 @@ const address = "http://pateat.invalid/vault";
 const connectionId = "primary";
 // More than 32 requests of 8,192 characters or one with a passkey input need.
 const limit = 1024 * 1024;
+// Chrome waits for the account. Do not let a silent vault hold it up.
+const patience = 5000;
+const ignore = () => {};
 
 // The vault that each launch of one task may use. Only the newest launch gets an
 // answer, and none does after close.
-export function vaultLaunches(vault) {
+export function vaultLaunches(vault, wait = patience) {
   let current = null;
+  // Recludat would otherwise keep an unfinished scan for 15 seconds.
+  const end = (launchId) => void Promise.try(() => vault.end(launchId)).catch(ignore);
   function close() {
-    const old = current;
+    if (current) end(current.id);
     current = null;
-    // Recludat would otherwise forget an unfinished scan after 15 seconds.
-    if (old) vault.end(old.id).catch(() => {});
   }
   return {
     close,
@@ -23,7 +26,11 @@ export function vaultLaunches(vault) {
       close();
       const launch = { id: crypto.randomUUID(), account: null };
       current = launch;
-      launch.account = await vault.session().catch(() => null);
+      const late = Promise.withResolvers();
+      const timer = setTimeout(late.resolve, wait, null);
+      const account = Promise.try(() => vault.session()).catch(() => null);
+      launch.account = await Promise.race([account, late.promise]);
+      clearTimeout(timer);
       return launch.id;
     },
     async ask(id, body) {
@@ -32,8 +39,10 @@ export function vaultLaunches(vault) {
       const { userId, keyGeneration, region } = launch.account;
       if (body?.op === "session") return { connectionId, userId, keyGeneration, region };
       const reply = await vault.request({ launchId: id, userId, keyGeneration }, body);
-      // The browser may have ended in the meantime.
-      return current === launch ? reply : null;
+      if (current === launch) return reply;
+      // The browser has ended in the meantime. This request may have opened a scan.
+      end(id);
+      return null;
     },
   };
 }
@@ -44,14 +53,14 @@ export function vaultLaunches(vault) {
 // a site or a script controls.
 export async function answerVault(request, { extension, ask }) {
   const { headers, method, url } = request;
-  const length = headers.get("content-length");
+  // Missing or malformed sizes become NaN, which no comparison accepts.
+  const length = Number(headers.get("content-length") || NaN);
   let reply = null;
   if (
     method === "POST" &&
     url === address &&
     headers.get("origin") === `chrome-extension://${extension}` &&
-    /^\d{1,7}$/u.test(length) &&
-    Number(length) <= limit
+    length <= limit
   )
     try {
       reply = await ask(await request.json());

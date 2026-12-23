@@ -2,7 +2,6 @@
 // and bindings of their deployment configurations. The build and the upload's
 // dry run do not compare those with the code.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +9,8 @@ import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
-import { digest, id, pack } from "../managed/crx.fixture.mjs";
+import { build, id, pack, release } from "../managed/release.fixture.mjs";
+import { verifyManaged } from "../managed/verify.mjs";
 import { docker, engine } from "./engine.mjs";
 
 const settings = {
@@ -67,17 +67,9 @@ const network = {
   },
 };
 
-// A small extension in place of managed Pateat. It asks for the vault as Pateat
-// does and shows nothing.
-function release() {
-  const manifest = {
-    manifest_version: 3,
-    name: "Synthetic Pateat",
-    version: "0.1.0",
-    host_permissions: ["http://*/*"],
-    background: { service_worker: "background.js" },
-    web_accessible_resources: [{ resources: ["frame.html"], matches: ["http://*/*"] }],
-  };
+// A small extension in place of managed Pateat, with the manifest that a release
+// must have. It asks for the vault as Pateat does and shows nothing.
+function synthetic() {
   const background = `const ask = async (body) => {
   const reply = await fetch("http://pateat.invalid/vault", {
     method: "POST", body: JSON.stringify(body), credentials: "omit", redirect: "error",
@@ -85,32 +77,12 @@ function release() {
   return reply.json();
 };
 ask({ op: "session" }).then((account) => ask({ op: "scan", previous: null, account }));`;
-  const zip = execFileSync(
-    "/usr/bin/python3",
-    [
-      "-IBSc",
-      `import io, json, sys, zipfile
-out = io.BytesIO()
-with zipfile.ZipFile(out, "w") as archive:
-    for name, text in json.load(sys.stdin).items():
-        archive.writestr(name, text)
-sys.stdout.buffer.write(out.getvalue())`,
-    ],
-    {
-      input: JSON.stringify({
-        "manifest.json": JSON.stringify(manifest),
-        "background.js": background,
-        "frame.html": "synthetic",
-      }),
-    },
-  );
-  const crx = pack(zip);
-  const receipt = { version: manifest.version, id, sha256: digest(crx), size: crx.length };
-  return { crx, receipt };
+  const crx = pack(build({}, { background }));
+  return { crx, receipt: verifyManaged(release(crx, Buffer.from("synthetic"))) };
 }
 
 async function managed(runtime) {
-  const { crx, receipt } = release();
+  const { crx, receipt } = synthetic();
   Object.assign(runtime.config.env, {
     PATEAT: { type: "json", value: receipt },
     ASSETS: { type: "worker", worker: "recludat-vault" },
@@ -343,37 +315,21 @@ test("only the managed extension reaches the vault, for its own launch", limit, 
   const { result } = await use("execute", {
     task,
     operation,
-    // The script itself, a page and the extension's own frame in a page.
+    // Neither the script itself nor a page can ask in the extension's name.
     script: `const url = "http://pateat.invalid/vault";
 const init = {
   method: "POST", body: '{"op":"scan","previous":"forged"}',
   headers: { origin: "chrome-extension://${id}" },
 };
-const send = ([to, options]) => fetch(to, options).then(({ ok }) => ok, () => false);
-const attempts = [
-  () => fetch(url, init).then(({ ok }) => ok),
-  () => page.evaluate(send, [url, init]),
-  async () => {
-    await page.goto("http://shop.example.com/").catch(() => {});
-    await page.evaluate(async (src) => {
-      const frame = document.createElement("iframe");
-      const loaded = new Promise((resolve) => { frame.onload = resolve; });
-      frame.src = src;
-      document.documentElement.append(frame);
-      await loaded;
-    }, "chrome-extension://${id}/frame.html");
-    const frame = page.frames().find((one) => one.url().startsWith("chrome-extension:"));
-    return frame.evaluate(send, [url, init]);
-  },
-];
-const results = [];
-for (const attempt of attempts) {
-  try { results.push(await attempt()); } catch { results.push("refused"); }
-}
-return JSON.stringify(results);`,
+let own = "answer";
+try { await fetch(url, init); } catch ({ message }) { own = message; }
+const page_ = await page.evaluate(
+  ([to, options]) => fetch(to, options).then(({ ok }) => ok, () => false), [url, init]);
+return JSON.stringify([own, page_]);`,
   });
-  // browse adds a line about the page that was opened.
-  assert.deepEqual(JSON.parse(result.text.split("\n", 1)[0]), ["refused", false, "refused"]);
+  const [own, web] = JSON.parse(result.text);
+  assert.match(own, /^fetch is not available in execute/u);
+  assert.equal(web, false);
   await use("close_session", { task });
   const calls = await asked();
   const [[session, body], end] = calls;

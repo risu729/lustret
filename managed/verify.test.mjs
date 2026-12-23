@@ -1,67 +1,25 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { test } from "node:test";
-import { digest, id, identifier, pack } from "./crx.fixture.mjs";
-import { verifyManaged } from "./verify.mjs";
-
-// Synthetic Pateat build. No account, extension profile or private key file.
-const version = "0.1.0";
-const permissions = ["storage", "offscreen", "alarms", "idle"];
-const login = { matches: ["http://*/*", "https://*/*"], js: ["scripts/login.js"] };
-const passkey = { matches: ["http://localhost/*", "https://*/*"], js: ["scripts/passkey.js"] };
-const manifest = {
-  manifest_version: 3,
-  name: "Pateat",
-  version,
+import {
+  archive,
+  build,
+  digest,
+  id,
+  identifier,
+  login,
+  manifest,
+  pack,
+  passkey,
   permissions,
-  host_permissions: ["https://*/*", "http://*/*"],
-  background: { service_worker: "background.js" },
-  content_scripts: [login, passkey],
-};
-
-// Use the standard library to produce real ZIPs with independent CRCs.
-function archive(bytes, { stored = false, extra = [] } = {}) {
-  return execFileSync(
-    "/usr/bin/python3",
-    [
-      "-IBS",
-      "-c",
-      `
-import base64, io, json, sys, zipfile
-data = json.load(sys.stdin)
-out = io.BytesIO()
-mode = zipfile.ZIP_STORED if data["stored"] else zipfile.ZIP_DEFLATED
-with zipfile.ZipFile(out, "w", compression=mode) as z:
-    z.writestr("manifest.json", base64.b64decode(data["manifest"]))
-    for path in ["background.js", "scripts/login.js", "scripts/passkey.js", *data["extra"]]:
-        z.writestr(path, "void 0;")
-sys.stdout.buffer.write(out.getvalue())
-`,
-    ],
-    {
-      input: JSON.stringify({ manifest: bytes.toString("base64"), stored, extra }),
-    },
-  );
-}
-
-function build(changes, options) {
-  return archive(Buffer.from(JSON.stringify({ ...manifest, ...changes })), options);
-}
+  release as releaseOf,
+  version,
+} from "./release.fixture.mjs";
+import { verifyManaged } from "./verify.mjs";
 
 const zip = build({ key: "ordinary", permissions: permissions.slice(0, -1) });
 const body = build();
 const crx = pack(body);
-function release(bytes = crx, v = version) {
-  const sha = digest(bytes);
-  return {
-    pin: "risu729/pateat v" + v + " " + sha + "\n",
-    checksums:
-      digest(zip) + "  pateat-" + v + "-chrome.zip\n" + sha + "  pateat-" + v + "-managed.crx\n",
-    zip,
-    crx: bytes,
-  };
-}
-
+const release = (bytes = crx, v = version) => releaseOf(bytes, zip, v);
 test("the receipt binds the canonical pin, both release files and the signing ID", () => {
   const input = release();
   const receipt = verifyManaged(input);
@@ -154,6 +112,7 @@ test("ordinary, probe and unreviewed extension grants cannot replace the managed
     { web_accessible_resources: [] },
     { update_url: "https://example.test/update" },
     { content_security_policy: { extension_pages: "default-src 'self'" } },
+    { content_security_policy: undefined },
     { additional_setting: true },
     { background: { service_worker: "missing.js" } },
     { content_scripts: [{ ...login, js: ["unknown.js"] }] },
@@ -165,12 +124,8 @@ test("ordinary, probe and unreviewed extension grants cannot replace the managed
 });
 
 test("reviewed WXT declarations, directory names and entry limits apply together", () => {
-  const policy =
-    "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; " +
-    "connect-src 'self' https: http://localhost:* http://127.0.0.1:*";
   const shape = {
     minimum_chrome_version: "145",
-    content_security_policy: { extension_pages: policy },
     background: { service_worker: "background.js", type: "module" },
     content_scripts: [
       { ...login, all_frames: true, run_at: "document_start", world: "MAIN" },

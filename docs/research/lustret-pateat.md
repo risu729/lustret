@@ -43,7 +43,8 @@ keep.
 The [vault entrypoint](../../runtime/vault.mjs) implements this path. Before
 each start of Chrome, also after a restore, the task's Durable Object installs
 the pinned release, asks Recludat for the connected account and gives the launch
-a random ID. It then
+a random ID. If Recludat has no account or takes over five seconds, Chrome
+starts anyway and Pateat gets no answer. The object then
 [intercepts one private hostname](https://developers.cloudflare.com/containers/configuration/workers-connections/)
 of the Container, with the task and the launch in the `props`. A request looks
 like this:
@@ -88,9 +89,11 @@ this in the built image with browse 0.5.1 and a small synthetic extension in
 place of Pateat. The extension got its answers. These got none:
 
 - an `execute` script with its own `fetch`, which browse refuses.
-- a page that names the extension's origin in a header, which Chrome ignores.
-- the extension's own frame inside a page. Chrome detaches browse from a tab
-  that contains another extension's frame.
+- a blank page that names the extension's origin in a header, which Chrome
+  ignores. The unit tests refuse a site's origin.
+
+The [release check](../../managed/README.md) refuses an extension whose files a
+page could open, so none of its frames can appear in a page.
 
 In a separate trial on 2026-12-23, `execute` offered no Node module, CDP session
 or request API either. It refused to change headers, to intercept requests and
