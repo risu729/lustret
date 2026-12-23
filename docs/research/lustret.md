@@ -178,12 +178,12 @@ entrypoint answers the public Worker's binding and nobody else, by fixed values
 in that binding. It creates a random task ID and passes each call to the object
 of that task. A second class holds the owner's browsers and profiles. The
 [test](../../runtime/worker.test.mjs) ran it in the local Workers runtime with a
-synthetic guest. It has no deployment configuration yet. The records of a closed
-task are never deleted yet, and asking for an unknown task creates an empty
-database. The records contain the profile's name, a saved copy's handle until
-the profile returns, and for every operation its IDs, its outcome and an unkeyed
-SHA-256 of its input. A guessed site or short script can be confirmed from that
-digest. Scripts and results are not stored.
+synthetic guest. The records of a closed task are never deleted yet, and asking
+for an unknown task creates an empty database. The records contain the profile's
+name, a saved copy's handle until the profile returns, and for every operation
+its IDs, its outcome and an unkeyed SHA-256 of its input. A guessed site or
+short script can be confirmed from that digest. Scripts and results are not
+stored.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -271,6 +271,19 @@ budget is a test candidate. Keep long transfers and profile saves independently
 observable. Reconcile lost completion messages using durable state and a bounded
 deadline. Killing the client or returning from a Worker request cannot prove
 guest shutdown.
+
+### Building the Workers
+
+The [private](../../runtime/cloudflare.config.ts) and
+[public](../../mcp/cloudflare.config.ts) configurations name the Workers
+`lustret-runtime` and `lustret-mcp`. Neither has a public address. The `Task`
+object chooses the image and size of its Container at each start, and
+Cloudflare's SSH access to the Containers is off. `mise run check:mcp` and
+`mise run check:runtime` build each Worker and validate the upload without
+credentials. The second one also builds the browser image and
+[runs both builds](../../runtime/built.mjs) with their configured names, exports
+and bindings in the local Workers runtime. No workflow deploys them, and none of
+this proves that the image runs in a Cloudflare Container.
 
 ## Isolation and recovery
 

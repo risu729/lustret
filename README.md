@@ -21,7 +21,8 @@ task can reuse its snapshot.
 The [public Worker](mcp/) checks the owner's Access assertion and offers the
 browser tools over MCP. The [private Worker](runtime/worker.mjs) runs each task
 in a Durable Object of its own. Its Containers have no network yet.
-These components have local tests. There is no deployed service yet.
+These components have local tests. CI also builds both Workers and validates
+their uploads. There is no deployed service yet.
 
 The [design review](docs/research/lustret.md) distinguishes initial targets
 from proposals. See the [measurements and reproduction code](docs/research/)
@@ -44,7 +45,10 @@ The local install sets up [hk](hk.pkl) for staged files. `mise run fix`
 applies formatters and automatic fixes. `mise run ci` checks the tracked
 files and runs the offline tests, including the loopback fixtures. The
 [CI workflow](.github/workflows/ci.yml) also builds and checks the
-[browser image](guest/) when its inputs change.
+[browser image](guest/) when the image, a Worker or a tool version changes. It
+then builds the private Worker with that image and runs both Workers together
+without a Container. `mise run check:runtime` does that last part locally with
+Docker.
 
 ## Licensing
 
