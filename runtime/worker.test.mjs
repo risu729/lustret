@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { build } from "esbuild";
+import { Miniflare } from "miniflare";
+import { parseReply } from "../mcp/tools.mjs";
+
+const { outputFiles } = await build({
+  entryPoints: [new URL("worker.fixture.mjs", import.meta.url).pathname],
+  bundle: true,
+  write: false,
+  format: "esm",
+  conditions: ["workerd"],
+  external: ["cloudflare:workers", "node:*"],
+});
+const script = outputFiles[0].text;
+
+const props = { consumer: "lustret-mcp", scope: "owner-v1" };
+const binding = (given) => ({
+  type: "worker",
+  worker: "runtime",
+  exportName: "Runtime",
+  props: given,
+});
+
+function serve(directory) {
+  return new Miniflare({
+    cf: false,
+    resourcePersistencePath: directory,
+    workers: [
+      {
+        config: {
+          name: "runtime",
+          compatibilityDate: "2026-12-17",
+          compatibilityFlags: ["nodejs_compat"],
+          manifest: {
+            mainModule: "index.mjs",
+            modules: { "index.mjs": { type: "esm", contents: script } },
+          },
+          exports: {
+            Runtime: { type: "worker" },
+            Task: { type: "durable-object", storage: "sqlite" },
+            Browsers: { type: "durable-object", storage: "sqlite" },
+          },
+          env: {
+            OWNER: binding(props),
+            OTHER: binding({ ...props, consumer: "other" }),
+            UNKNOWN: binding({}),
+          },
+        },
+        dev: { outboundService: { type: "fetcher", handler: assert.fail } },
+      },
+    ],
+  });
+}
+
+async function storage(t) {
+  const directory = await mkdtemp(join(tmpdir(), "lustret-worker-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+const send = (server, ...message) =>
+  server.dispatchFetch("http://local/", { method: "POST", body: JSON.stringify(message) });
+// Every reply must fit the contract with the public Worker.
+async function call(server, name, args = {}) {
+  const response = await send(server, "OWNER", name, args);
+  return parseReply(name, await response.json());
+}
+
+test("tasks share the named profiles of one owner", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  assert.deepEqual(await call(server, "list_profiles"), { profiles: [] });
+  const one = await call(server, "open_session", { profile: "shop" });
+  const two = await call(server, "open_session", { profile: "shop" });
+  assert.notEqual(one.task, two.task);
+  const execute = ({ task, next }, code) =>
+    call(server, "execute", { task, operation: next, script: code });
+
+  const ran = await execute(one, "first");
+  assert.deepEqual([ran.operation.phase, ran.result.text], ["completed", "fresh first"]);
+  const due = await (await send(server, "due", one.task)).json();
+  assert(due > Date.now() && due <= Date.now() + 60_000);
+  assert.deepEqual(await execute(two, "second"), { refused: "profile_in_use" });
+  const [busy] = (await call(server, "list_profiles")).profiles;
+  assert.deepEqual([busy.name, busy.busy], ["shop", true]);
+  assert.deepEqual(await call(server, "close_session", { task: one.task }), { closed: true });
+  assert.equal((await execute(two, "second")).result.text, "restore second");
+
+  // Another task ID finds nothing of these two.
+  assert.deepEqual(await call(server, "status", { task: crypto.randomUUID() }), {
+    refused: "no_task",
+  });
+  assert.deepEqual(await call(server, "status", { task: one.task }), { refused: "no_task" });
+});
+
+test(
+  "a new instance ends a task whose browser it does not hold",
+  { timeout: 60_000 },
+  async (t) => {
+    const directory = await storage(t);
+    const first = serve(directory);
+    const unused = await call(first, "open_session");
+    const { task, next } = await call(first, "open_session");
+    await call(first, "execute", { task, operation: next, script: "1" });
+    await first.dispose();
+    const second = serve(directory);
+    t.after(() => second.dispose());
+    assert.deepEqual(await call(second, "status", { task }), { refused: "no_task" });
+    assert.equal((await call(second, "status", { task: unused.task })).next, unused.next);
+  },
+);
+
+test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const replies = await Promise.all(
+    ["OTHER", "UNKNOWN"].map((name) => send(server, name, "list_profiles", {})),
+  );
+  assert.deepEqual(await Promise.all(replies.map((reply) => reply.text())), [
+    "Unknown consumer",
+    "Unknown consumer",
+  ]);
+});

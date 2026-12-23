@@ -19,7 +19,8 @@ One [list](runtime/browsers.mjs) limits the browsers that run at once and
 lends a named profile to one task from startup to confirmed shutdown. A later
 task can reuse its snapshot.
 The [public Worker](mcp/) checks the owner's Access assertion and offers the
-browser tools over MCP. Its private side is not connected yet.
+browser tools over MCP. The [private Worker](runtime/worker.mjs) runs each task
+in a Durable Object of its own. Its Containers have no network yet.
 These components have local tests. There is no deployed service yet.
 
 The [design review](docs/research/lustret.md) distinguishes initial targets

@@ -1,0 +1,73 @@
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { ownerBrowsers } from "./browsers.mjs";
+import { containerGuest } from "./container.mjs";
+import { session } from "./session.mjs";
+
+// The only caller is the public Worker, which has checked the owner. The binding
+// carries these values, so no request can choose them.
+const consumer = "lustret-mcp";
+const authorization = "owner-v1";
+const owner = "owner";
+
+// One object lends the browsers and named profiles of the owner.
+export class Browsers extends DurableObject {
+  #browsers = ownerBrowsers(this.ctx.storage);
+
+  take(run, profile) {
+    return this.#browsers.take(run, profile);
+  }
+  release(run, state) {
+    this.#browsers.release(run, state);
+  }
+  list() {
+    return this.#browsers.list();
+  }
+}
+
+// One object per task, on its own Container.
+export class Task extends DurableObject {
+  #session = session({
+    storage: this.ctx.storage,
+    guest: this.guest(),
+    browsers: this.ctx.exports.Browsers.getByName(owner),
+    // Storage holds back every reply until this write is safe.
+    setAlarm: (at) => this.ctx.waitUntil(this.ctx.storage.setAlarm(at)),
+    waitUntil: (work) => this.ctx.waitUntil(work),
+  });
+
+  guest() {
+    const { container } = this.ctx;
+    return containerGuest({
+      container,
+      image: container.images.browser,
+      instance: "standard-1",
+      // No network and no managed Pateat yet. The Container stays closed.
+      prepare: async () => {},
+    });
+  }
+  open(profile) {
+    return this.#session.open({ owner, task: this.ctx.id.name, authorization, profile });
+  }
+  call(name, args) {
+    return this.#session.call(name, args);
+  }
+  alarm() {
+    return this.#session.alarm();
+  }
+}
+
+// The private side of the RUNTIME binding.
+export class Runtime extends WorkerEntrypoint {
+  async call(name, args) {
+    const { props } = this.ctx;
+    if (props.consumer !== consumer || props.scope !== authorization)
+      throw new Error("Unknown consumer");
+    if (name === "open_session")
+      return this.ctx.exports.Task.getByName(crypto.randomUUID()).open(args.profile ?? null);
+    if (name === "list_profiles") return this.ctx.exports.Browsers.getByName(owner).list();
+    const { task, ...rest } = args;
+    return this.ctx.exports.Task.getByName(task).call(name, rest);
+  }
+}
+
+export default { fetch: () => new Response(null, { status: 404 }) };
