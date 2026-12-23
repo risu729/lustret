@@ -23,7 +23,8 @@ const (
 	// The runtime hands requests for this name to the Network entrypoint. No
 	// packet with it leaves the machine.
 	networkURL = "http://network.lustret.internal/"
-	// Managed Pateat asks here for the owner's vault. The runtime checks who asks.
+	// Managed Pateat asks here for the owner's vault and for its own service. The
+	// runtime checks who asks.
 	// Without a managed release nothing answers.
 	vaultHost = "pateat.invalid"
 	// Neither side sends more than this before the other has passed it on.

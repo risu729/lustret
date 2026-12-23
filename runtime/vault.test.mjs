@@ -26,6 +26,7 @@ test("only the current launch gets an answer, for the account of its start", asy
   const owner = vault();
   const launches = vaultLaunches(owner);
   assert.equal(await launches.ask(undefined, scan), null);
+  assert.equal(launches.current(undefined), false);
   const first = await launches.open();
   assert.deepEqual(await launches.ask(first, { op: "session" }), {
     connectionId: "primary",
@@ -38,8 +39,10 @@ test("only the current launch gets an answer, for the account of its start", asy
   const second = await launches.open();
   assert.deepEqual(owner.calls.at(-1), ["end", first]);
   assert.equal(await launches.ask(first, scan), null);
+  assert.deepEqual([first, second].map(launches.current), [false, true]);
   assert(await launches.ask(second, scan));
   launches.close();
+  assert.equal(launches.current(second), false);
   assert.equal(await launches.ask(second, { op: "session" }), null);
   launches.close();
   assert.equal(owner.calls.length, 4);
@@ -80,7 +83,10 @@ test("a launch without a usable vault starts and gets no answer", async () => {
   ];
   const answers = unusable.map(async (owner) => {
     const launches = vaultLaunches(owner, 10);
-    const answer = await launches.ask(await launches.open(), { op: "session" });
+    const launch = await launches.open();
+    // Settings and recipes work without the vault.
+    assert(launches.current(launch));
+    const answer = await launches.ask(launch, { op: "session" });
     launches.close();
     return answer;
   });

@@ -64,8 +64,8 @@ An answer needs all of these:
 - The method and the whole URL are the fixed ones, and the body has a declared
   size of at most 1 MiB.
 
-Any other request, a refusal by Recludat and a failure all end with an empty
-403. Pateat's
+Any other request for the vault, a refusal by Recludat and a failure all end
+with an empty 403. Pateat's
 [document](https://github.com/risu729/pateat/blob/main/docs/architecture.md#managed-catalog-sessions)
 lists the bodies. The object answers `session` itself and
 passes the others to Recludat with the account of the launch, so that the guest
@@ -76,6 +76,34 @@ the [guest's proxy](../../guest/supervisor/network.go), which would then need a
 certificate that Chrome trusts. With plain HTTP the request goes from Chrome to
 that proxy inside the Container and from there to the Durable Object's
 interception, as the [site relay](lustret-files.md#the-site-relay) does.
+
+On 2026-12-23 at 21:21 UTC the owner chose that Pateat does the same here as in
+ordinary Chrome. It reads and writes settings and recipes, fills codes sent by
+mail and SMS and may have a new site analysed. The owner knew that whoever takes
+over Lustret then gets passwords and codes. These requests go to the same host,
+and the
+[service entrypoint](../../runtime/service.mjs) passes them on:
+
+```text
+POST http://pateat.invalid/v1/settings     written by the guest
+Origin: chrome-extension://<32 letters>    written by the guest
+Pateat-Method: GET                         written by the guest
+props: { task, launch }                    attached by the Durable Object
+```
+
+The origin is checked as for the vault. The launch is checked once, before the
+request goes on. These requests also work without a usable vault. The extension
+always sends a POST and names the real method, because Chrome leaves the origin
+out of a GET. A page on this host could otherwise send the same GET as the
+extension.
+
+Lustret calls the `ManagedBrowser` entrypoint of `pateat-api`
+([API](https://github.com/risu729/pateat/blob/main/services/api/README.md#managedbrowser))
+over a Service Binding, whose props must be
+`{ consumer: "lustret-runtime", scope: "device-v1" }`. The service gets the real
+method, the URL, the content type and the body, and no other header or
+credential. It limits the sizes, and its answers reach the extension unchanged.
+A failure ends with an empty 503.
 
 **An origin does not authenticate a process.** Another program in the container,
 or an extension that can rewrite request headers, can send the same one. The
@@ -90,7 +118,8 @@ place of Pateat. The extension got its answers. These got none:
 
 - an `execute` script with its own `fetch`, which browse refuses.
 - a blank page that names the extension's origin in a header, which Chrome
-  ignores. The unit tests refuse a site's origin.
+  ignores. For the service Chrome first asks with a preflight, gets a 403 and
+  sends nothing more. The unit tests refuse a site's origin.
 
 The [release check](../../managed/README.md) refuses an extension whose files a
 page could open, so none of its frames can appear in a page.
@@ -100,11 +129,12 @@ or request API either. It refused to change headers, to intercept requests and
 to open the extension's address in a tab. Repeat that trial for each update of
 browse.
 
-Nothing is configured for a deployment: the Worker has neither a release nor a
-binding to Recludat, and starts Chrome without Pateat. On a real Container,
-confirm that the private name is intercepted and that an old launch gets no
-answer. Test concurrent requests, lost replies, extension service worker
-restarts, revoked builds and snapshot recovery with the real extension.
+Nothing is configured for a deployment: the Worker has neither a release nor
+bindings to Recludat and to Pateat's service, and starts Chrome without Pateat.
+On a real Container, confirm that the private name is intercepted and that an
+old launch gets no answer. Test concurrent requests, lost replies, extension
+service worker restarts, revoked builds and snapshot recovery with the real
+extension.
 
 An accepted launch says nothing about current vault contents. Exercise an edit
 from a second client while the browser stays open. The next selection must
@@ -119,8 +149,9 @@ result. Refresh a changed catalog and repeat selection. A key change or a failed
 refresh stops automatic use. Keep this check independent of startup and of the
 separate management MCP server.
 
-Fetch settings and recipes independently of vault data. A named browser
-profile does not choose the settings identity. Keep exclusions, defaults,
+Fetch settings and recipes independently of vault data. All browsers of the
+owner use one device of Pateat's service. A named browser profile does not
+choose the settings identity. Keep exclusions, defaults,
 quarantine, manual locks, pauses and policy changes effective during a run.
 Avoid copying interactive device credentials or Access cookies. If any
 required connection or policy is missing, stop automatic fill. Never

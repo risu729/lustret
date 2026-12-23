@@ -68,7 +68,7 @@ const network = {
 };
 
 // A small extension in place of managed Pateat, with the manifest that a release
-// must have. It asks for the vault as Pateat does and shows nothing.
+// must have. It asks for the vault and its service as Pateat does and shows nothing.
 function synthetic() {
   const background = `const ask = async (body) => {
   const reply = await fetch("http://pateat.invalid/vault", {
@@ -76,7 +76,11 @@ function synthetic() {
   });
   return reply.json();
 };
-ask({ op: "session" }).then((account) => ask({ op: "scan", previous: null, account }));`;
+const write = () => fetch("http://pateat.invalid/v1/settings?synthetic", {
+  method: "POST", body: "{}", credentials: "omit", redirect: "error",
+  headers: { "Content-Type": "application/json", "Pateat-Method": "PUT", Authorization: "Bearer x" },
+});
+ask({ op: "session" }).then((account) => ask({ op: "scan", previous: null, account })).then(write);`;
   const crx = pack(build({}, { background }));
   return { crx, receipt: verifyManaged(release(crx, Buffer.from("synthetic"))) };
 }
@@ -87,6 +91,7 @@ async function managed(runtime) {
     PATEAT: { type: "json", value: receipt },
     ASSETS: { type: "worker", worker: "recludat-vault" },
     VAULT: { type: "worker", worker: "recludat-vault", exportName: "PateatHost" },
+    SERVICE: { type: "worker", worker: "recludat-vault", exportName: "ManagedBrowser" },
   });
   const contents = await readFile(new URL("vault.fixture.mjs", import.meta.url), "utf8");
   return {
@@ -316,7 +321,7 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
   await use("close_session", { task });
 });
 
-test("only the managed extension reaches the vault, for its own launch", limit, async (t) => {
+test("only the managed extension reaches the vault and its service", limit, async (t) => {
   const { use, asked } = await connected(t, { pateat: true });
   const { task, next: operation } = await use("open_session", {});
   const { result } = await use("execute", {
@@ -330,16 +335,19 @@ const init = {
 };
 let own = "answer";
 try { await fetch(url, init); } catch ({ message }) { own = message; }
-const page_ = await page.evaluate(
-  ([to, options]) => fetch(to, options).then(({ ok }) => ok, () => false), [url, init]);
-return JSON.stringify([own, page_]);`,
+const service = "http://pateat.invalid/v1/settings";
+const get = { method: "POST", headers: { ...init.headers, "pateat-method": "GET" } };
+const pages = await page.evaluate((all) => Promise.all(all.map(
+  ([to, options]) => fetch(to, options).then(({ ok }) => ok, () => false))),
+  [[url, init], [service, get], [service, { headers: get.headers }], [service, {}]]);
+return JSON.stringify([own, pages]);`,
   });
   const [own, web] = JSON.parse(result.text);
   assert.match(own, /^fetch is not available in execute/u);
-  assert.equal(web, false);
+  assert.deepEqual(web, [false, false, false, false]);
   await use("close_session", { task });
   const calls = await asked();
-  const [[session, body], end] = calls;
+  const [[session, body], written, end] = calls;
   const { launchId, ...account } = session;
   assert.deepEqual(account, { userId: "synthetic user", keyGeneration: "synthetic generation" });
   assert.deepEqual(body, {
@@ -347,6 +355,8 @@ return JSON.stringify([own, page_]);`,
     previous: null,
     account: { connectionId: "primary", ...account, region: "eu" },
   });
+  const headers = { "content-type": "application/json", "content-length": "2" };
+  assert.deepEqual(written, ["PUT", "http://pateat.invalid/v1/settings?synthetic", headers, "{}"]);
   assert.deepEqual(end, ["end", launchId]);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });

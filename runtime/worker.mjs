@@ -4,6 +4,7 @@ import { containerGuest } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
 import { prepareManaged } from "./managed-package.mjs";
 import { connectSite } from "./network.mjs";
+import { answerService, isService } from "./service.mjs";
 import { session } from "./session.mjs";
 import { storage } from "./storage.mjs";
 import { transfer, transferLinks } from "./transfers.mjs";
@@ -75,8 +76,8 @@ export class Task extends DurableObject {
     waitUntil: (work) => this.ctx.waitUntil(work),
   });
 
-  // VAULT, PATEAT and ASSETS come together with the first managed release. PATEAT
-  // is its verified receipt. Without them Chrome starts without Pateat.
+  // VAULT, SERVICE, PATEAT and ASSETS come together with the first managed release.
+  // PATEAT is its verified receipt. Without them Chrome starts without Pateat.
   #vault = this.env.PATEAT && vaultLaunches(this.env.VAULT);
 
   #owned() {
@@ -91,14 +92,14 @@ export class Task extends DurableObject {
       image: container.images.browser,
       instance: "standard-1",
       prepare: async ({ container: started, signal }) => {
-        const { Files, Network, Vault } = exports;
+        const { Files, Network, Pateat } = exports;
         const own = Files({ props: { task } });
         await started.interceptOutboundHttp("network.lustret.internal", Network);
         await started.interceptOutboundHttp("files.lustret.internal", own);
         if (!release) return;
         await prepareManaged({ assets, container, release, signal });
         const launch = await this.#vault.open();
-        await started.interceptOutboundHttp("pateat.invalid", Vault({ props: { task, launch } }));
+        await started.interceptOutboundHttp("pateat.invalid", Pateat({ props: { task, launch } }));
       },
       record: (reported) => this.#files.record(reported),
     });
@@ -125,16 +126,27 @@ export class Task extends DurableObject {
   askVault(launch, body) {
     return this.#vault?.ask(launch, body) ?? null;
   }
+  isCurrent(launch) {
+    return this.#vault?.current(launch) ?? false;
+  }
 }
 
-// Where managed Pateat asks for the owner's vault. The props name the launch, so
-// nothing in the guest can.
-export class Vault extends WorkerEntrypoint {
+// Where managed Pateat asks for the owner's vault and for its own service. The
+// props name the launch, so nothing in the guest can.
+export class Pateat extends WorkerEntrypoint {
   fetch(request) {
     const { task, launch } = this.ctx.props;
+    const { PATEAT: release, SERVICE: service } = this.env;
+    const owned = () => this.ctx.exports.Task.getByName(task);
+    if (isService(request))
+      return answerService(request, {
+        extension: release.id,
+        current: () => owned().isCurrent(launch),
+        service,
+      });
     return answerVault(request, {
-      extension: this.env.PATEAT.id,
-      ask: (body) => this.ctx.exports.Task.getByName(task).askVault(launch, body),
+      extension: release.id,
+      ask: (body) => owned().askVault(launch, body),
     });
   }
 }
