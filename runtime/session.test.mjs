@@ -530,11 +530,17 @@ test("a copy from an earlier image starts a fresh named profile", async (t) => {
 
 test("an alarm is set before a browser is taken", async (t) => {
   const state = setup(t);
-  state.pool.take = never;
-  void state.execute(state.first);
-  await turn();
-  await turn();
+  const held = gate();
+  const taken = gate();
+  state.pool.take = () => {
+    taken.resolve();
+    return held.promise;
+  };
+  const running = state.execute(state.first);
+  await taken.promise;
   assert.equal(state.alarm, state.at + minute);
+  held.resolve({ refused: "too_many_browsers" });
+  assert.deepEqual(await running, { refused: "too_many_browsers" });
 });
 
 test("a closing task has ended before its profile is free", async (t) => {
