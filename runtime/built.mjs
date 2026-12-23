@@ -16,6 +16,7 @@ const settings = {
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
+  FILES_HOST: "files.example.test",
   BLOCKED_HOSTS: "own.example.com",
 };
 
@@ -135,12 +136,9 @@ async function connected(t) {
     return { ...JSON.parse(content[0].text), images: content.slice(1) };
   };
   const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
-  const stored = async (key) => {
-    const bucket = await server.getR2Bucket("FILES", "lustret-runtime");
-    const object = await bucket.get(key);
-    return object?.text();
-  };
-  return { use, guests, stored };
+  // What a client does with a link. It sends no login.
+  const send = (url, init) => server.dispatchFetch(url, init);
+  return { use, guests, send };
 }
 
 const limit = { timeout: 90_000 };
@@ -181,9 +179,14 @@ return [await page.textContent("h1"), await page.screenshot()];`,
   assert.match(second, /^workerd-container-snap-/u);
 });
 
-test("Chrome's downloads outlive its Container", limit, async (t) => {
-  const { use, stored } = await connected(t);
+test("a client's files reach Chrome and its downloads reach the client", limit, async (t) => {
+  const { use, send } = await connected(t);
   const { task, next } = await use("open_session", { profile: "shop" });
+  const note = "synthetic upload";
+  const upload = await use("create_upload", { task, name: "請求 1.txt", bytes: note.length });
+  assert.equal((await send(upload.url, { method: "PUT", body: "too short" })).status, 400);
+  assert.equal((await send(upload.url, { method: "PUT", body: note })).status, 201);
+  assert.equal((await send(upload.url, { method: "PUT", body: note })).status, 409);
   const save = await use("execute", {
     task,
     operation: next,
@@ -195,10 +198,20 @@ test("Chrome's downloads outlive its Container", limit, async (t) => {
 });
 await page.click("#save");
 await page.screenshot({ path: "/files/out/shot.png" });
-await page.setInputFiles("input", "/files/out/shot.png");
-return page.evaluate(() => document.querySelector("input").files[0].name);`,
+const attached = [];
+for (const path of ["/files/out/shot.png", ${JSON.stringify(upload.path)}]) {
+  await page.setInputFiles("input", path);
+  attached.push(await page.evaluate(async () => {
+    const [file] = document.querySelector("input").files;
+    return [file.name, file.type === "text/plain" ? await file.text() : ""];
+  }));
+}
+return JSON.stringify(attached);`,
   });
-  assert.match(save.result.text, /shot\.png/u);
+  assert.deepEqual(JSON.parse(save.result.text), [
+    ["shot.png", ""],
+    ["請求 1.txt", note],
+  ]);
   let { files } = save;
   const listed = () => files.map(({ name }) => name).toSorted();
   // The script can end before the download does.
@@ -207,10 +220,21 @@ return page.evaluate(() => document.querySelector("input").files[0].name);`,
     ({ files } = await use("status", { task }));
   }
   assert.deepEqual(listed(), ["shot.png", "結果 1.txt"]);
-  assert.equal(files.find(({ name }) => name !== "shot.png").bytes, 10_000_000);
+  const { file, bytes } = files.find(({ name }) => name !== "shot.png");
+  assert.equal(bytes, 10_000_000);
   // The copy of the profile is taken without the mount.
   assert.equal((await use("close_session", { task })).closed, true);
-  assert((await stored(`tasks/${task}/out/結果 1.txt`)) === "synthetic ".repeat(1_000_000));
+  const { url, name } = await use("create_download", { task, file });
+  assert.equal(name, "結果 1.txt");
+  const download = await send(url);
+  assert.equal(download.headers.get("content-disposition"), "attachment");
+  assert.equal(download.headers.get("content-length"), "10000000");
+  assert((await download.text()) === "synthetic ".repeat(1_000_000));
+  assert.equal((await send(`${url}x`)).status, 404);
+  assert.equal((await send(url, { method: "PUT", body: "" })).status, 405);
+  // The host serves no tool, and the host of the tools serves no file.
+  assert.equal((await send(`https://${settings.FILES_HOST}/mcp`)).status, 404);
+  assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 404);
 });
 
 test("Chrome reaches public sites through the network Worker", limit, async (t) => {

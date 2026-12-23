@@ -9,6 +9,9 @@ const textLimit = 2 << 20;
 // One name that XML cannot carry would break every later list.
 // oxlint-disable-next-line no-control-regex -- These characters must not get in.
 const unlistable = /[\u0000-\u001f\u007f\ufffe\uffff]/u;
+// Whether the mount shows a file that the client uploads under this name.
+export const mountable = (name) =>
+  !unlistable.test(name) && name.isWellFormed() && name !== "." && name !== "..";
 
 class Refusal extends Error {
   constructor(status, code) {

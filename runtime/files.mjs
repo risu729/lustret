@@ -9,7 +9,7 @@ const budget = 20 * 1024 ** 3;
 // oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
 const valid = /^[^/\\\u0000-\u001f\u007f]{1,255}$/;
 
-export function taskFiles({ sql, bucket, prefix }) {
+export function taskFiles({ sql, bucket, prefix, issue }) {
   sql.exec(`CREATE TABLE IF NOT EXISTS files (
     id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL, etag TEXT NOT NULL
   )`);
@@ -53,6 +53,19 @@ export function taskFiles({ sql, bucket, prefix }) {
       for (const { name, bytes, etag } of current.values())
         if (known.get(name) !== etag)
           sql.exec("INSERT INTO files VALUES (?, ?, ?, ?)", crypto.randomUUID(), name, bytes, etag);
+    },
+    // The path in the guest names no other upload, whatever the client calls it.
+    async upload({ name, bytes }) {
+      if (!this.allow(bytes)) return null;
+      const path = `in/${crypto.randomUUID()}/${name}`;
+      return { path: `/files/${path}`, ...(await issue({ key: prefix + path, bytes })) };
+    },
+    async download(file) {
+      const [row] = sql.exec("SELECT name, bytes, etag FROM files WHERE id = ?", file).toArray();
+      if (!row) return null;
+      const { name, bytes, etag } = row;
+      const link = await issue({ key: `${prefix}out/${name}`, bytes, etag });
+      return { name, bytes, ...link };
     },
     async clear() {
       const { objects, truncated } = await bucket.list({ prefix });

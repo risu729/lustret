@@ -12,7 +12,8 @@ const limits = {
   image: 4 * 1024 * 1024,
   images: 4,
   list: 100,
-  file: 5 * 1024 * 1024 * 1024,
+  // Cloudflare takes no larger request body on the plans that need no contract.
+  upload: 100 * 1000 * 1000,
 };
 
 // JSON Schema cannot express flags, so the patterns have none.
@@ -43,7 +44,7 @@ export const inputs = {
   status: v.strictObject({ task: uuid, operation: v.optional(uuid) }),
   cancel: v.strictObject({ task: uuid, operation: uuid }),
   close_session: v.strictObject({ task: uuid }),
-  create_upload: v.strictObject({ task: uuid, name: fileName, bytes: count(limits.file) }),
+  create_upload: v.strictObject({ task: uuid, name: fileName, bytes: count(limits.upload) }),
   create_download: v.strictObject({ task: uuid, file: uuid }),
   clear_site_data: v.strictObject({
     task: uuid,
@@ -124,7 +125,7 @@ export const outputs = {
   }),
   cancel: v.strictObject(receipt),
   close_session: v.strictObject({ closed: v.literal(true) }),
-  create_upload: v.strictObject({ file: uuid, path: bounded(512), url: link, expires: time }),
+  create_upload: v.strictObject({ path: bounded(512), url: link, expires: time }),
   create_download: v.strictObject({ name: fileName, bytes: count(), url: link, expires: time }),
   // Without confirm, the domain to confirm. This does not use the operation ID.
   clear_site_data: v.union([
@@ -153,6 +154,8 @@ export const refusals = {
   profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",
   too_many_browsers: "All browsers are in use. Try later or close another task.",
   no_tab: "This tab is closed. Call status to list the open tabs.",
+  no_space: "This task has written too much. Open another session for this file.",
+  bad_name: "The browser cannot use a file with this name. Choose a simpler one.",
   no_file: "This file is not complete, has expired or belongs to another task.",
   bad_site: "This is not a site whose data can be cleared. Pass a host such as www.example.com.",
   not_confirmed: "confirm does not match the domain. Call again without confirm to see it.",

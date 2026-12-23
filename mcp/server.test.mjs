@@ -73,7 +73,7 @@ const examples = {
   close_session: [{ task }, { closed: true }],
   create_upload: [
     { task, name: "photo.jpg", bytes: 10 },
-    { file, path: "/files/photo.jpg", url: "https://files.example.test/a", expires: at },
+    { path: "/files/photo.jpg", url: "https://files.example.test/a", expires: at },
   ],
   create_download: [
     { task, file },
@@ -111,6 +111,34 @@ async function connected(t, call) {
   t.after(() => client.close());
   return { calls, client, use: (name, args) => client.callTool({ name, arguments: args }) };
 }
+
+test("The host for files only passes on links", async () => {
+  const seen = [];
+  const env = {
+    ...conf,
+    FILES_HOST: "files.example.test",
+    RUNTIME: {
+      async fetch(passed) {
+        seen.push([passed.method, new URL(passed.url).pathname]);
+        return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
+      },
+    },
+  };
+  const get = (host, extra) => serve(new Request(`https://${host}/link`), { ...env, ...extra });
+  const { headers } = await get(env.FILES_HOST);
+  assert.deepEqual(
+    ["content-disposition", "cache-control", "x-content-type-options"].map((name) =>
+      headers.get(name),
+    ),
+    ["attachment", "no-store", "nosniff"],
+  );
+  assert.match(headers.get("content-security-policy"), /sandbox/u);
+  assert.equal((await get(env.MCP_HOST)).status, 404);
+  // One shared host would put the links beside the tools.
+  assert.equal((await get(env.MCP_HOST, { FILES_HOST: env.MCP_HOST })).status, 404);
+  assert.equal((await get("undefined", { FILES_HOST: undefined })).status, 404);
+  assert.deepEqual(seen, [["GET", "/link"]]);
+});
 
 test("Only the owner's Access assertion reaches the transport", async () => {
   const jwt = await token();
