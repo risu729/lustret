@@ -242,10 +242,9 @@ adds no header.
 - The Worker does not see the address that a name resolves to. A public name can
   point to a private address, and `cf1:network` also reaches the account's
   private networks. **Before any real site is opened** block private
-  destinations outside the Worker and test that with such a name. Candidates are
-  a Gateway rule for Workers VPC traffic or a virtual network without private
-  routes. Both are untested. A lookup in the Worker would not help, because the
-  answer can change before the connection.
+  destinations outside the Worker, with the
+  [Gateway rule below](#blocking-private-destinations). A lookup in the Worker
+  would not help, because the answer can change before the connection.
 - Chrome learns that a tunnel is open only after the binding reports the
   connection as opened. Whether that means that the site accepted it needs the
   trial on Cloudflare. The Worker waits 15 seconds. After a refusal or a failure
@@ -270,6 +269,68 @@ upload and its echo and one WebSocket from Chrome through this path to a
 stand-in for the virtual network. It covers neither HTTPS nor a real network.
 The [proxy's tests](../../guest/supervisor/network_test.go) cover HTTPS without
 Chrome.
+
+#### Blocking private destinations
+
+This is the plan from Cloudflare's documentation as of 2026-12-23. Nothing of it
+has run yet. Gateway
+[enforces network policies](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/#egress-to-the-public-internet)
+on the traffic of `cf1:network` if its proxy is on. It knows the address of the
+connection, so a rule there can refuse a public name with a private address. Add
+one block rule to the owner's infrastructure repository, before any allow rule.
+`PRIVATE` stands for the ranges:
+
+```txt
+ip.dst in {PRIVATE} and not(onramp.type in {
+  "device_client" "mesh" "cloudflare_wan" "clientless_rdp"
+  "proxy_endpoint" "agentless_biso" "mcp_portal"
+})
+```
+
+- The list holds every documented value of
+  [Traffic Source](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/#traffic-source),
+  a beta selector. The logs name Workers VPC as a source, but the selector has
+  no documented value for it, and its result for an unknown source is not
+  documented either. Without this condition the rule would also cut the owner's
+  devices off from their own private hosts.
+- The ranges are the private, loopback, link-local, shared (`100.64.0.0/10`) and
+  unspecified ones of IPv4 and IPv6, IPv4 addresses inside IPv6, and
+  Cloudflare's
+  [device addresses](https://developers.cloudflare.com/cloudflare-one/networks/routes/reserved-ips/)
+  in `2606:4700:0cf1:1000::/64`. Add every tunnel route with a public address.
+- Gateway gives a name with a hostname route an address of its own, so the rule
+  probably does not see where such a route ends. A hostname route to a private
+  host therefore also needs an entry in `BLOCKED_HOSTS`.
+- Gateway
+  [opens the connection before it evaluates the rule](https://developers.cloudflare.com/cloudflare-one/traffic-controls/order-of-enforcement/).
+  A blocked private host still sees that attempt, and the guest may learn
+  whether port 80 or 443 is open. No byte of either side may pass.
+
+Test on Cloudflare with synthetic public names and a listener on the private
+side. Gateway logs only connections that were established, so a refusal without
+a listener proves nothing.
+
+1. Without the rule, show that each name connects: the address of a private
+   tunnel route, a device's IPv4 and its IPv6 address, an alias of such a name
+   and a name with both a public and a private address. Use ports 80 and 443.
+2. With the rule, none of them may deliver a byte to the listener. The Gateway
+   log must show this rule and Workers VPC as the source. The
+   [overview](https://developers.cloudflare.com/workers-vpc/) lists public, Mesh
+   and WAN traffic as passing through Gateway but not tunnel routes.
+3. Change a name from a public to a private address and repeat.
+4. The owner's devices must still reach the same private hosts, and Chrome must
+   still open public sites, also one with a hostname route.
+
+Repeat the second step regularly, because the selector may change. If a tunnel
+route passes the rule, also bind a new
+[virtual network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/#select-a-virtual-network)
+without private routes and repeat every test. The documentation does not say
+whether such a network reaches public sites or devices.
+
+Keep Gateway's TLS decryption off for this traffic. With it Gateway would read
+what the browser exchanges with a site. Gateway's logs can still hold each
+site's name and address, the URLs of plain HTTP requests and the start of such a
+request that failed.
 
 With CONNECT, protect a management host as a whole. The proxy cannot inspect
 the path in the site's TLS connection. Enforce destination restrictions at
