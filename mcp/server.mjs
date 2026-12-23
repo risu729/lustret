@@ -80,9 +80,13 @@ function inputSchema(schema) {
 const text = (value) => ({ type: "text", text: value });
 const failure = (value) => ({ isError: true, content: [text(value)] });
 
-// Only a confirmed end without an error is a success.
-function succeeded({ operation, personNeeded }) {
-  return operation?.phase === "completed" && operation.failed === false && !personNeeded;
+// Only a confirmed end without an error or an open question is a success.
+function succeeded(operation) {
+  return (
+    operation?.phase === "completed" &&
+    operation.failed === false &&
+    operation.personNeeded === false
+  );
 }
 
 function render(name, reply) {
@@ -91,7 +95,7 @@ function render(name, reply) {
     return failure(refusals[refused] + (operation ? ` Operation: ${operation}` : ""));
   }
   const acted = name === "execute" || (name === "clear_site_data" && !reply.confirm);
-  const isError = acted && !succeeded(reply);
+  const isError = acted && !succeeded(reply.operation);
   if (!reply.result) return { isError, content: [text(JSON.stringify(reply))] };
   const { screenshots } = reply.result;
   const shown = screenshots.map(({ tab, width, height, scale }) => ({ tab, width, height, scale }));

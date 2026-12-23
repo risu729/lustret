@@ -79,6 +79,9 @@ const receipt = {
       // Whether a completed operation ended with an error. Its earlier steps
       // may still have acted. Null in every other phase.
       failed: v.nullable(v.boolean()),
+      // Whether a completed operation stopped because the site asks for
+      // something only a person can do.
+      personNeeded: v.nullable(v.boolean()),
     }),
   ),
   next: v.nullable(uuid),
@@ -96,8 +99,6 @@ export const outputs = {
   }),
   execute: v.strictObject({
     ...receipt,
-    // A site asks for something only a person can do.
-    personNeeded: v.boolean(),
     tabs: list(page),
     files: list(file),
     // Null when this call did not see the operation end, also for a replay.
@@ -150,7 +151,8 @@ export const refusals = {
     "This is not the next operation ID, or it was used with other arguments. Call status to get the next one.",
   unknown_outcome:
     "The same operation ran before and its outcome is unknown. Check the page first. To repeat it on purpose, name that operation in repeats.",
-  nothing_to_repeat: "No such operation has an unknown outcome. Omit repeats.",
+  nothing_to_repeat:
+    "No operation with the same arguments has an unknown outcome. Omit repeats. One with other arguments may still be unknown, so check the page first.",
   profile_in_use: "Another task is using this profile. Try later or open a session without it.",
   profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",
   too_many_browsers: "All browsers are in use. Try later or close another task.",

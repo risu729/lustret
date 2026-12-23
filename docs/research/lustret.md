@@ -149,7 +149,8 @@ there, all open to change:
 - The runtime can refuse only before it admits an operation, with one of a few
   fixed reasons that tell the agent what to do. After that every reply carries
   the operation's phase. The result counts as an error unless the operation
-  completed without one.
+  completed without one
+  and needs no person.
 - For a call that names a task, any other error or malformed reply is withheld
   and reported as an operation that may have run.
 - The Worker answers after 45 seconds at the latest. The agent then calls
@@ -158,7 +159,8 @@ there, all open to change:
 This puts two requirements on the private side. A Durable Object must own an
 admitted operation independently of the call, because Cloudflare can stop the
 work of a call whose client has left. The ledger must also store whether a
-completed operation ended with an error, so that `status` can tell.
+completed operation ended with an error or needs a person, so that `status` can
+tell.
 
 Resolve the
 [click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`

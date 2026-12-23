@@ -49,17 +49,18 @@ const operation = "20000000-0000-4000-8000-000000000002";
 const next = "30000000-0000-4000-8000-000000000003";
 const file = "40000000-0000-4000-8000-000000000004";
 const receipt = {
-  operation: { id: operation, phase: "completed", failed: false },
+  operation: { id: operation, phase: "completed", failed: false, personNeeded: false },
   next,
   firstUnknown: null,
 };
 const at = "2026-12-23T10:00:00.000Z";
-const ended = (phase, failed) => ({ operation: { id: operation, phase, failed } });
+const ended = (phase, failed, personNeeded = failed && false) => ({
+  operation: { id: operation, phase, failed, personNeeded },
+});
 const frame = { tab: "t1", width: 1280, height: 720, scale: 1 };
 const image = { mimeType: "image/png", data: "iVBORw0KGgo=" };
 const ran = {
   ...receipt,
-  personNeeded: false,
   tabs: [{ tab: "t1", title: "Orders" }],
   files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
   result: { text: "Order 42", truncated: false, screenshots: [{ ...frame, ...image }] },
@@ -216,6 +217,12 @@ test("Listing tools needs no runtime and names exactly the nine agreed ones", as
     "close_session",
     "clear_site_data",
   ]);
+  assert.deepEqual(having("idempotentHint"), [
+    "list_profiles",
+    "status",
+    "cancel",
+    "close_session",
+  ]);
   assert.deepEqual(having("openWorldHint"), ["execute", "cancel"]);
   assert.equal(calls.length, 0);
 });
@@ -261,7 +268,7 @@ test("Only a completed operation without an error counts as a success", async (t
       ["execute", { ...ran, ...ended("unknown", null), result: null }],
       ["execute", { ...ran, ...ended("dispatched", null), result: null }],
       ["execute", { ...ran, ...ended("cancelled", null), result: null }],
-      ["execute", { ...ran, personNeeded: true }],
+      ["execute", { ...ran, ...ended("completed", false, true) }],
       ["clear_site_data", { domain, ...receipt, ...ended("unknown", null) }],
       ["clear_site_data", { domain, ...receipt, ...ended("completed", true) }],
     ].map(async ([name, reply]) => {
