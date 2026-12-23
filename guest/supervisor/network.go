@@ -24,8 +24,10 @@ const (
 	networkURL = "http://network.lustret.internal/"
 	// Neither side sends more than this before the other has passed it on.
 	// Keep it equal to the window in runtime/network.mjs.
-	window = 1 << 20
+	window = 256 << 10
 	piece  = 32 << 10
+	// How long Chrome may keep sending after the site has ended.
+	linger = 10 * time.Second
 )
 
 var errWindow = errors.New("more data than the window allows")
@@ -93,6 +95,8 @@ func (t *tunnel) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// Write drops what comes after the site has ended. The caller can still read
+// the site's last answer, which an error here would cut off.
 func (t *tunnel) Write(p []byte) (int, error) {
 	sent := 0
 	for sent < len(p) {
@@ -101,13 +105,17 @@ func (t *tunnel) Write(p []byte) (int, error) {
 			t.changed.Wait()
 		}
 		size, err := min(len(p)-sent, t.credit, piece), t.err
-		if err != nil {
-			t.mu.Unlock()
-			return sent, err
+		if err == nil {
+			t.credit -= size
 		}
-		t.credit -= size
 		t.mu.Unlock()
-		if err := t.socket.Write(t.ctx, websocket.MessageBinary, p[sent:sent+size]); err != nil {
+		if err == nil && t.socket.Write(t.ctx, websocket.MessageBinary, p[sent:sent+size]) != nil {
+			err = t.end()
+		}
+		if errors.Is(err, io.EOF) {
+			return len(p), nil
+		}
+		if err != nil {
 			return sent, err
 		}
 		sent += size
@@ -115,21 +123,46 @@ func (t *tunnel) Write(p []byte) (int, error) {
 	return sent, nil
 }
 
+// end waits for the reason that receive found. A failed write means that the
+// socket is closed, so there is one.
+func (t *tunnel) end() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for t.err == nil {
+		t.changed.Wait()
+	}
+	return t.err
+}
+
 func (t *tunnel) Close() error {
 	return t.socket.Close(websocket.StatusNormalClosure, "")
 }
 
-// splice returns once both directions have ended.
-func splice(a, b io.ReadWriteCloser) {
-	var copies sync.WaitGroup
-	forward := func(dst, src io.ReadWriteCloser) {
-		_, _ = io.Copy(dst, src)
-		_ = dst.Close()
-		_ = src.Close()
+// The HTTP transport asks for these but sets no deadline.
+
+func (*tunnel) LocalAddr() net.Addr              { return &net.TCPAddr{} }
+func (*tunnel) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
+func (*tunnel) SetDeadline(time.Time) error      { return nil }
+func (*tunnel) SetReadDeadline(time.Time) error  { return nil }
+func (*tunnel) SetWriteDeadline(time.Time) error { return nil }
+
+// splice returns once both directions have ended. Chrome sees a site's clean
+// end only after its last byte, and a broken connection as broken.
+func splice(client *net.TCPConn, site *tunnel) {
+	var up sync.WaitGroup
+	up.Go(func() {
+		_, _ = io.Copy(site, client)
+		_ = site.Close()
+	})
+	if _, err := io.Copy(client, site); err == nil {
+		_ = client.CloseWrite()
+		_ = client.SetReadDeadline(time.Now().Add(linger))
+	} else {
+		_ = client.SetLinger(0)
+		_ = client.Close()
 	}
-	copies.Go(func() { forward(a, b) })
-	copies.Go(func() { forward(b, a) })
-	copies.Wait()
+	up.Wait()
+	_ = client.Close()
 }
 
 // network is the HTTP proxy between Chrome and the runtime. The runtime
@@ -143,8 +176,17 @@ type network struct {
 func newNetwork(address string, client *http.Client) *network {
 	n := &network{address: address, client: client}
 	n.forward = &httputil.ReverseProxy{
-		// Rewrite adds no header that tells the site about a proxy.
-		Rewrite: func(r *httputil.ProxyRequest) { r.Out.Host = r.In.Host },
+		// Rewrite adds no header that tells the site about a proxy. Undo what the
+		// library removes from a page's own request.
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.Out.Host = r.In.Host
+			r.Out.URL.RawQuery = r.In.URL.RawQuery
+			for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+				if values, ok := r.In.Header[name]; ok {
+					r.Out.Header[name] = values
+				}
+			}
+		},
 		Transport: &http.Transport{
 			DisableCompression: true,
 			IdleConnTimeout:    30 * time.Second,
@@ -153,9 +195,7 @@ func newNetwork(address string, client *http.Client) *network {
 				if err != nil {
 					return nil, err
 				}
-				near, far := net.Pipe()
-				go splice(far, site)
-				return near, nil
+				return site, nil
 			},
 		},
 		FlushInterval: -1,
@@ -191,8 +231,9 @@ func (n *network) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		return
 	}
-	client, buffered, err := http.NewResponseController(w).Hijack()
-	if err != nil {
+	hijacked, buffered, err := http.NewResponseController(w).Hijack()
+	client, ok := hijacked.(*net.TCPConn)
+	if err != nil || !ok {
 		_ = site.Close()
 		return
 	}

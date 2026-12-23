@@ -21,7 +21,7 @@ export default defineConfig({
       // The default virtual network, where the account's routes for single hosts
       // apply.
       NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" }),
-      // The owner's own hosts, separated by spaces. The browser cannot reach them.
+      // The owner's own hosts, separated by spaces. The relay refuses them.
       BLOCKED_HOSTS: bindings.secret(),
     },
     exports: {

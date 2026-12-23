@@ -145,10 +145,16 @@ and connects through the
 by hostname. TLS stays between Chrome and the site. For plain HTTP the proxy
 adds no header.
 
-- Only ports 80 and 443 of a name with a public ending are allowed. The Worker
+- Only ports 80 and 443 of a name on the
+  [public suffix list](https://publicsuffix.org/) are allowed. The Worker
   refuses IP addresses, endings such as `.local` and `.internal` and the owner's
-  own hosts. Those come from the secret `BLOCKED_HOSTS`. Each entry covers the
-  names below it. Without the secret no site opens.
+  own hosts. Those come from the secret `BLOCKED_HOSTS`, lowercase names
+  separated by spaces. Each entry covers the names below it. If the secret is
+  missing or malformed, no site opens.
+- The Worker checks the name that the guest asks for. It does not read TLS. A
+  script in the guest could ask for another site on the same CDN and then name
+  the owner's host inside TLS. A page cannot. The owner's hosts must therefore
+  keep their own login.
 - The Worker does not see the address that a name resolves to. A public name can
   point to a private address, and `cf1:network` also reaches the account's
   private networks. **Before any real site is opened** block private
@@ -156,11 +162,16 @@ adds no header.
   a Gateway rule for Workers VPC traffic or a virtual network without private
   routes. Both are untested. A lookup in the Worker would not help, because the
   answer can change before the connection.
-- Chrome learns that a tunnel is open only after the site accepted the
-  connection. A refused or unreachable site fails at once, and Chrome tries no
-  other route.
-- Each side sends at most 1 MiB that the other has not passed on yet. Otherwise
-  a large upload to a slow site would fill the memory of the Worker.
+- Chrome learns that a tunnel is open only after the binding reports the
+  connection as opened. Whether that means that the site accepted it needs the
+  trial on Cloudflare. The Worker waits 15 seconds. After a refusal or a failure
+  Chrome tries no other route.
+- Each side sends at most 256 KiB that the other has not passed on yet.
+  Otherwise a large upload to a slow site would fill the memory of the Worker. A
+  guest that ignores this loses the connection. One Worker isolate accepts 200
+  connections.
+- Chrome gets a site's last answer even if it is still sending. A broken
+  connection stays broken and does not look like a complete answer.
 - Chrome's own loopback exception stays, because the browse extension talks to
   its relay there.
 - Direct Internet access stays off for now, so QUIC and WebRTC do not work. The

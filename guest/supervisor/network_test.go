@@ -15,6 +15,20 @@ import (
 	"github.com/coder/websocket"
 )
 
+// The Worker's part. A site that resets its connection breaks the tunnel.
+func bridge(guest *tunnel, site net.Conn) {
+	go func() {
+		_, _ = io.Copy(site, guest)
+		_ = site.Close()
+	}()
+	code := websocket.StatusNormalClosure
+	if _, err := io.Copy(guest, site); err != nil {
+		code = websocket.StatusInternalError
+	}
+	_ = guest.socket.Close(code, "")
+	_ = site.Close()
+}
+
 // A runtime that reaches one site under any accepted name.
 func fakeRuntime(t *testing.T, site string, asked *[]string) *httptest.Server {
 	t.Helper()
@@ -39,7 +53,7 @@ func fakeRuntime(t *testing.T, site string, asked *[]string) *httptest.Server {
 			t.Error(err)
 			return
 		}
-		splice(newTunnel(r.Context(), socket), conn)
+		bridge(newTunnel(r.Context(), socket), conn)
 	}))
 	t.Cleanup(server.Close)
 	return server
@@ -118,6 +132,83 @@ func TestProxyCarriesMoreThanOneWindowBothWays(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Both schemes, because Chrome tunnels one and asks the proxy for the other.
+func eachScheme(t *testing.T, handler http.HandlerFunc, check func(t *testing.T, client *http.Client, address string)) {
+	t.Helper()
+	for scheme, start := range map[string]func(http.Handler) *httptest.Server{
+		"http": httptest.NewServer, "https": httptest.NewTLSServer,
+	} {
+		t.Run(scheme, func(t *testing.T) {
+			site := start(handler)
+			t.Cleanup(site.Close)
+			var asked []string
+			check(t, proxied(t, site, &asked), scheme+"://shop.example.com")
+		})
+	}
+}
+
+func TestProxyDeliversAnAnswerThatComesBeforeTheUploadEnds(t *testing.T) {
+	answer := bytes.Repeat([]byte("too large "), 30_000)
+	upload := make([]byte, 8<<20)
+	eachScheme(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Connection", "close")
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_, _ = w.Write(answer)
+	}, func(t *testing.T, client *http.Client, address string) {
+		t.Helper()
+		for range 5 {
+			status, got := fetch(t, client, address, upload)
+			if status != http.StatusRequestEntityTooLarge || !bytes.Equal(got, answer) {
+				t.Fatalf("status %d, %d bytes", status, len(got))
+			}
+		}
+	})
+}
+
+func TestProxyDoesNotCompleteABrokenAnswer(t *testing.T) {
+	eachScheme(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "half a page")
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(50 * time.Millisecond)
+		panic(http.ErrAbortHandler)
+	}, func(t *testing.T, client *http.Client, address string) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = response.Body.Close() }()
+		if got, err := io.ReadAll(response.Body); err == nil {
+			t.Fatalf("%q looks complete", got)
+		}
+	})
+}
+
+func TestProxyKeepsTheRequest(t *testing.T) {
+	const query = "z=100%&a=1;b=2&q=x&c=3"
+	eachScheme(t, func(_ http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != query || r.Header.Get("X-Forwarded-For") != "page" {
+			t.Errorf("query %q, header %q", r.URL.RawQuery, r.Header.Get("X-Forwarded-For"))
+		}
+	}, func(t *testing.T, client *http.Client, address string) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address+"/s?"+query, http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("X-Forwarded-For", "page")
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+	})
 }
 
 func TestProxyReportsRefusalsAndFailures(t *testing.T) {
