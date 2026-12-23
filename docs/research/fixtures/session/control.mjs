@@ -1,6 +1,6 @@
 // A private test driver. Only runs inside the throwaway sandbox of run.sh.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
@@ -41,6 +41,15 @@ await new Promise((resolve) => {
 });
 const origin = `http://127.0.0.1:${site.address().port}`;
 
+const browseEnvironment = (state) => ({
+  HOME: state,
+  OPENCODE_BROWSER_HOME: state,
+  OPENCODE_BROWSER_STORE_ID: id,
+  OPENCODE_BROWSER_AUTO_UPDATE: "off",
+  OPENCODE_BROWSER_AUTOSTART: "0",
+  OPENCODE_BROWSER_HUMAN_INPUT: "off",
+});
+
 // Stand in for Container exec. The role check needs the real UID, so this
 // starts the two programs directly. The environment is the one it would set.
 const children = new Set();
@@ -52,14 +61,7 @@ const container = {
       role === "supervisor"
         ? spawn("/opt/lustret/supervisor", { env: {}, stdio: ["pipe", "pipe", "ignore"] })
         : spawn("/opt/lustret/browse", ["mcp", "--tools", "execute"], {
-            env: {
-              HOME: relay,
-              OPENCODE_BROWSER_HOME: relay,
-              OPENCODE_BROWSER_STORE_ID: id,
-              OPENCODE_BROWSER_AUTO_UPDATE: "off",
-              OPENCODE_BROWSER_AUTOSTART: "0",
-              OPENCODE_BROWSER_HUMAN_INPUT: "off",
-            },
+            env: browseEnvironment(relay),
             stdio: ["pipe", "pipe", "ignore"],
           });
     children.add(child);
@@ -92,15 +94,10 @@ const others = () =>
     .filter((pid) => pid !== 1 && pid !== process.pid);
 
 const relayToken = () => readFileSync(`${relay}/relay-token`, "utf8").trim();
-const relayStatus = async (token) => {
-  const response = await fetch("http://127.0.0.1:19988/tools/call", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ name: "tabs", arguments: { action: "list" } }),
-  });
-  await response.text();
-  return response.status;
-};
+// Whether the running relay serves a client that has this copy of its state.
+const accepts = (state) =>
+  spawnSync("/opt/lustret/browse", ["tabs", "list"], { env: browseEnvironment(state) }).status ===
+  0;
 const contains = (directory, value) =>
   readdirSync(directory, { recursive: true, withFileTypes: true }).some(
     (entry) => entry.isFile() && readFileSync(`${entry.parentPath}/${entry.name}`).includes(value),
@@ -173,7 +170,8 @@ const first = await execute(`await page.goto("${origin}/");
   return await page.textContent("#result")`);
 assert.match(first.result.text, /^Verified/u);
 firstToken = relayToken();
-assert.equal(await relayStatus(firstToken), 200);
+cpSync(relay, "/work/first-relay", { recursive: true });
+assert(accepts("/work/first-relay"));
 const [{ tab }] = first.tabs;
 const link = await execute(`await page.click("#next"); return await page.textContent("h1")`, tab);
 assert.match(link.result.text, /^Moss 42/u);
@@ -210,8 +208,7 @@ const restored = await execute(
   `await page.goto("${origin}/done"); return await page.textContent("h1")`,
 );
 assert.match(restored.result.text, /^Moss 42/u);
-assert.equal(await relayStatus(relayToken()), 200);
-assert.equal(await relayStatus(firstToken), 401);
+assert(accepts(relay) && !accepts("/work/first-relay"));
 
 // Losing the relay in a script must not look like an ended operation.
 const lost = next;
