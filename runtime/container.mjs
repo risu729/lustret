@@ -14,7 +14,6 @@ const ignore = () => {};
 // complete files of the task after each script. No inactivity timeout is set. An object that leaves memory has lost its browser, so its
 // container should stop early.
 export function containerGuest({ container, image, instance, prepare, record }) {
-  let files;
   // A copy contains the image it was made from. Remember which one, so that no
   // restore brings an outdated Chrome back after an update.
   const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
@@ -26,7 +25,7 @@ export function containerGuest({ container, image, instance, prepare, record }) 
   }
   return {
     accepts,
-    async start({ launch, lease, waitUntil }) {
+    async start({ launch, lease, waitUntil, begin }) {
       lease.throwIfAborted();
       // This throws if an earlier container still runs. Nothing waits before it,
       // so a stop during a slow start cannot come first.
@@ -46,9 +45,11 @@ export function containerGuest({ container, image, instance, prepare, record }) 
       lost.promise.catch(ignore);
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
+      let files;
       async function ready() {
         await prepare({ container, signal });
         files = await mountFiles({ container, signal, record });
+        await begin();
       }
       await Promise.race([lost.promise, ready()]).finally(() =>
         signal.removeEventListener("abort", lose),
@@ -58,20 +59,23 @@ export function containerGuest({ container, image, instance, prepare, record }) 
         ...browser,
         async run(input, stop) {
           const outcome = await runScript({ container, lease: signal, input, stop });
-          // The outcome of the script is known, whatever happens to its files.
-          await files.report().catch(ignore);
+          // The outcome of the script is known, whatever happens to its files. A
+          // caller that stopped it does not wait for them.
+          if (!outcome.stopped) await files.report().catch(ignore);
           return outcome;
         },
         report: () => files.report().catch(ignore),
+        async close() {
+          await files.close();
+          await browser.close();
+        },
         async clear(domain) {
           const cleared = await browser.clear(domain);
           return { cleared, tabs: await openTabs({ container, lease: signal }) };
         },
       };
     },
-    // Only after Chrome has stopped.
     async snapshot() {
-      await files.close();
       const { id } = await container.snapshotContainer();
       return `${id} ${digest}`;
     },

@@ -48,8 +48,8 @@ async function limited(call) {
 // browsers object lends it to one of them from the first script until the next
 // save.
 //
-// guest.start resolves to a browser once Chrome and the relay are ready, and
-// gives it to nobody else. browser.run sends one script exactly once and
+// guest.start calls begin right before Chrome starts. It resolves to a browser
+// once Chrome and the relay are ready, and gives it to nobody else. browser.run sends one script exactly once and
 // resolves to an outcome within the limits of the public contract. A script
 // whose tab has closed is an outcome with failed set. After signal it can
 // resolve with stopped set, only if the script has ended and this browser can
@@ -147,8 +147,8 @@ export function session({
     // The bucket deletes a limited number at once. Come back for the others.
     setAlarm(clock() + minute);
     if (!(await files.clear())) return;
-    cleaned = true;
     await storage.deleteAll();
+    cleaned = true;
   }
 
   // Nothing is known about this browser any more, so the task ends with it.
@@ -181,10 +181,16 @@ export function session({
       schedule();
       return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
     }
+    // If Chrome never starts, the named profile keeps its saved copy.
+    function begin() {
+      lease.throwIfAborted();
+      sql.exec("UPDATE session SET used = 1");
+      return storage.sync();
+    }
     if (launch) {
       starting = true;
       try {
-        owned.browser = await guest.start({ launch, lease, waitUntil });
+        owned.browser = await guest.start({ launch, lease, waitUntil, begin });
       } finally {
         starting = false;
       }
@@ -269,7 +275,7 @@ export function session({
       // No wait between admission and these lines.
       if (admitted.launch) {
         run = { lease: new AbortController(), tabs: new Map(), savingAt: null, closing: null };
-        sql.exec("UPDATE session SET used = 1, clean = NULL");
+        sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
         if (scope.profile !== null)
           admitted.launch =

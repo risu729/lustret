@@ -119,11 +119,34 @@ test("parts become one file, also from a copied range", async () => {
     body: `<CompleteMultipartUpload>${parts.join("")}</CompleteMultipartUpload>`,
   });
   assert.equal(completed.status, 200);
+  // The mount asks again if it did not get that reply.
+  const again = await send("POST", `/files/out/large?uploadId=${upload}`, {
+    ...headers,
+    body: `<CompleteMultipartUpload>${parts.join("")}</CompleteMultipartUpload>`,
+  });
+  assert.deepEqual([again.status, again.text], [200, completed.text]);
+  const other = await send("POST", `/files/out/large?uploadId=${upload}0`, {
+    ...headers,
+    body: `<CompleteMultipartUpload>${parts.join("")}</CompleteMultipartUpload>`,
+  });
+  assert.equal(other.status, 500);
   const { text } = await send("GET", "/files/out/large", headers);
   assert(text === `${large}synthetic end`);
 });
 
-test("a write over the budget is refused for good", async () => {
+test("the guest cannot break its folder or keep the Worker busy", async () => {
+  const headers = { "x-task": "tasks/hostile/" };
+  const bad = await send("PUT", "/files/out/a%01b", { ...headers, body: "synthetic" });
+  assert.equal(bad.status, 403);
+  const long = { ...headers, body: "<Key>".repeat(410_000) };
+  const began = performance.now();
+  assert.equal((await send("POST", "/files?delete", long)).status, 400);
+  assert(performance.now() - began < 5000);
+  const larger = { ...headers, body: "x".repeat(2 ** 21 + 1) };
+  assert.equal((await send("POST", "/files?delete", larger)).status, 400);
+});
+
+test("a write over the budget gets an error that the mount does not repeat", async () => {
   const headers = { "x-task": "tasks/budget/", "x-budget": "8" };
   const refused = await send("PUT", "/files/out/a", { ...headers, body: "synthetic" });
   assert.deepEqual([refused.status, values(refused.text, "Code")], [403, ["QuotaExceeded"]]);

@@ -108,8 +108,10 @@ the Container's HTTP intercept knows. The
 puts the prefix of the task before every key. The intercept fixes the task, and
 the guest holds no storage key.
 
-- `in/` is for uploads. The Worker refuses every change there. The mount can
-  show such a change until it finds out, but it never reaches the bucket.
+- `in/` is for uploads. The Worker refuses every change there. The mount keeps
+  showing such a change until it ends, but it never reaches the bucket. It keeps
+  every refused change in memory. After 256 MB of them nothing can write any
+  more until the browser stops.
 - `out/` is Chrome's download folder. Scripts can also save there and attach
   files from both.
 - Chrome renames a download once it is complete. The guest's
@@ -120,14 +122,21 @@ the guest holds no storage key.
   that changes later gets a new ID. No download events are needed for this, so
   the task does not know which tab started a download.
 - The report runs after each script, on `status` and before a save. After a
-  script it gets 20 seconds. A larger file appears in a later `status`. A file
-  that the storage refused stays unlisted and the agent gets no reason.
+  script the reply waits up to 20 seconds for it. A larger file appears in a
+  later `status`. If a report is still running then, `status` does not wait for
+  it. A file that the storage refused stays unlisted and the agent gets no
+  reason.
 - A download does not keep the browser open. A long one needs `keepOpenMinutes`.
-- Before a save the guest unmounts `/files`, because the saved copy of the disk
-  must not contain it. If the storage does not confirm the last files, the
-  profile is still saved.
+- Before Chrome closes for a save, the guest unmounts `/files`. The saved copy
+  of the disk must not contain it. A process that waits for a mount without an
+  answer cannot even be killed, and Chrome would then not close. If the last
+  report or the unmount fails, the runtime kills TigrisFS and detaches the
+  mount. The last files are then lost, but the profile is saved.
+- If the mount does not start, Chrome does not start either and the task ends. A
+  named profile keeps its earlier copy.
 - A task may write 20 GiB in total. A rename counts again, because the storage
-  copies the file. A single copy ends at 5 GB. One task lists 100 files.
+  copies the file. A single copy ends at 5 GB. One task lists 100 files. Names
+  with control characters are refused, because one of them would break the list.
 - The files and all records of a task are deleted a day after it ends. A task
   that nobody ends could go on for a day, so there it takes two days from the
   last save.
@@ -136,8 +145,11 @@ TigrisFS runs as a user of its own, so that a script cannot stop it. The
 [local run](lustret.md#building-the-workers) uses real Chrome, FUSE and TigrisFS
 against the local R2 of the Workers runtime. It downloads 10 MB in two parts,
 saves a screenshot, attaches it to a page and compares the bytes after the task
-has ended. It does not cover larger files, a slow or failing bucket or a real
-Cloudflare Container. `create_upload` and `create_download` are still missing.
+has ended. In a separate local trial on 2026-12-23 the storage never answered a
+download of 1 kB and one of 300 MB. Both times the script's outcome arrived, the
+profile was saved and the next task started from it. The checks do not cover
+completed files above 10 MB or a real Cloudflare Container. `create_upload` and
+`create_download` are still missing.
 
 ## Which traffic can use which route?
 

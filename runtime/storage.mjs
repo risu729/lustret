@@ -4,6 +4,11 @@
 // for the guest.
 const bucketName = "files";
 const page = 1000;
+// 10,000 parts need about half of this.
+const textLimit = 2 << 20;
+// One name that XML cannot carry would break every later list.
+// oxlint-disable-next-line no-control-regex -- These characters must not get in.
+const unlistable = /[\u0000-\u001f\u007f\ufffe\uffff]/u;
 
 class Refusal extends Error {
   constructor(status, code) {
@@ -21,8 +26,17 @@ const unescape = (text) =>
   );
 const element = (name, content) => `<${name}>${content}</${name}>`;
 const field = (name, text) => element(name, escape(text));
-const every = (text, name) =>
-  Array.from(text.matchAll(new RegExp(`<${name}>([^]*?)</${name}>`, "gu")), ([, found]) => found);
+// The guest writes this text, so the time must not grow faster than its length.
+function every(text, name) {
+  const found = [];
+  let end = 0;
+  while (true) {
+    const start = text.indexOf(`<${name}>`, end) + name.length + 2;
+    end = text.indexOf(`</${name}>`, start);
+    if (start <= name.length + 1 || end === -1) return found;
+    found.push(text.slice(start, end));
+  }
+}
 
 function xml(name, content, status = 200) {
   const body = `<?xml version="1.0" encoding="UTF-8"?>${element(name, content)}`;
@@ -50,7 +64,7 @@ function key(text) {
   return name;
 }
 function writable(name) {
-  if (!name.startsWith("out/")) throw new Refusal(403, "AccessDenied");
+  if (!name.startsWith("out/") || unlistable.test(name)) throw new Refusal(403, "AccessDenied");
   return name;
 }
 
@@ -58,6 +72,11 @@ function lengthOf(request) {
   const text = request.headers.get("content-length");
   if (!/^\d{1,13}$/u.test(text ?? "")) throw new Refusal(411, "MissingContentLength");
   return Number(text);
+}
+
+async function textOf(request) {
+  if (lengthOf(request) > textLimit) throw new Refusal(400, "MalformedXML");
+  return request.text();
 }
 
 function rangeOf(header, size) {
@@ -148,7 +167,8 @@ export function storage({ bucket, prefix, allow }) {
     const number = Number(query.get("partNumber"));
     if (!Number.isInteger(number) || number < 1 || number > 10_000)
       throw new Refusal(400, "InvalidArgument");
-    const upload = bucket.resumeMultipartUpload(full(name), query.get("uploadId"));
+    const [id] = query.get("uploadId").split(".");
+    const upload = bucket.resumeMultipartUpload(full(name), id);
     if (request.headers.has("x-amz-copy-source")) {
       const { object, length } = await copied(request);
       await charge(length);
@@ -161,17 +181,24 @@ export function storage({ bucket, prefix, allow }) {
   }
 
   async function complete(request, name, uploadId) {
-    const parts = every(await request.text(), "Part").map((text) => ({
+    const [id, token] = uploadId.split(".");
+    const parts = every(await textOf(request), "Part").map((text) => ({
       partNumber: Number(every(text, "PartNumber")[0]),
       etag: unescape(every(text, "ETag")[0] ?? "").replaceAll('"', ""),
     }));
-    const upload = bucket.resumeMultipartUpload(full(name), uploadId);
-    const { httpEtag } = await upload.complete(parts);
+    const upload = bucket.resumeMultipartUpload(full(name), id);
+    // If the first reply was lost, the mount asks again. The upload is then gone
+    // and its object is there.
+    const { httpEtag } = await upload.complete(parts).catch(async (error) => {
+      const object = await bucket.head(full(name));
+      if (!token || object?.customMetadata.upload !== token) throw error;
+      return object;
+    });
     return xml("CompleteMultipartUploadResult", field("Key", name) + field("ETag", httpEtag));
   }
 
   async function remove(request) {
-    const found = every(await request.text(), "Key").map((text) => writable(unescape(text)));
+    const found = every(await textOf(request), "Key").map((text) => writable(unescape(text)));
     if (!found.length || found.length > page) throw new Refusal(400, "MalformedXML");
     await bucket.delete(found.map(full));
     const deleted = found.map((name) => element("Deleted", field("Key", name)));
@@ -202,16 +229,24 @@ export function storage({ bucket, prefix, allow }) {
     writable(name);
     const uploadId = query.get("uploadId");
     if (method === "POST" && query.has("uploads")) {
-      const upload = await bucket.createMultipartUpload(full(name));
+      const token = crypto.randomUUID();
+      const { uploadId: id } = await bucket.createMultipartUpload(full(name), {
+        customMetadata: { upload: token },
+      });
       return xml(
         "InitiateMultipartUploadResult",
-        field("Bucket", bucketName) + field("Key", name) + field("UploadId", upload.uploadId),
+        field("Bucket", bucketName) + field("Key", name) + field("UploadId", `${id}.${token}`),
       );
     }
     if (method === "POST" && uploadId) return complete(request, name, uploadId);
     if (method === "PUT") return uploadId ? part(request, name, query) : put(request, name);
     if (method === "DELETE") {
-      if (uploadId) await bucket.resumeMultipartUpload(full(name), uploadId).abort();
+      // R2 expires an upload that could not be aborted.
+      if (uploadId)
+        await bucket
+          .resumeMultipartUpload(full(name), uploadId.split(".")[0])
+          .abort()
+          .catch(() => {});
       else await bucket.delete(full(name));
       return new Response(null, { status: 204 });
     }

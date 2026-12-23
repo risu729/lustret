@@ -58,6 +58,9 @@ export function openBrowse(container, signal) {
 // of its own, so that nothing beside Chrome can stop or read it. It holds no
 // real storage key: the runtime answers on this name, for this task only.
 const mount = [
+  "/usr/bin/setpriv",
+  "--clear-groups",
+  "--",
   "/usr/bin/env",
   "-i",
   "HOME=/nonexistent",
@@ -102,9 +105,16 @@ export function openMount(container, signal) {
 }
 
 // The mount then writes what is left and exits.
-export function openUnmount(container, signal) {
+export function openUnmount(container, signal, options) {
   signal.throwIfAborted();
-  return container.exec(["/usr/bin/umount", "/files"], { ...quiet, signal });
+  return container.exec(["/usr/bin/umount", ...options, "/files"], { ...quiet, signal });
+}
+
+// Every call that waits for the mount then fails at once. The end of an exec's
+// signal did not stop the mount in a local trial.
+export function openMountKill(container, signal) {
+  signal.throwIfAborted();
+  return container.exec(["/usr/bin/pkill", "-KILL", "-x", "tigrisfs"], { ...quiet, signal });
 }
 
 export function openReport(container, signal) {

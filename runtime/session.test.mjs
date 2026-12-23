@@ -68,8 +68,10 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
   };
   const guest = {
     accepts: (snapshot) => snapshot !== "outdated",
-    async start({ launch, lease }) {
+    async start({ launch, lease, begin }) {
       log.push(["start", launch]);
+      await faults.prepare?.();
+      await begin();
       await faults.start?.(lease);
       return browser(lease);
     },
@@ -82,10 +84,18 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       await faults.stop?.();
     },
   };
+  function stored() {
+    const opened = db.open();
+    return {
+      ...opened,
+      sync: async () => faults.sync?.(),
+      deleteAll: () => (faults.deleteAll ?? opened.deleteAll)(),
+    };
+  }
   // A new instance over the same storage, as after a deployment.
   state.reopen = () => {
     state.task = session({
-      storage: { ...db.open(), sync: async () => faults.sync?.() },
+      storage: stored(),
       guest,
       files,
       browsers: {
@@ -214,7 +224,9 @@ test("a task that was never opened refuses every call", async (t) => {
 
 test("a script reaches the browser only after its record is safe", async (t) => {
   const held = gate();
-  const state = setup(t, { sync: () => held.promise });
+  // The first one records that Chrome starts.
+  let records = 0;
+  const state = setup(t, { sync: () => (records += 1) > 1 && held.promise });
   const running = state.execute(state.first);
   await state.reached("start");
   await turn();
@@ -357,6 +369,37 @@ test("files and records go a day after the end of the task", async (t) => {
   const opened = setup(t);
   await opened.until(100 + 2 * day);
   assert(cleaned(opened));
+});
+
+test("a failed cleanup is repeated", async (t) => {
+  const state = setup(t);
+  state.faults.deleteAll = async () => {
+    delete state.faults.deleteAll;
+    throw new Error("synthetic");
+  };
+  state.at = 100 + 2 * day;
+  await assert.rejects(state.task.alarm(), /synthetic/u);
+  await state.task.alarm();
+  assert.deepEqual(state.db.read("SELECT name FROM sqlite_schema WHERE type = 'table'"), []);
+});
+
+test("a named profile keeps its copy if Chrome never started", async (t) => {
+  const pool = ownerBrowsers(sqlite(t).open(), () => 100);
+  const first = setup(t, { profile: "shop", pool });
+  await first.execute(first.first);
+  await first.call("close_session");
+  const failing = setup(t, {
+    profile: "shop",
+    pool,
+    prepare: async () => {
+      throw new Error("synthetic");
+    },
+  });
+  assert.deepEqual(await failing.execute(failing.first), { refused: "no_task" });
+  const next = setup(t, { profile: "shop", pool });
+  await next.execute(next.first);
+  const { log } = next;
+  assert.deepEqual(log[0], ["start", { kind: "restore", snapshot: "private-handle" }]);
 });
 
 test("a browser that still runs keeps the files", async (t) => {
