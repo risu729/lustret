@@ -2,7 +2,8 @@
 
 December 22, 2026 JST. This is a design review for
 [Lustret](https://github.com/risu729/lustret). The project has no deployed
-browser service at this checkpoint. The interfaces below are candidates.
+browser service at this checkpoint. The interfaces below are candidates unless
+the text records an owner decision.
 [Browser measurements](./) cover individual components.
 
 ## Scope
@@ -112,25 +113,27 @@ separately.
 
 ## What a caller needs
 
-| Proposed call | Expected behavior |
+| Tool | Expected behavior |
 | --- | --- |
-| `open_session` | Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
-| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Choose the profile and route on first use. Return bounded results, tab handles, artifacts and the next operation ID. |
-| `status` | Recover progress, outcome and next usable ID without extending the lease or starting a guest. |
+| `open_session` | Accept an optional profile name and network. Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
+| `list_profiles` | Return the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
+| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Return bounded results, tab handles, screenshots, artifacts and the next operation ID. |
+| `status` | Recover progress, unknown outcomes, open tabs, files and the next usable ID without extending the lease or starting a guest. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
-| `keep_open`, `close_session` | Request a bounded extension or close the task. Explicit close ends access to an unnamed profile. |
+| `close_session` | Close the task. Explicit close ends access to an unnamed profile. |
 | `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |
+| `clear_site_data` | Delete one site's data in the task's profile with the scope of the [site reset](#isolation-and-recovery). |
 
-These are candidate operations. An unnamed profile can resume only after a
+The owner chose this set on 2026-12-23. `execute` is the only tool for operating
+pages. The others support it. The exact arguments and results are proposals. An
+unnamed profile can resume only after a
 [clean idle stop](#unnamed-profiles). The owner chose on 2026-12-23 to keep
 completed files available for 24 hours after a task ends. Access then needs
 the owner's authorization and the original task reference. Issue short-lived
 links on demand. Closing a task keeps this access. Discarding or revoking the
 task ends it at once. How a caller discards a task is open.
 
-The owner chose `execute` as the only tool for operating pages. The supporting
-tools are open, including whether the [site reset](#isolation-and-recovery) is a
-separate tool and how to confirm one. Resolve the
+How `clear_site_data` confirms its target is open. Resolve the
 [click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
 before release. Always include a short text result. Pair screenshots with the
 tab, viewport and scale. Recheck the frame and document after navigation or
@@ -426,8 +429,8 @@ test should not be marked complete.
 
 The owner chose starting limits on 2026-12-23. Stop a browser after three
 minutes without use and allow up to five browsers at once. Adjust these
-values after measuring real use. Letting a task request a bounded extension is
-a proposal.
+values after measuring real use. The length of an extension
+is open.
 
 Measure actual active seconds, vCPU-seconds, bytes, storage lifetime and cleanup
 backlog. For one
