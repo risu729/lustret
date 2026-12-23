@@ -78,10 +78,10 @@ that proxy inside the Container and from there to the Durable Object's
 interception, as the [site relay](lustret-files.md#the-site-relay) does.
 
 On 2026-12-23 at 21:21 UTC the owner chose that Pateat does the same here as in
-ordinary Chrome (「普段の Chrome と同じ」). It reads and writes settings and
-recipes, fills codes sent by mail and SMS and may have a new site analysed. The
-owner knew that whoever takes over Lustret then gets passwords and codes. These
-requests go to the same host, and the
+ordinary Chrome. It reads and writes settings and recipes, fills codes sent by
+mail and SMS and may have a new site analysed. The owner knew that whoever takes
+over Lustret then gets passwords and codes. These requests go to the same host,
+and the
 [service entrypoint](../../runtime/service.mjs) passes them on:
 
 ```text
@@ -91,17 +91,19 @@ Pateat-Method: GET                         written by the guest
 props: { task, launch }                    attached by the Durable Object
 ```
 
-The launch and the origin are checked as for the vault, but these requests also
-work without a usable vault. The extension always sends a POST and names the
-real method, because Chrome leaves the origin out of a GET. A page on this host
-could otherwise send the same GET as the extension.
+The origin is checked as for the vault. The launch is checked once, before the
+request goes on. These requests also work without a usable vault. The extension
+always sends a POST and names the real method, because Chrome leaves the origin
+out of a GET. A page on this host could otherwise send the same GET as the
+extension.
 
 Lustret calls the `ManagedBrowser` entrypoint of `pateat-api`
 ([API](https://github.com/risu729/pateat/blob/main/services/api/README.md#managedbrowser))
-over a Service Binding with the real method, the URL, the content type and the
-body. It passes on no other header and no credential. The service limits the
-sizes, and its answers reach the extension unchanged. A failure ends with an
-empty 503.
+over a Service Binding, whose props must be
+`{ consumer: "lustret-runtime", scope: "device-v1" }`. The service gets the real
+method, the URL, the content type and the body, and no other header or
+credential. It limits the sizes, and its answers reach the extension unchanged.
+A failure ends with an empty 503.
 
 **An origin does not authenticate a process.** Another program in the container,
 or an extension that can rewrite request headers, can send the same one. The
@@ -116,8 +118,8 @@ place of Pateat. The extension got its answers. These got none:
 
 - an `execute` script with its own `fetch`, which browse refuses.
 - a blank page that names the extension's origin in a header, which Chrome
-  ignores. This was tried for the vault and for the service. The unit tests
-  refuse a site's origin.
+  ignores. For the service Chrome first asks with a preflight, gets a 403 and
+  sends nothing more. The unit tests refuse a site's origin.
 
 The [release check](../../managed/README.md) refuses an extension whose files a
 page could open, so none of its frames can appear in a page.

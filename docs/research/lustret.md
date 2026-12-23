@@ -290,7 +290,7 @@ starts from that copy. Another task keeps a download through the
 [file mount](lustret-files.md#the-file-mount). One reaches a synthetic site
 through the [site relay](lustret-files.md#the-site-relay). The last one installs
 a synthetic extension, which alone reaches a
-[synthetic vault](lustret-pateat.md#startup-and-subsequent-reads).
+[synthetic vault and service](lustret-pateat.md#startup-and-subsequent-reads).
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
