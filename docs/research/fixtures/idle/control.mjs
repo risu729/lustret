@@ -136,15 +136,16 @@ async function startGuest() {
   assert.equal(Buffer.concat(frames).toString(), "started\n");
   assert(!unexpected);
   return async (how) => {
+    const id = randomUUID();
     if (how === "signal") interruptSupervisor();
-    else p.stdin.end(how === "eof" ? "" : "close\n");
+    else p.stdin.end(how === "eof" ? "" : `close ${id}\n`);
     const [code, signal] = await done; // Wait for the whole guest wrapper.
     active = null;
     assert.equal(signal, null);
     assert(!unexpected);
     const clean = how === "close";
     assert.equal(code, clean ? 0 : 1);
-    assert.equal(Buffer.concat(frames).toString(), clean ? "started\nclosed\n" : "started\n");
+    assert.equal(Buffer.concat(frames).toString(), clean ? `started\nclosed ${id}\n` : "started\n");
     if (clean) metrics.clean++;
     else if (how === "eof") metrics.eof++;
     else metrics.signals++;

@@ -54,6 +54,9 @@ available. Expiry and revocation during a save prevented the other two.
 A normal exit preference survived input loss even though the supervisor
 refused to acknowledge a clean close.
 
+That run used an unnamed `close` line. The fixture now names each request,
+as the supervisor requires. It has not been run again since that change.
+
 At 86,399,999 ms after admission, the same task consumed the saved handle
 and the browser kept a synthetic preference. Another task received a
 fresh profile. At 86,400,000 ms after the new admission, the task could
@@ -65,6 +68,35 @@ exited. A Cloudflare Container may need to capture the stopped browser
 while the guest manager is still running and publish the handle only
 after guest shutdown. This trial measured neither provider snapshots
 and retention nor the recovery of a login, tab or form.
+
+### Keeping the connection while idle
+
+On 2026-12-23 UTC the [connection trial](fixtures/idle-connection/) ran the
+[browser controller](../../runtime/browser-run.mjs) in SQLite-backed
+Durable Objects with Node 26.15.1, Miniflare 5.20261216.0 and workerd
+1.20261217.1. One object of each kind ran for 205 seconds before a request
+asked it to close. No client was connected in between.
+
+| Kind | Same object after 205 seconds | Exit confirmed |
+| --- | --- | --- |
+| No pending work | No | No browser |
+| One endless promise in `waitUntil` | No | No browser |
+| An alarm every minute without pending work | No | No browser |
+| Controller, guest in the same isolate | Yes | Yes |
+| Controller, guest over HTTP on loopback | Yes | Yes |
+
+The controller combines both controls. Its object sets an alarm every minute
+and calls `hold`, which passes the run to `waitUntil` again. In a separate
+trial a timer that only renewed pending work every 20 or 60 seconds did not
+keep the object either. Every SQLite row survived.
+
+Cloudflare
+[documents](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/)
+that one pending operation prevents eviction for up to 15 minutes. This local
+runtime did not show that, so production may differ. The trial used neither
+Containers nor Chrome. It ended before the 15-minute limit, so it does not
+show that calling `hold` again renews the time or is needed at all.
+Deployments and host failures still end the connection.
 
 ## Time to the first useful action
 

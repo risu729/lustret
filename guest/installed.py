@@ -7,6 +7,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 from pair import exercise
@@ -32,7 +33,9 @@ def check_shutdown():
     assert not profile.exists()
     command = ["/opt/lustret/supervisor"]
     # Repeat with the same profile. Loss of the controller must prevent a save.
-    for control in (b"close\n", b"close\n", b""):
+    # Each request has its own ID. The supervisor repeats it once Chrome is gone.
+    for request in (str(uuid.uuid4()).encode(), str(uuid.uuid4()).encode(), b""):
+        control = b"close %b\n" % request if request else b""
         with subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -44,13 +47,17 @@ def check_shutdown():
             assert (profile / "SingletonLock").is_symlink()
             assert not (profile / "DevToolsActivePort").exists()
             second = subprocess.run(
-                command, input=b"close\n", capture_output=True, timeout=5, check=False
+                command,
+                input=b"close %b\n" % str(uuid.uuid4()).encode(),
+                capture_output=True,
+                timeout=5,
+                check=False,
             )
             assert second.returncode == 1 and not second.stdout and not second.stderr
             output, errors = child.communicate(control, timeout=17)
             assert not errors
             assert (child.returncode, output) == (
-                (0, b"closed\n") if control else (1, b"")
+                (0, b"closed %b\n" % request) if request else (1, b"")
             )
         assert not any(profile.glob("Singleton*"))
         prefs = json.loads((profile / "Default/Preferences").read_text())

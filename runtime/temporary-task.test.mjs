@@ -115,8 +115,12 @@ test("a missing reply blocks further work until the guest is quiescent", (t) => 
   assert.throws(() => fresh.interrupted(scope, id, rev + 1), denied);
   const { next, firstUnknown } = fresh.interrupted(scope, id, rev);
   assert.equal(firstUnknown, id);
-  assert.throws(() => fresh.admit(scope, next, submit), denied);
-  const later = fresh.admit(scope, next, read);
+  assert.throws(() => fresh.admit(scope, next, submit), {
+    message: "Unavailable operation",
+    unknown: id,
+  });
+  const later = fresh.admit(scope, next, submit, id);
+  assert.equal(later.accepted, true);
   assert.throws(() => fresh.interrupted(scope, id, rev), denied);
   assert.throws(() => fresh.complete(scope, id), denied);
   fresh.dispatch(scope, next, later.profile.revision);
@@ -191,3 +195,29 @@ test("close or revocation wins even before startup or during save", (t) => {
     assert.throws(() => after.open(scope), denied);
   }
 });
+
+test("a restarted controller keeps only a task without a running browser", (t) => {
+  const { id, task, reopen } = setup(t);
+  assert.equal(task.restarted(scope).phase, "new");
+  const next = idle(task, id);
+  const kept = reopen();
+  assert.equal(kept.restarted(scope).phase, "idle");
+  assert.equal(kept.admit(scope, next, read).launch.kind, "restore");
+  // The restore was interrupted. Its snapshot is spent.
+  assert.throws(() => reopen().restarted(scope), denied);
+  assert.throws(() => reopen().status(scope), denied);
+});
+
+for (const phase of ["active", "saving"]) {
+  test(`a restart ends a task that was ${phase}`, (t) => {
+    const { id, task, reopen } = setup(t);
+    const start = task.admit(scope, id, read);
+    const { profile } = task.dispatch(scope, id, start.profile.revision);
+    const { next } = task.complete(scope, id);
+    if (phase === "saving") task.beginIdleStop(scope, profile.revision);
+    const restarted = reopen();
+    assert.equal(restarted.status(scope).profile.phase, phase);
+    assert.throws(() => restarted.restarted(scope), denied);
+    assert.throws(() => restarted.admit(scope, next, submit), denied);
+  });
+}

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -132,11 +133,24 @@ func (b *browser) exchange(request string, id int, deadline time.Time) bool {
 	return id == 2 || answer.Result.Product == product
 }
 
-func requested(input io.Reader) bool {
-	const closeLine = "close\n"
-	var data [len(closeLine)]byte
-	_, err := io.ReadFull(input, data[:])
-	return err == nil && string(data[:]) == closeLine
+// The controller names each close request with a fresh UUID. Only a reply
+// repeating it can confirm that request. Reject any other input.
+func requested(input io.Reader) string {
+	const (
+		prefix = "close "
+		id     = 36
+	)
+	var data [len(prefix) + id + 1]byte
+	if _, err := io.ReadFull(input, data[:]); err != nil {
+		return ""
+	}
+	line := string(data[:])
+	name := line[len(prefix) : len(line)-1]
+	if !strings.HasPrefix(line, prefix) || line[len(line)-1] != '\n' ||
+		strings.Trim(name, "0123456789abcdef-") != "" {
+		return ""
+	}
+	return name
 }
 
 func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, limit time.Duration) bool {
@@ -154,13 +168,13 @@ func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, li
 	if _, err := io.WriteString(output, "started\n"); err != nil {
 		return false
 	}
-	stop := make(chan bool, 1)
+	stop := make(chan string, 1)
 	go func() { stop <- requested(input) }()
-	var explicit bool
+	var request string
 	select {
 	case <-b.exited:
 		return false
-	case explicit = <-stop:
+	case request = <-stop:
 	}
 	// Try to close on a lost controller too, without authorizing a save.
 	end := time.Now().Add(limit)
@@ -171,7 +185,7 @@ func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, li
 	case <-time.After(time.Until(end)):
 		return false
 	case <-b.exited:
-		if !explicit || b.exitErr != nil || !unlocked(path) {
+		if request == "" || b.exitErr != nil || !unlocked(path) {
 			return false
 		}
 		// An extra frame can arrive after the acknowledgment. A child
@@ -179,7 +193,7 @@ func supervise(cmd *exec.Cmd, path string, input io.Reader, output io.Writer, li
 		if _, err := b.frames.ReadByte(); !errors.Is(err, io.EOF) {
 			return false
 		}
-		_, err := io.WriteString(output, "closed\n")
+		_, err := io.WriteString(output, "closed "+request+"\n")
 		return err == nil
 	}
 }

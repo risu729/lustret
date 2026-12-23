@@ -13,6 +13,8 @@ checks the local copy and streams a missing or changed package to the
 The [task coordinator](runtime/temporary-task.mjs)
 binds each browser operation to one temporary profile. It permits the
 same task to resume after an idle stop for 24 hours from the last use.
+The [browser controller](runtime/browser-run.mjs) holds the private
+connection to Chrome and saves only after it confirms a clean exit.
 For a [named profile](runtime/named.mjs), one task holds the lease through
 startup, use, saving and confirmed shutdown. A later task can reuse a
 compatible snapshot.

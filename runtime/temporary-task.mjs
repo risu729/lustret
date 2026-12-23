@@ -51,9 +51,10 @@ export function temporaryTask(storage, clock = Date.now) {
     },
     // Only a newly accepted browser command counts as use. Keep the
     // snapshot pointer private. A replay returns a receipt, never a launch.
-    admit(scope, id, digest) {
+    // repeats names an unknown operation that the caller repeats on purpose.
+    admit(scope, id, digest, repeats) {
       return run(scope, (state) => {
-        const receipt = ledger.accept(scope, id, digest);
+        const receipt = ledger.accept(scope, id, digest, repeats);
         if (!receipt.accepted) return report(state, receipt);
         let launch;
         if (state.phase === "new") {
@@ -106,6 +107,14 @@ export function temporaryTask(storage, clock = Date.now) {
     },
     saved(scope, revision, snapshot) {
       return run(scope, () => profile.saved(scope, revision, snapshot));
+    },
+    // Call once when a new controller instance takes over. It holds no browser
+    // connection, so nobody can use or save an earlier run. An idle task keeps
+    // its snapshot. On an error the caller must stop any remaining guest.
+    restarted(scope) {
+      return run(scope, (state) =>
+        state.phase === "new" || state.phase === "idle" ? state : finish(scope),
+      );
     },
     end(scope) {
       storage.transactionSync(() => {

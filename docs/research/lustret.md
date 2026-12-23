@@ -115,7 +115,7 @@ separately.
 | Proposed call | Expected behavior |
 | --- | --- |
 | `open_session` | Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
-| `execute` | Accept a task, operation ID, script and optional tab. Choose the profile and route on first use. Return bounded results, tab handles, artifacts and the next operation ID. |
+| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Choose the profile and route on first use. Return bounded results, tab handles, artifacts and the next operation ID. |
 | `status` | Recover progress, outcome and next usable ID without extending the lease or starting a guest. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
 | `keep_open`, `close_session` | Request a bounded extension or close the task. Explicit close ends access to an unnamed profile. |
@@ -128,13 +128,14 @@ the owner's authorization and the original task reference. Issue short-lived
 links on demand. Discarding or revoking the task ends access at once.
 
 The owner chose `execute` as the only tool for operating pages. The supporting
-tools, a separate site-state reset and the mechanism for confirming one are
-open. Resolve the [click timeouts](runtime.md#local-mcp-with-browse-051) seen
-with `execute` before release. Always include
-a short text result. Pair screenshots with the tab, viewport and scale.
-Recheck the frame and document after navigation or layout changes. Cover
-popups, nested cross-origin frames, DOM and accessibility views, canvas
-and coordinate input. Prefer events and observable conditions for waiting.
+tools are open, including whether the [site reset](#isolation-and-recovery) is a
+separate tool and how to confirm one. Resolve the
+[click timeouts](runtime.md#local-mcp-with-browse-051) seen with `execute`
+before release. Always include a short text result. Pair screenshots with the
+tab, viewport and scale. Recheck the frame and document after navigation or
+layout changes. Cover popups, nested cross-origin frames, DOM and accessibility
+views, canvas and coordinate input. Prefer events and observable conditions for
+waiting.
 
 Authenticate before resolving any handle. Issue unpredictable task and operation
 IDs. Bind each operation to its normalized input and task. A retry of the same
@@ -161,8 +162,10 @@ The [private SQLite prototype](../../runtime/operations.mjs) serializes one
 operation per task. Status reports the oldest unresolved operation even after
 newer actions. Recovery cancels accepted work and marks dispatched work unknown.
 Identical input with a new ID stays blocked until the coordinator verifies the
-outcome independently. The prototype does not yet support the agent's explicit
-repeat. A previous ID only returns status, even after
+outcome independently or the agent names the latest matching unknown operation
+in `repeats`. Naming it says that the agent checked the page and repeats it on
+purpose. A refusal reports the ID to name. The earlier operation stays unknown,
+even if the repeat succeeds. A previous ID only returns status, even after
 reconciliation. The [restart trial](runtime.md#streamable-http-on-loopback) uses
 a fixed button and a synthetic task. A real coordinator must supply the
 authenticated scope, check the current lease, bind normalized inputs, stop the
@@ -248,13 +251,25 @@ copy of session storage from an opener separately from tab restoration. Include
 HTTP caches, site permissions, extension state and a late response setting a
 cookie. [Initial tests](local-controls.md) and
 [later controls](browser-controls.md) found different cookie deletion scopes and
-surviving storage classes. Neither a dedicated cleanup extension nor a separate
-deletion service is an accepted requirement. Compare a bounded browser operation
-and a clean profile with the desired scope before adding either. For a
-selected-origin operation, show the actual registrable domain including private
-suffixes, its ASCII and Unicode forms, affected sibling sites and storage
-classes. Reject an empty target, a public suffix or an uncertain scope. Never
-broaden a failed deletion silently.
+surviving storage classes.
+
+The owner decided on 2026-12-23 that a site reset should basically match what
+Chrome's own settings page deletes for a site. The
+[delete button](browser-controls.md#what-chromes-own-delete-button-reaches)
+covers the registrable domain and every host under it. It removes cookies,
+storage, service workers and data embedded in the site's own pages. It also
+resets permissions, including those of other sites embedded in its pages. It
+keeps the site's data embedded in other sites and the
+sessionStorage of tabs that stay open.
+
+The remaining choices are proposals. Close the task's tabs of that site first,
+so that no page keeps its sessionStorage or writes during the deletion. Use
+Chrome's own operation instead of a cleanup extension, a separate deletion
+service or a list of storage calls. Show the registrable domain including
+private suffixes, in ASCII and Unicode, before deletion. Reject an empty target,
+a public suffix or an uncertain scope. Never broaden a failed deletion silently.
+A reset removes only the browser's copy of a login. The site's server may still
+accept that session elsewhere.
 
 ### Named profiles
 
@@ -362,6 +377,28 @@ end the task. An interrupted restore permanently closes the task. Expiry
 and explicit closure retire the next operation ID and clear the pointer
 together. The [tests](../../runtime/temporary-task.test.mjs) simulate
 storage failures during both admission and dispatch.
+
+The [browser controller](../../runtime/browser-run.mjs) owns the pipes of
+one Chrome run. Each close request carries a new random ID. Saving needs
+that ID in the reply, the end of the output and exit code zero. Output
+that arrives before the request, or names another ID, fails the run. It
+takes the snapshot only after this confirmation and publishes the handle
+only after the guest stops and the lease is checked again. A refused idle
+stop leaves the task and its browser running. Once the stop has begun, any
+failure ends the task without saving. The caller hears about an unconfirmed
+guest shutdown and must keep that guest fenced. It also hears when the guest
+stopped but the task could not be ended, and must end it first.
+
+Losing the pipes loses the only proof of a clean exit. A Durable Object can
+leave memory while its SQLite rows remain. Pending work prevents that for
+[at most 15 minutes per operation](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/),
+and an incoming event restarts the idle period. The Durable Object must
+therefore set an alarm for every minute of the run and call `hold` from it. The
+same alarm can check for inactivity. A deployment or a host failure still ends
+the connection. The new controller must report the restart to the task
+coordinator and stop the guest. That ends a task that was active, saving or
+restoring. An idle task keeps its snapshot. See the
+[idle connection trial](persistence.md#keeping-the-connection-while-idle).
 
 ## Verification and later work
 

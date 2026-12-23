@@ -122,9 +122,10 @@ func TestSupervise(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		closeLine = "close\n"
+		id        = "0f8fad5b-d9cb-469f-a165-70867728950e"
+		closeLine = "close " + id + "\n"
 		started   = "started\n"
-		closed    = started + "closed\n"
+		closed    = started + "closed " + id + "\n"
 	)
 	for _, tc := range []struct{ mode, input, want string }{
 		{"clean", closeLine, closed},
@@ -146,8 +147,11 @@ func TestSupervise(t *testing.T) {
 		{"still-running", closeLine, started},
 		{"left-lock", closeLine, started},
 		{"lost-input", "", started},
-		{"truncated-input", "close", started},
-		{"unknown-input", "other\n", started},
+		{"truncated-input", closeLine[:len(closeLine)-1], started},
+		{"unnamed-input", "close\n", started},
+		{"unknown-input", strings.Replace(closeLine, "close", "other", 1), started},
+		{"unterminated-input", closeLine[:len(closeLine)-1] + "0", started},
+		{"unsafe-input", strings.Replace(closeLine, "-", "\n", 1), started},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

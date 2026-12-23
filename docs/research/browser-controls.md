@@ -123,6 +123,33 @@ sessions, exercise competing tabs or delayed writes, clear HTTP caches or
 permissions, stop pending submissions or revoke server sessions. The results
 establish neither logout nor a safe default for deleting drafts.
 
+### What Chrome's own delete button reaches
+
+On 2026-12-23 UTC the [settings trial](fixtures/site-reset/) pressed the delete
+button for `example.test` on `chrome://settings/content/all` in Chromium
+159.0.8154.112. The dialog asked to delete data and permissions "for
+example.test and all sites under it". Cookies, local storage, IndexedDB, Cache
+Storage and service workers behaved alike. The two frames had no cookies,
+because partitioned cookies need HTTPS.
+
+| Seeded data | After deletion |
+| --- | --- |
+| `example.test`, `app.example.test` and `www.example.test` | Removed |
+| Frame of `other.test` inside an `app.example.test` page | Removed |
+| `other.test` as its own site | Kept |
+| Frame of `app.example.test` inside an `other.test` page | Kept |
+| sessionStorage in tabs that stayed open | Kept, also after a reload |
+| Location permission of all three `example.test` hosts | Reset to ask |
+| Location permission of `other.test` | Reset to ask |
+
+The last row follows from the list. `other.test` appeared under `example.test`
+through its embedded frame, and the
+[page code](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.112/chrome/browser/resources/settings/site_settings/all_sites.ts)
+resets permissions for every listed origin. The
+[deletion code](https://chromium.googlesource.com/chromium/src/+/refs/tags/159.0.8154.112/chrome/browser/ui/webui/settings/site_settings_handler.cc)
+does not mention the HTTP cache. The trial did not measure it, and it did not
+test Google Chrome Stable or a page that writes during the deletion.
+
 ## Attachments and concurrent saves
 
 Use
