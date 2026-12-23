@@ -386,6 +386,10 @@ test should not be marked complete.
 
 ### Load and cost checks
 
+The owner chose starting limits on 2026-12-23. Stop a browser after three
+minutes without use and allow up to five browsers at once. A task may request a
+bounded extension. Adjust these values after measuring real use.
+
 Measure actual active seconds, vCPU-seconds, bytes, storage lifetime and cleanup
 backlog. For one
 [standard-1 Container](https://developers.cloudflare.com/containers/platform/pricing/)
