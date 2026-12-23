@@ -151,7 +151,10 @@ The [private SQLite prototype](../../runtime/operations.mjs) serializes one
 operation per task. Status reports the oldest unresolved operation even after
 newer actions. Recovery cancels accepted work and marks dispatched work unknown.
 Identical input with a new ID stays blocked until the coordinator verifies the
-outcome independently. A previous ID only returns status, even after
+outcome independently or the agent names the latest matching unknown operation
+in `repeats`. Naming it says that the agent checked the page and repeats it on
+purpose. The earlier operation stays unknown, even if the repeat succeeds.
+A previous ID only returns status, even after
 reconciliation. The [restart trial](runtime.md#streamable-http-on-loopback) uses
 a fixed button and a synthetic task. A real coordinator must supply the
 authenticated scope, check the current lease, bind normalized inputs, stop the

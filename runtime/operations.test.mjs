@@ -151,9 +151,43 @@ test("multiple unknowns survive a profile save and restore without exposing raw 
   assert.equal(controller.status(scope).next, status.next);
   const rows = db.read("SELECT * FROM operations");
   assert.equal(rows.length, 2);
-  assert.deepEqual(Object.keys(rows[0]), ["seq", "id", "digest", "phase"]);
+  assert.deepEqual(Object.keys(rows[0]), ["seq", "id", "digest", "repeats", "phase"]);
   assert(!JSON.stringify(rows).includes("synthetic script"));
   assert(!JSON.stringify(status).includes(read));
+});
+
+test("an unknown operation repeats only when the caller names the latest one", (t) => {
+  const { ledger, id: first, restart } = open(t);
+  const lose = (id, ...rest) => {
+    assert.equal(ledger.accept(scope, id, ...rest).accepted, true);
+    ledger.dispatch(scope, id);
+    return ledger.cancel(scope, id).next;
+  };
+  assert.throws(() => ledger.accept(scope, first, click, crypto.randomUUID()), denied);
+  const second = lose(first, click);
+  for (const repeats of [undefined, null, "", second, crypto.randomUUID(), true])
+    assert.throws(() => ledger.accept(scope, second, click, repeats), denied);
+  // The marker must belong to the same normalized operation.
+  assert.throws(() => ledger.accept(scope, second, read, first), denied);
+  assert.equal(ledger.status(scope).next, second);
+
+  // A lost repeat is itself unknown. The oldest one is still reported.
+  const third = lose(second, click, first);
+  assert.equal(ledger.status(scope).firstUnknown, first);
+  assert.throws(() => ledger.accept(scope, third, click), denied);
+  assert.throws(() => ledger.accept(scope, third, click, first), denied);
+
+  const later = restart();
+  assert.equal(later.accept(scope, third, click, second).accepted, true);
+  // A replay returns the receipt only with the same marker.
+  assert.equal(later.accept(scope, third, click, second).accepted, false);
+  assert.throws(() => later.accept(scope, third, click), denied);
+  later.dispatch(scope, third);
+  const done = later.complete(scope, third);
+  assert.equal(done.firstUnknown, first);
+  assert.equal(later.status(scope, second).operation.phase, "unknown");
+  // A success does not tell what happened to the earlier attempts.
+  assert.throws(() => later.accept(scope, done.next, click), denied);
 });
 
 for (const when of ["before open", "accepted", "dispatched"]) {
