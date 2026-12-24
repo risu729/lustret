@@ -163,6 +163,30 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
   );
 });
 
+test("a script that asks for a person ends there", async () => {
+  const waiting = { message: "Solve the CAPTCHA", startedAt: "2026-12-24T00:00:00.000Z" };
+  let polls = 0;
+  let cancelled = false;
+  const fixture = setup((name, args) => {
+    if (name === "notifications/cancelled") cancelled = args.requestId === 1;
+    if (name !== "tabs") return undefined;
+    polls += 1;
+    // A failed list says nothing about the script.
+    if (polls === 1) return { content: [], isError: true };
+    const asking = cancelled ? {} : { busy: true, handoff: waiting };
+    return { content: [], structuredContent: { tabs: [{ ...tab(7), ...asking }] } };
+  });
+  assert.deepEqual(await fixture.run({ script: "1", tab: 7 }), {
+    failed: false,
+    personNeeded: true,
+    text: "The script asked for a person and was stopped there: Solve the CAPTCHA",
+    truncated: false,
+    screenshots: [],
+    tabs: [{ id: 7, title: "Synthetic", busy: false }],
+  });
+  assert.equal(polls, 3);
+});
+
 test("a stop before the script sends nothing", async () => {
   const fixture = setup(browse(assert.fail));
   fixture.stop.abort();

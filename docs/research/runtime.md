@@ -249,6 +249,8 @@ inside `execute`. `context.pages()` lists only the tabs that the script used and
 their popups. `handoff()` no longer fails but waits for a person, whom nothing
 can bring there yet. It gives up after its own limit, ten minutes unless the
 script names another, and a task stops its script after ten minutes as well.
+Since then the runtime looks every second whether a script waits there and ends
+it. `demonstrate()` waits in the same way.
 
 The session trial also checks that a page sees itself as visible and gets
 animation frames, also behind two other tabs, and that it can be clicked there.
