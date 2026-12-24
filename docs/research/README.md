@@ -10,6 +10,7 @@ intentionally measure alternatives the project did not adopt.
 | --- | --- |
 | How does a task reach Chrome and stop an operation? | [Browser transport, execution and lifetime](runtime.md), [additional timing and cancellation controls](controls.md) |
 | Can a profile be reopened after the guest stops? | [Startup, shutdown and sandbox](persistence.md), [snapshots, archives and chain behavior](storage.md) |
+| Can several tasks use one profile? | [Sharing, copying and waiting](concurrent-tasks.md) |
 | How much state does a site reset clear? | [Initial cookie and Blob checks](local-controls.md), [storage, downloads, clicks and routing](browser-controls.md) |
 | What can cross the guest boundary? | [Transfers and egress](lustret-files.md), [network placement and interception](network.md) |
 | When is an uploaded object usable? | [FUSE and multipart publication](files.md), [HTTP 100 Continue](expect-continue.md) |
