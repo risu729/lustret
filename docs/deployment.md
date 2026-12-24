@@ -62,9 +62,10 @@ files work. The binding needs
 [Connectivity Directory Admin](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/),
 which could also reach the owner's private network. Before adding it:
 
-1. Block private destinations in Gateway and run every step of the
-   [test plan](research/lustret-files.md#blocking-private-destinations).
-2. Get the owner's approval for the permission.
-3. Add `NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" })` to the
+1. Get the owner's approval for the permission.
+2. Add `NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" })` to the
    [configuration](../runtime/cloudflare.config.ts), and take the binding from
    it in the [whole-task test](../runtime/built.mjs).
+3. Run every step of the
+   [test plan](research/lustret-files.md#refusing-private-destinations) with
+   synthetic names before a real site is opened.
