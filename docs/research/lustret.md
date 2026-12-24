@@ -436,8 +436,7 @@ previous saved copy stays unused, so sites may need a new login. After an
 unconfirmed shutdown the profile stays unavailable until the controller
 verifies that the guest stopped. The owner also accepted a new login after
 each image update for the first version.
-[Keeping logins across image updates](https://github.com/risu729/lustret/issues/22)
-is later work.
+[Keeping logins across image updates](profile-updates.md) is later work.
 
 A snapshot contains the whole file system. Outside Chrome's profile, another
 task must not find what a script left there. browse lets a script write below
