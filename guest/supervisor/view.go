@@ -47,16 +47,9 @@ type wish struct {
 	Go      string  `json:"go"`
 	Text    string  `json:"text"`
 	Compose *string `json:"compose"`
-	Key     *struct {
-		Name  string `json:"name"`
-		Shift bool   `json:"shift"`
-	} `json:"key"`
-	Mouse *struct {
-		Type string  `json:"type"`
-		X    float64 `json:"x"`
-		Y    float64 `json:"y"`
-	} `json:"mouse"`
-	Wheel *struct {
+	Key     *key    `json:"key"`
+	Mouse   *mouse  `json:"mouse"`
+	Wheel   *struct {
 		X  float64 `json:"x"`
 		Y  float64 `json:"y"`
 		DX float64 `json:"dx"`
@@ -66,6 +59,25 @@ type wish struct {
 		Accept bool   `json:"accept"`
 		Text   string `json:"text"`
 	} `json:"dialog"`
+	// The value for the field that the page shows, or none.
+	Pick *struct {
+		Value *string `json:"value"`
+	} `json:"pick"`
+}
+
+// The name is one of keys or a printable ASCII character.
+type key struct {
+	Name  string `json:"name"`
+	Shift bool   `json:"shift"`
+	Ctrl  bool   `json:"ctrl"`
+}
+
+// Count is 2 for the second click of a double click.
+type mouse struct {
+	Type  string  `json:"type"`
+	X     float64 `json:"x"`
+	Y     float64 `json:"y"`
+	Count int     `json:"count"`
 }
 
 // news is what the owner's page gets, one field in each message.
@@ -74,6 +86,7 @@ type news struct {
 	List  *list    `json:"list,omitempty"`
 	// What a dialog of the page asks. An empty type means that it is gone.
 	Dialog *question `json:"dialog,omitempty"`
+	Field  *field    `json:"field,omitempty"`
 }
 
 type picture struct {
@@ -109,6 +122,9 @@ var keys = map[string]int{
 	"ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Delete": 46,
 }
 
+// Others could reach the browser itself.
+var shortcuts = map[string]bool{"a": true, "z": true}
+
 var mouseTypes = map[string]string{"down": "mousePressed", "move": "mouseMoved", "up": "mouseReleased"}
 
 // origin shows whose page a tab is. Go's own parser rejects some addresses that
@@ -140,6 +156,8 @@ func shorten(text string, limit int) string {
 }
 
 type params = map[string]any
+
+var onlyPages = params{"filter": []map[string]string{{"type": "page"}}}
 
 // A command without a reply so far, and what to do with it.
 type pending struct {
@@ -174,6 +192,7 @@ type viewer struct {
 	pressed bool
 	// The page shows a dialog.
 	asking bool
+	found  finder
 }
 
 // tell sends a command without waiting for its reply.
@@ -208,7 +227,10 @@ func (v *viewer) leave() bool {
 		}
 	}
 	// The page must not go on with a drag. Nothing is out there to click on.
-	if v.pressed && !v.point("up", -1, -1) {
+	if v.pressed && !v.point(mouse{Type: "up", X: -1, Y: -1}) {
+		return false
+	}
+	if !v.shut(nil) || !v.forsake() {
 		return false
 	}
 	session := v.b.session
@@ -252,8 +274,7 @@ func (v *viewer) enter(id string) bool {
 }
 
 func (v *viewer) list(then func() bool) bool {
-	filter := params{"filter": []map[string]string{{"type": "page"}}}
-	return v.tell("", "Target.getTargets", filter, func(result json.RawMessage) bool {
+	return v.tell("", "Target.getTargets", onlyPages, func(result json.RawMessage) bool {
 		var found struct{ TargetInfos []target }
 		// Without a list no tab is known to be a page of a site.
 		if json.Unmarshal(result, &found) != nil {
@@ -301,6 +322,9 @@ func (v *viewer) hear(a answer) bool {
 			return false
 		}
 		v.forget(gone.SessionID)
+		if gone.SessionID == v.found.session && !v.forsake() {
+			return false
+		}
 		if gone.SessionID == v.b.session {
 			v.b.session = ""
 			v.leave()
@@ -339,6 +363,9 @@ func (v *viewer) hear(a answer) bool {
 		}
 		if page.Frame.ParentID != "" {
 			return true
+		}
+		if !v.forsake() {
+			return false
 		}
 		// Do not wait for the next list. A failed load has an address of its own.
 		if u := page.Frame.URL; origin(u) == "" && !strings.HasPrefix(u, "chrome-error:") && !v.leave() {
@@ -396,10 +423,12 @@ func (v *viewer) grant(w wish) bool {
 	case w.Compose != nil:
 		end := len(utf16.Encode([]rune(*w.Compose)))
 		return v.page("Input.imeSetComposition", params{"text": *w.Compose, "selectionStart": end, "selectionEnd": end})
-	case w.Key != nil && keys[w.Key.Name] != 0:
-		return v.press(w.Key.Name, w.Key.Shift)
+	case w.Key != nil:
+		return v.press(*w.Key, nil)
 	case w.Mouse != nil && mouseTypes[w.Mouse.Type] != "":
-		return v.point(w.Mouse.Type, w.Mouse.X, w.Mouse.Y)
+		return v.point(*w.Mouse)
+	case w.Pick != nil:
+		return v.pick(w.Pick.Value)
 	case w.Wheel != nil:
 		return v.page("Input.dispatchMouseEvent", params{
 			"type": "mouseWheel", "x": w.Wheel.X, "y": w.Wheel.Y, "deltaX": w.Wheel.DX, "deltaY": w.Wheel.DY,
@@ -434,33 +463,83 @@ func (v *viewer) back() bool {
 	})
 }
 
-func (v *viewer) press(name string, shift bool) bool {
-	event := params{"key": name, "code": name, "windowsVirtualKeyCode": keys[name], "type": "rawKeyDown"}
-	if shift {
-		event["modifiers"] = 8
+// press acts like a real key. A date field, a checkbox and some sites ignore text
+// that comes without one.
+func (v *viewer) press(k key, then func() bool) bool {
+	event := params{"key": k.Name, "code": k.Name, "windowsVirtualKeyCode": keys[k.Name], "type": "rawKeyDown"}
+	modifiers := 0
+	if k.Shift {
+		modifiers = 8
 	}
-	if name == "Enter" {
+	switch {
+	case k.Ctrl && !shortcuts[k.Name]:
+		return true
+	case len(k.Name) == 1 && k.Name >= " " && k.Name <= "~":
+		character := k.Name[0]
+		upper := strings.ToUpper(k.Name)
+		event["code"], event["windowsVirtualKeyCode"] = "", 0
+		switch {
+		case character == ' ':
+			event["code"], event["windowsVirtualKeyCode"] = "Space", 32
+		case character >= '0' && character <= '9':
+			event["code"], event["windowsVirtualKeyCode"] = "Digit"+k.Name, int(character)
+		case upper[0] >= 'A' && upper[0] <= 'Z':
+			event["code"], event["windowsVirtualKeyCode"] = "Key"+upper, int(upper[0])
+			if k.Name == upper {
+				modifiers = 8
+			}
+		}
+		if k.Ctrl {
+			modifiers = 2
+		} else {
+			event["type"], event["text"] = "keyDown", k.Name
+		}
+	case keys[k.Name] == 0:
+		return true
+	case k.Name == "Enter":
 		// Without its text the key submits no form and starts no line.
 		event["type"], event["text"] = "keyDown", "\r"
+	}
+	if modifiers != 0 {
+		event["modifiers"] = modifiers
 	}
 	if !v.page("Input.dispatchKeyEvent", event) {
 		return false
 	}
 	delete(event, "text")
 	event["type"] = "keyUp"
-	return v.page("Input.dispatchKeyEvent", event)
+	return v.input("Input.dispatchKeyEvent", event, then)
 }
 
-func (v *viewer) point(kind string, x, y float64) bool {
-	event := params{"type": mouseTypes[kind], "x": x, "y": y}
-	if kind != "move" {
-		event["button"], event["clickCount"] = "left", 1
-		v.pressed = kind == "down"
+func (v *viewer) point(m mouse) bool {
+	event := params{"type": mouseTypes[m.Type], "x": m.X, "y": m.Y}
+	if m.Type != "move" {
+		event["button"], event["clickCount"] = "left", min(max(m.Count, 1), 3)
+		v.pressed = m.Type == "down"
 	}
 	if v.pressed {
 		event["button"], event["buttons"] = "left", 1
 	}
-	return v.page("Input.dispatchMouseEvent", event)
+	if m.Type != "up" {
+		return v.page("Input.dispatchMouseEvent", event)
+	}
+	// The click can have opened something that no frame shows.
+	session := v.b.session
+	if !v.forsake() {
+		return false
+	}
+	turn := v.found.turn
+	return v.input("Input.dispatchMouseEvent", event, func() bool {
+		return v.found.turn != turn || v.find(session, m.X, m.Y)
+	})
+}
+
+// input calls then once the page has taken the event.
+func (v *viewer) input(method string, event params, then func() bool) bool {
+	if then == nil || v.b.session == "" {
+		return v.page(method, event)
+	}
+	return v.tell(v.b.session, method, event, func(json.RawMessage) bool { return then() })
 }
 
 // wishes ends at the first input that is no message.
@@ -596,7 +675,7 @@ func (v *viewer) end(heard <-chan answer, final chan<- int) bool {
 		return false
 	}
 	v.send = func(news) {}
-	for v.attaching {
+	for v.attaching || v.found.entering > 0 {
 		if a, ok := <-heard; !ok || !v.hear(a) {
 			return false
 		}

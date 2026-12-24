@@ -14,7 +14,17 @@ const lineLimit = 16 * 1024 * 1024;
 // These change nothing in a page, and neither does a move of the mouse. After any
 // other one the agent could read what the owner did.
 const harmless = new Set(["ack", "tab"]);
-const wishes = new Set([...harmless, "go", "text", "compose", "key", "mouse", "wheel", "dialog"]);
+const wishes = new Set([
+  ...harmless,
+  "go",
+  "text",
+  "compose",
+  "key",
+  "mouse",
+  "wheel",
+  "dialog",
+  "pick",
+]);
 
 const ignore = () => {};
 
@@ -136,7 +146,10 @@ export function takeover({ clock, expired, address }) {
       if (new TextEncoder().encode(text).length > wishLimit || text.includes("\n")) return;
       if (kind !== "ack") usedAt = clock();
       acted ||= !harmless.has(kind) && value?.type !== "move";
-      typed ||= ["text", "compose"].includes(kind) || Boolean(value?.text);
+      typed ||=
+        ["text", "compose"].includes(kind) ||
+        (value?.name?.length === 1 && !value.ctrl) ||
+        Boolean(value?.text ?? value?.value);
       forward(text);
     },
     // Returns whether the browser should have come to rest by now.

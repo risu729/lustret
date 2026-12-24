@@ -1070,7 +1070,13 @@ test("the owner acts instead of the agent and gives the browser back", async (t)
   state.view.say('{"frame":1}\n{"li');
   state.view.say('st":2}\n');
   await screen.heard(({ list }) => list === 2);
-  const wishes = [{ ack: true }, { tab: "A" }, { text: "x" }, { key: { name: "Enter" } }];
+  const wishes = [
+    { ack: true },
+    { tab: "A" },
+    { text: "x" },
+    { key: { name: "Enter" } },
+    { pick: {} },
+  ];
   for (const wish of [...wishes, { url: "x" }, { text: "x", tab: "A" }, null, 1]) screen.ask(wish);
   screen.ask({ text: "a".repeat(70_000) });
   await turn();
@@ -1233,6 +1239,35 @@ test("a page that comes while the browser is given back is not attached", async 
   await turn();
   await turn();
   assert.equal((await state.call("status")).operation.phase, "completed");
+});
+
+test("the page knows whether the owner has typed something", async (t) => {
+  const { state, screen } = await takeOver(t);
+  let latest = screen;
+  async function afterwards(wish) {
+    latest.ask(wish);
+    latest.left();
+    await state.reached("end view");
+    await turn();
+    latest = visit(state);
+    latest.ask({ start: true });
+    await turn();
+    await turn();
+    return latest.got.find((message) => message.state === "active").typed;
+  }
+  assert.equal(await afterwards({ mouse: { type: "down", x: 1, y: 2 } }), false);
+  assert.equal(await afterwards({ key: { name: "Enter" } }), false);
+  assert.equal(await afterwards({ key: { name: "a", ctrl: true } }), false);
+  assert.equal(await afterwards({ pick: { value: null } }), false);
+  assert.equal(await afterwards({ pick: { value: "2" } }), true);
+});
+
+test("a typed character counts, also without a text", async (t) => {
+  const { state, screen } = await takeOver(t);
+  screen.ask({ key: { name: "a" } });
+  const again = visit(state);
+  again.ask({ start: true });
+  assert.equal(again.got.at(-1).typed, true);
 });
 
 test("a lost connection or view leaves the browser to the next connection", async (t) => {

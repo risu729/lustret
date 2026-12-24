@@ -106,13 +106,13 @@ ensure exclusive ownership before launch.
    [shows the tabs to the owner](supervisor/view.go). The supervisor answers
    `viewing <id>` and waits 20 seconds for one connection by
    [`role view <id>`](supervisor/cmd/view/main.go). JSON lines then carry
-   frames, the list of tabs and dialogs one way, and a fixed set of wishes the
-   other way: a tab, mouse, wheel, text, keys, a dialog's answer, going back and
-   reloading. No DevTools command and no URL crosses this connection. The owner
-   sees at most ten frames per second, and none before the last one was
-   acknowledged. The view ends with the connection or the next request, and
-   `viewed <id>` says so. A connection that fails or sends something else
-   leaves the browser as it is.
+   frames, the list of tabs, dialogs and [lists or pickers](supervisor/field.go)
+   one way, and a fixed set of wishes the other way: a tab, mouse, wheel, text,
+   keys, an answer to a dialog, a choice, going back and reloading. No DevTools
+   command and no URL crosses this connection. The owner sees at most ten frames
+   per second, and none before the last one was acknowledged. The view ends with
+   the connection or the next request, and `viewed <id>` says so. A connection
+   that fails or sends something else leaves the browser as it is.
 5. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. It then deletes the

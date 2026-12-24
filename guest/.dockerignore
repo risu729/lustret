@@ -13,6 +13,9 @@
 !tigrisfs/wire_test.go
 !supervisor/go.mod
 !supervisor/go.sum
+!supervisor/field.go
+!supervisor/field.js
+!supervisor/field_test.go
 !supervisor/main.go
 !supervisor/main_test.go
 !supervisor/network.go
