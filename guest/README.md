@@ -161,6 +161,8 @@ through public artifacts. No account or cloud credential is required.
   [APT](debian.sh) to upgrade inherited packages before installing Chrome
   and its dependencies. A final simulation
   must find no outstanding upgrades against the same signed indexes.
+  The download runs up to three times, because APT gives up on a file if the
+  connection breaks right after its last byte, whatever `Acquire::Retries` says.
   This digest alone cannot reproduce the installed package set.
 - [chrome.lock](chrome.lock) selects an exact Debian version, including
   the revision. [The download stage](chrome.sh) restricts APT to Google's
