@@ -142,7 +142,8 @@ test("the guest cannot break its folder or keep the Worker busy", async () => {
   const began = performance.now();
   assert.equal((await send("POST", "/files?delete", long)).status, 400);
   assert(performance.now() - began < 5000);
-  const larger = { ...headers, body: "x".repeat(2 ** 21 + 1) };
+  // Only its size is wrong.
+  const larger = { ...headers, body: "<Key>out/a</Key>".padEnd(2 ** 21 + 1) };
   assert.equal((await send("POST", "/files?delete", larger)).status, 400);
 });
 
