@@ -289,7 +289,8 @@ answers 403.
   IPv6, and what
   [Cloudflare gives](https://developers.cloudflare.com/cloudflare-one/networks/routes/reserved-ips/)
   to devices and to names with a route into a tunnel (`172.64.128.0/20` and
-  `2606:4700:cf1::/48`).
+  `2606:4700:cf1::/48`). The IPv4 range is Cloudflare's default. If the account
+  ever uses another public range for such names, refuse that one here.
 - A tunnel route for a public address in the account's default network would
   still be reachable. On 2026-12-24 there was none. Before adding one, refuse
   its range here too.
@@ -322,8 +323,11 @@ side, before any real site is opened:
    public address. The listener must get no connection.
 3. Change a name from a public to a private address while Chrome uses it, and
    repeat.
-4. Chrome must open public sites over IPv4 and IPv6. The owner's devices must
-   still reach their private hosts.
+4. Chrome must open public sites over IPv4 and IPv6, also sites behind
+   Cloudflare. Workers may not
+   [connect to Cloudflare's addresses](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/)
+   directly, and the documentation does not say whether the binding may. The
+   owner's devices must still reach their private hosts.
 
 Keep Gateway's TLS decryption off for this traffic. With it Gateway would read
 what the browser exchanges with a site. Gateway's logs can still hold each

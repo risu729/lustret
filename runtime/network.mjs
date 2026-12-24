@@ -6,6 +6,8 @@ import { parse } from "tldts";
 // The proxy is guest/supervisor/network.go. It uses the same window.
 const window = 256 << 10;
 const patience = 15_000;
+// A name's owner chooses how many addresses it has.
+const attempts = 3;
 // Everything in a guest can open connections and ignore the window. Together
 // with it these limits keep the memory of one isolate below its 128 MB.
 const connections = 200;
@@ -152,22 +154,23 @@ async function opened(connection, signal) {
   }
 }
 
-// Connect to the first address that accepts.
+// Connect to the first address that accepts, or return null. They share the time,
+// so a silent one does not use up the turn of the next.
 async function reach(route, addresses, signal) {
-  let failure;
   for (const address of addresses) {
+    if (signal.aborted) break;
+    const turn = AbortSignal.any([signal, AbortSignal.timeout(patience / addresses.length)]);
     let connection;
     try {
       connection = route.connect(address);
       // oxlint-disable-next-line no-await-in-loop -- The next one is only a fallback.
-      await opened(connection, signal);
+      await opened(connection, turn);
       return connection;
-    } catch (error) {
+    } catch {
       connection?.close().catch(ignore);
-      failure = error;
     }
   }
-  throw failure;
+  return null;
 }
 
 // Answer one request of the guest's proxy. Only a connected site gets a
@@ -180,29 +183,30 @@ export async function connectSite(request, { route, blocked, waitUntil, find = l
   if (request.headers.get("upgrade") !== "websocket") return new Response(null, { status: 426 });
   const site = destination(new URL(request.url).searchParams.get("to"), blocked);
   if (!site) return new Response(null, { status: 403 });
+  // Without a route not even the name leaves the Worker.
+  if (!route) return new Response(null, { status: 502 });
   if (current >= connections) return new Response(null, { status: 503 });
   current++;
   const leave = () => {
     current--;
   };
-  let connection;
+  let connection = null;
+  let refused = false;
   try {
     const signal = AbortSignal.timeout(patience);
     const [host, port] = site.split(":");
     const found = await find(host, signal);
-    const addresses = found.map(publicAddress).filter(Boolean);
-    if (found.length && !addresses.length) {
-      leave();
-      return new Response(null, { status: 403 });
-    }
+    const addresses = found.map(publicAddress).filter(Boolean).slice(0, attempts);
+    refused = found.length > 0 && addresses.length === 0;
     connection = await reach(
       route,
       addresses.map((address) => `${address}:${port}`),
       signal,
     );
-  } catch {
+  } catch {}
+  if (!connection) {
     leave();
-    return new Response(null, { status: 502 });
+    return new Response(null, { status: refused ? 403 : 502 });
   }
   const [client, server] = Object.values(new WebSocketPair());
   server.binaryType = "arraybuffer";

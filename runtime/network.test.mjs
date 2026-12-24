@@ -160,7 +160,35 @@ test("a connection goes to a checked address, never to the name", async () => {
     "[2606:4700::1]:443",
   ]);
   assert.deepEqual(await reach([]), [502]);
+  // A name with many addresses gets only a few attempts.
+  assert.equal((await reach(Array.from({ length: 50 }, () => "1.2.3.4"))).length, 4);
   assert.equal((await ask("shop.example.com:443", assert.fail, { find: fail })).status, 502);
+});
+
+const late = () => delay(200, ["1.2.3.4"]);
+const two = async () => ["1.2.3.4", "1.2.3.5"];
+test("a silent address leaves time for the next one", async (t) => {
+  // Every limit runs a hundred times faster.
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  t.mock.method(AbortSignal, "timeout", (ms) => timeout(ms / 100));
+  const asked = [];
+  let closed = 0;
+  const connect = (address) => {
+    asked.push(address);
+    return { opened: new Promise(() => {}), close: async () => closed++ };
+  };
+  assert.equal((await ask("shop.example.com:443", connect, { find: two })).status, 502);
+  assert.deepEqual([asked, closed], [["1.2.3.4:443", "1.2.3.5:443"], 2]);
+  // Here the lookup takes all the time.
+  assert.equal((await ask("shop.example.com:443", assert.fail, { find: late })).status, 502);
+});
+
+test("without a route not even the name leaves the Worker", async () => {
+  const request = new Request("http://network.lustret.internal/?to=shop.example.com:443", {
+    headers: { upgrade: "websocket" },
+  });
+  const { status } = await connectSite(request, { blocked, find: assert.fail });
+  assert.equal(status, 502);
 });
 
 test("a lookup reads the addresses behind aliases", async (t) => {
