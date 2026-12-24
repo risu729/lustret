@@ -77,7 +77,7 @@ export class Task extends DurableObject {
     waitUntil: (work) => this.ctx.waitUntil(work),
   });
 
-  // VAULT, SERVICE, PATEAT and ASSETS come together with the first managed release.
+  // VAULT, SERVICE, PATEAT and ASSETS will come together. They are not deployed yet.
   // PATEAT is its verified receipt. Without them Chrome starts without Pateat.
   #vault = this.env.PATEAT && vaultLaunches(this.env.VAULT);
 

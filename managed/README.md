@@ -38,8 +38,8 @@ It does not fetch, publish, install or activate a release.
 [pateat.lock](pateat.lock) holds the pin. `mise run check:managed`, a part of
 the required CI check, runs [fetch.mjs](fetch.mjs). It reads the release from
 GitHub, requires it to be published, immutable and without other files, and
-passes the bytes to `verifyManaged`. A token is optional and goes only to
-GitHub's API.
+passes the bytes to `verifyManaged`. A token in `GITHUB_TOKEN` is optional and
+goes only to GitHub's API.
 
 ## Before Chrome starts
 
@@ -63,7 +63,7 @@ input. The [shared parser](receipt.mjs) checks only its shape and limits.
 Recheck ownership, compatibility and revocation before starting Chrome.
 Check actual extension readiness separately. Deployment wiring, the
 denial of direct public requests for the asset, launch authorization and
-the managed release still require integration. See the
+the pinned release still require integration. See the
 [local trials](../docs/research/delivery-controls.md#getting-the-managed-crx-to-the-guest).
 
 ## Evidence and release checks
