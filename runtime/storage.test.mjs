@@ -20,10 +20,12 @@ before(async () => {
 });
 after(() => server.dispose());
 
+// The Worker refuses a large body without reading it, and the runtime then closes
+// the connection. A later request must not meet that one while it closes.
 async function send(method, path, { body, ...headers } = {}) {
   const response = await server.dispatchFetch(`http://files.test${path}`, {
     method,
-    headers,
+    headers: { ...headers, connection: "close" },
     body,
   });
   return { status: response.status, headers: response.headers, text: await response.text() };
