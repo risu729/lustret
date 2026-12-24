@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"os"
@@ -137,16 +138,23 @@ func shorten(text string, limit int) string {
 
 type params = map[string]any
 
+// A command without a reply so far, and what to do with it.
+type pending struct {
+	session string
+	then    func(json.RawMessage) bool
+}
+
 // viewer shows one tab at a time. Replies and events of Chrome arrive in any
 // order here, unlike in exchange.
 type viewer struct {
-	b    *browser
-	send func(news)
-	// The commands without a reply so far, and what to do with it.
-	waiting map[int]func(json.RawMessage) bool
+	b       *browser
+	send    func(news)
+	waiting map[int]pending
 	pages   []tab
 	shown   list
 	target  string
+	// The last tab that the page asked for.
+	wanted string
 	// An attachment that is under way must end before the view can.
 	attaching bool
 	// The newest frame, its cast, how many that one has sent so far and for how
@@ -167,7 +175,7 @@ type viewer struct {
 // tell sends a command without waiting for its reply.
 func (v *viewer) tell(session, method string, given params, then func(json.RawMessage) bool) bool {
 	v.b.last++
-	v.waiting[v.b.last] = then
+	v.waiting[v.b.last] = pending{session, then}
 	return v.b.write(request{v.b.last, method, given, session}, time.Now().Add(leaveLimit))
 }
 
@@ -182,17 +190,22 @@ func (v *viewer) start() bool {
 
 // leave detaches from the tab. Its page keeps its state.
 func (v *viewer) leave() bool {
+	// Nobody could answer a dialog later, and its page would wait forever.
+	if v.asking {
+		v.send(news{Dialog: &question{}})
+		if !v.answer(false, "") {
+			return false
+		}
+	}
 	// The page must not go on with a drag. Nothing is out there to click on.
 	if v.pressed && !v.point("up", -1, -1) {
 		return false
 	}
-	if v.asking {
-		v.asking = false
-		v.send(news{Dialog: &question{}})
-	}
 	session := v.b.session
 	v.b.session, v.target = "", ""
 	v.frame, v.frames, v.receipts, v.pressed = nil, 0, 0, false
+	// Chrome never answers for a page that hangs.
+	maps.DeleteFunc(v.waiting, func(_ int, p pending) bool { return session != "" && p.session == session })
 	return session == "" || v.tell("", "Target.detachFromTarget", params{"sessionId": session}, nil)
 }
 
@@ -203,33 +216,42 @@ func (v *viewer) enter(id string) bool {
 	if !v.leave() {
 		return false
 	}
-	v.attaching = true
+	v.attaching, v.wanted = true, id
 	return v.tell("", "Target.attachToTarget", params{"targetId": id, "flatten": true}, func(result json.RawMessage) bool {
-		v.attaching = false
 		var session struct{ SessionID string }
-		// The tab can have closed since the list.
-		if json.Unmarshal(result, &session) == nil {
-			v.b.session, v.target = session.SessionID, id
+		if json.Unmarshal(result, &session) != nil {
+			v.attaching = false
+			return true
 		}
-		return true
+		// The tab can have closed or changed since the last list.
+		return v.list(func() bool {
+			v.attaching = false
+			if !v.listed(id) {
+				return v.tell("", "Target.detachFromTarget", params{"sessionId": session.SessionID}, nil)
+			}
+			v.b.session, v.target = session.SessionID, id
+			return v.page("Page.enable", nil) &&
+				v.page("Emulation.setFocusEmulationEnabled", params{"enabled": true}) && v.start()
+		})
 	})
 }
 
-func (v *viewer) list() bool {
+func (v *viewer) list(then func() bool) bool {
 	filter := params{"filter": []map[string]string{{"type": "page"}}}
 	return v.tell("", "Target.getTargets", filter, func(result json.RawMessage) bool {
 		var found struct{ TargetInfos []target }
+		// Without a list no tab is known to be a page of a site.
 		if json.Unmarshal(result, &found) != nil {
-			return true
+			return false
 		}
 		v.pages = []tab{}
 		for _, t := range found.TargetInfos {
-			if from := origin(t.URL); from != "" && len(v.pages) < tabLimit {
+			if from := origin(t.URL); from != "" && (len(v.pages) < tabLimit || t.TargetID == v.wanted) {
 				v.pages = append(v.pages, tab{t.TargetID, shorten(t.Title, titleLimit), shorten(from, titleLimit)})
 			}
 		}
 		// A tab can close or change to a page of the browser itself.
-		return v.target == "" || v.listed(v.target) || v.leave()
+		return (v.target == "" || v.listed(v.target) || v.leave()) && (then == nil || then())
 	})
 }
 
@@ -249,18 +271,14 @@ func (v *viewer) report() {
 // hear takes one reply or event of Chrome.
 func (v *viewer) hear(a answer) bool {
 	if a.ID != 0 {
-		then := v.waiting[a.ID]
+		then := v.waiting[a.ID].then
 		delete(v.waiting, a.ID)
 		if then == nil {
 			return true
 		}
-		session := v.b.session
-		if !then(a.Result) {
-			return false
-		}
+		ok := then(a.Result)
 		v.report()
-		return v.b.session == session || v.b.session == "" || v.page("Page.enable", nil) &&
-			v.page("Emulation.setFocusEmulationEnabled", params{"enabled": true}) && v.start()
+		return ok
 	}
 	if a.Method == "Target.detachedFromTarget" {
 		var gone struct{ SessionID string }
@@ -302,7 +320,7 @@ func (v *viewer) hear(a answer) bool {
 		}
 		// Do not wait for the next list. A failed load has an address of its own.
 		if u := page.Frame.URL; page.Frame.ParentID == "" && origin(u) == "" && !strings.HasPrefix(u, "chrome-error:") {
-			return v.leave() && v.list()
+			return v.leave() && v.list(nil)
 		}
 	case "Page.javascriptDialogOpening":
 		var dialog struct{ Type, Message, DefaultPrompt string }
@@ -339,15 +357,11 @@ func (v *viewer) grant(w wish) bool {
 		v.ready = true
 	case w.Dialog != nil:
 		// An answer can come after its dialog.
-		if !v.asking {
-			return true
-		}
-		v.asking = false
-		return v.page("Page.handleJavaScriptDialog", params{"accept": w.Dialog.Accept, "promptText": w.Dialog.Text})
-	case len(v.waiting) >= backlog:
-		return true
+		return !v.asking || v.answer(w.Dialog.Accept, w.Dialog.Text)
 	case w.Tab != "":
 		return v.enter(w.Tab)
+	case len(v.waiting) >= backlog:
+		return true
 	case w.Go == "reload":
 		return v.page("Page.reload", nil)
 	case w.Go == "back":
@@ -367,6 +381,11 @@ func (v *viewer) grant(w wish) bool {
 		})
 	}
 	return true
+}
+
+func (v *viewer) answer(accept bool, text string) bool {
+	v.asking = false
+	return v.page("Page.handleJavaScriptDialog", params{"accept": accept, "promptText": text})
 }
 
 func (v *viewer) back() bool {
@@ -478,7 +497,7 @@ func (b *browser) view(conn net.Conn, received <-chan order, gone <-chan struct{
 	go wishes(conn, wanted, done)
 	lines := json.NewEncoder(conn)
 	open := true
-	v := &viewer{b: b, waiting: map[int]func(json.RawMessage) bool{}, ready: true}
+	v := &viewer{b: b, waiting: map[int]pending{}, ready: true}
 	v.send = func(message news) {
 		// A page that takes nothing for this long is gone.
 		if !open || conn.SetWriteDeadline(time.Now().Add(leaveLimit)) != nil {
@@ -490,7 +509,7 @@ func (b *browser) view(conn net.Conn, received <-chan order, gone <-chan struct{
 		}
 	}
 	defer func() { b.session = "" }()
-	if !v.list() {
+	if !v.list(nil) {
 		return nil, false
 	}
 	listed := time.Now()
@@ -512,7 +531,7 @@ func (b *browser) view(conn net.Conn, received <-chan order, gone <-chan struct{
 		case now := <-ticks.C:
 			good = v.show(now)
 			if good && now.Sub(listed) >= listEvery && len(v.waiting) < backlog {
-				listed, good = now, v.list()
+				listed, good = now, v.list(nil)
 			}
 		}
 		if !good {

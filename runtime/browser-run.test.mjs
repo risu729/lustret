@@ -267,7 +267,7 @@ test("a view has its own connection and the run goes on after it", async () => {
   await (await browser.view()).end();
   assert.equal(new Set(connections).size, 2);
   // A close ends the view first.
-  await browser.view();
+  browser.view();
   await browser.close();
   assert.equal(guest.written.length, 4);
 });

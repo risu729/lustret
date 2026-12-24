@@ -375,6 +375,8 @@ func TestLeaveTab(t *testing.T) {
 	r.ask(t, `{"mouse":{"type":"down","x":1,"y":2}}`)
 	r.ask(t, `{"tab":"A"}`)
 	r.hear(t, noDialog)
+	// Its page would wait forever otherwise.
+	r.wait(t, `X Page.handleJavaScriptDialog {"accept":false,"promptText":""}`)
 	r.wait(t, `X Input.dispatchMouseEvent {"button":"left","clickCount":1,"type":"mouseReleased","x":-1,"y":-1}`)
 	_ = r.conn.Close()
 	r.finish(t)
@@ -395,6 +397,14 @@ func TestBacklog(t *testing.T) {
 	if sent := len(r.commands("X Page.reload")); sent == 0 || sent > backlog {
 		t.Fatalf("%d commands without a reply", sent)
 	}
+	// Another tab still works.
+	r.mu.Lock()
+	r.silent = false
+	r.mu.Unlock()
+	r.ask(t, `{"tab":"A"}`)
+	r.wait(t, `Target.attachToTarget {"flatten":true,"targetId":"A"}`)
+	r.ask(t, `{"text":"x"}`)
+	r.wait(t, "X Input.insertText")
 	_ = r.conn.Close()
 	r.finish(t)
 }
