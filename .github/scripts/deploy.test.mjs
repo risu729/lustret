@@ -65,28 +65,44 @@ test("the settings are removed after a failed release", () => {
   assert.equal(existsSync(path), false);
 });
 
-// What Cloudflare answers about the deployments and the versions of the public Worker.
-function cloudflare(deployments, annotations) {
+// Cloudflare with these messages on the active versions, and the hosts that answer.
+function cloudflare(messages, hosts = [env.MCP_HOST, env.FILES_HOST]) {
   return (url, { headers }) => {
+    const { host, pathname } = new URL(url);
+    if (host !== "api.cloudflare.com") {
+      assert.equal(headers, undefined);
+      if (!hosts.includes(host)) throw new TypeError("fetch failed");
+      return new Response(null, { status: host === env.MCP_HOST ? 302 : 404 });
+    }
     assert.equal(headers.Authorization, `Bearer ${env.CLOUDFLARE_API_TOKEN}`);
-    const path = url.split("/scripts/lustret-mcp/")[1];
-    if (path === "deployments") return Response.json({ result: { deployments } });
-    assert.equal(path, "versions/newest");
-    return Response.json({ result: { id: "newest", annotations } });
+    const [worker, kind, id] = pathname.split("/scripts/lustret-")[1].split("/");
+    if (!(worker in messages)) return new Response("synthetic-account", { status: 404 });
+    const newest = { versions: [{ version_id: "newest", percentage: 100 }] };
+    const older = { versions: [{ version_id: "older", percentage: 100 }] };
+    if (kind === "deployments") return Response.json({ result: { deployments: [newest, older] } });
+    assert.equal(id, "newest");
+    const annotations = { "workers/message": messages[worker] };
+    return Response.json({ result: { id, annotations } });
   };
 }
-const active = [
-  { versions: [{ version_id: "newest", percentage: 100 }] },
-  { versions: [{ version_id: "older", percentage: 100 }] },
-];
 
-test("the last release is the commit that the public Worker names", async () => {
-  const message = (text) => cloudflare(active, { "workers/message": text });
-  assert.equal(await released(env, message(env.GITHUB_SHA)), env.GITHUB_SHA);
-  assert.equal(await released(env, message("by hand")), null);
-  assert.equal(await released(env, cloudflare(active)), null);
-  assert.equal(await released(env, cloudflare([])), null);
+const commit = env.GITHUB_SHA;
+const earlier = commit.replace("0", "f");
+
+test("a complete release is the commit that both Workers name", async () => {
+  assert.equal(await released(env, cloudflare({ runtime: commit, mcp: commit })), commit);
 });
+
+for (const [name, messages, hosts] of [
+  ["only the private Worker was released", { runtime: commit, mcp: earlier }],
+  ["the public Worker has no version", { runtime: commit }],
+  ["no Worker has a version", {}],
+  ["somebody released by hand", { runtime: "by hand", mcp: "by hand" }],
+  ["a host was not attached", { runtime: commit, mcp: commit }, [env.MCP_HOST]],
+])
+  test(`a release is not complete when ${name}`, async () => {
+    assert.equal(await released(env, cloudflare(messages, hosts)), null);
+  });
 
 const refuse = () => new Response("synthetic-account", { status: 403 });
 

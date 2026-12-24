@@ -101,16 +101,20 @@ jobs:
       # the last complete release, because the one before may have failed.
       - name: Look for a change since the last release
         id: change
-        if: ${{ github.event_name != 'workflow_dispatch' }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MCP_HOST: ${{ secrets.MCP_HOST }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
         shell: bash
         run: |-
           released="$(mise exec -- node .github/scripts/deploy.mjs released)"
-          if [[ -n ${released} ]] &&
+          if [[ -n ${released} && ${released} != "${GITHUB_SHA}" ]] &&
             git merge-base --is-ancestor HEAD "${released}"; then
+            # A newer commit is out already.
             change=required=false
+          elif [[ ${GITHUB_EVENT_NAME} == workflow_dispatch ]]; then
+            change=required=true
           else
             change="$(bash .github/scripts/image-scope.sh "${released}")"
           fi

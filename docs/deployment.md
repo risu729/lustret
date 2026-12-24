@@ -10,10 +10,11 @@ data. Do not sign in to a real site with it.
 | `lustret-runtime` | Only the service binding of `lustret-mcp` |
 
 A push deploys only if the image, a Worker or a tool version differs from the
-last complete release. The version of `lustret-mcp` names the commit of that
-release. A run of the workflow by hand always deploys, for example after a
-setting changed. Each release stores another browser image in the account's
-registry and ends the open tasks. Delete old images by hand before they fill the
+last complete release. A release is complete when both Workers name the same
+commit and both hosts answer. A run of the workflow by hand deploys again, for
+example after a setting changed, unless a newer commit is already out. Each
+release stores another browser image in the account's registry and ends the open
+tasks. Delete old images by hand before they fill the
 [storage limit](https://developers.cloudflare.com/containers/platform/limits/).
 
 ## Order
