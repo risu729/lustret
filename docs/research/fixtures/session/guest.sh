@@ -21,6 +21,10 @@ install -m 0444 -t /opt/google/chrome/extensions /work/out/*.json
 export CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOCACHE=/work/cache GOFLAGS=-buildvcs=false
 cp -R /trial/guest/supervisor /work/source
 cp -R /opt/vendor /work/source/vendor
+if [[ ${TRIAL:?} == takeover ]]; then
+	sed -i 's/"--remote-debugging-pipe",/& "--remote-debugging-port=9333",/' /work/source/main.go
+	grep -q 9333 /work/source/main.go
+fi
 go -C /work/source build -ldflags "-X main.product=Chrome/${deb%-*}" -o /opt/lustret/supervisor .
 go -C /work/source build -o /opt/lustret/files ./cmd/files
 mkdir /files/in
