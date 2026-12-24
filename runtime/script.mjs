@@ -135,11 +135,20 @@ const later = (ms) =>
   });
 
 // Browse stops the script and then no longer marks its tabs as busy. The script
-// may have closed its first tab and gone on in another. Keep asking. The task
-// has its own limit for this.
+// may have closed its first tab and gone on in another. A capture that a script
+// started also marks its tab and would outlive the script, so end it. Keep
+// asking. The task has its own limit for this.
 async function idleTabs(client) {
   const tabs = await listTabs(client);
-  if (!tabs.some(({ busy }) => busy)) return tabs;
+  const busy = tabs.filter((tab) => tab.busy);
+  if (busy.length === 0) return tabs;
+  await Promise.all(
+    busy.flatMap(({ id }) =>
+      ["network", "recording"].map(
+        (name) => client.call(name, { tab: id, action: "cancel" }).result,
+      ),
+    ),
+  );
   await later(pollInterval);
   return idleTabs(client);
 }

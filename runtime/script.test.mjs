@@ -140,6 +140,7 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
   let polls = 0;
   const running = browse(() => undefined);
   const fixture = setup((name, args) => {
+    if (name === "network" || name === "recording") return { content: [], isError: args.tab === 8 };
     if (name !== "tabs") return running(name, args);
     polls += 1;
     return { content: [], structuredContent: { tabs: [tab(7, polls < 2), tab(8, polls < 3)] } };
@@ -152,6 +153,14 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
     "notifications/cancelled",
     { ...fixture.calls[1][1], requestId: 1 },
   ]);
+  // A capture would keep its tab busy after the script.
+  assert.deepEqual(
+    fixture.calls.filter(([name]) => name === "network" || name === "recording"),
+    [7, 8, 8].flatMap((id) => [
+      ["network", { tab: id, action: "cancel" }],
+      ["recording", { tab: id, action: "cancel" }],
+    ]),
+  );
 });
 
 test("a stop before the script sends nothing", async () => {

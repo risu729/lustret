@@ -141,18 +141,20 @@ assert.equal((await execute("return 1 + 1", tab)).operation.phase, "completed");
 
 // A script may use more tabs and close the one it started in.
 const more = await execute(`const other = await context.newPage(); await context.newPage();
-  await other.goto("${origin}/"); await page.close(); return "done"`);
+  await other.goto("${origin}/"); await network.start(); return "done"`);
 assert.match(more.result.text, /^done/u);
+assert.deepEqual(await busy(), [false, true, false, false]);
 last = next;
 running = execute(`const other = await context.newPage(); await other.goto("${origin}/");
-  await page.close();
+  await page.close(); await network.start({ page: other });
   for (let i = 0; i < 400; i++) { await other.evaluate((n) => fetch("/tick/" + n), i);
     await other.waitForTimeout(100) }`);
 await sleep(2500);
-assert.equal((await busy()).filter(Boolean).length, 1);
+assert.equal((await busy()).filter(Boolean).length, 2);
 cancelled = await task.call("cancel", { operation: last });
 assert.equal(cancelled.operation.phase, "unknown");
 assert.equal((await running).result, null);
+assert(!(await busy()).includes(true));
 const earlier = ticks;
 ticks = requests.length;
 await sleep(1000);

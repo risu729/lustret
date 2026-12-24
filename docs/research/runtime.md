@@ -253,8 +253,12 @@ script names another, and a task stops its script after ten minutes as well.
 The session trial also checks that a page sees itself as visible and gets
 animation frames, also behind two other tabs, and that it can be clicked there.
 A tab is busy during a script and idle after its cancel, also when the script
-closed its first tab and went on in another. The trial passed with 0.5.2. With
-0.5.1 it already failed when the only tab waited for an animation frame.
+closed its first tab and went on in another. A network capture or a recording
+keeps a tab busy as well, up to 30 minutes after its script. A cancel therefore
+ends the captures of all busy tabs, or it would never end. A script without an
+open tab at that moment shows as idle although nothing proves that it stopped.
+The trial passed with 0.5.2. With 0.5.1 it already failed when the only tab
+waited for an animation frame.
 
 Killing the client or sending `notifications/cancelled` both stopped a running
 script. Browse sent no reply to the cancelled request. Its `tabs` tool then no
