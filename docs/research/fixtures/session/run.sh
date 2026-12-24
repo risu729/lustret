@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 trial=${3:-control}
-if [[ ${EUID} == 0 || $# -lt 2 || $# -gt 3 || ! ${trial} =~ ^(control|sharing|takeover)$ ]]; then
-	echo 'Usage: run.sh CHROME_DIR BROWSE_DIR [control|sharing|takeover]' >&2
+if [[ ${EUID} == 0 || $# -lt 2 || $# -gt 3 || ! ${trial} =~ ^(control|sharing|takeover|view)$ ]]; then
+	echo 'Usage: run.sh CHROME_DIR BROWSE_DIR [control|sharing|takeover|view]' >&2
 	exit 2
 fi
 script=$(realpath -e -- "$0")

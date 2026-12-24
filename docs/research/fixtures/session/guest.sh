@@ -27,5 +27,6 @@ if [[ ${TRIAL:?} == takeover ]]; then
 fi
 go -C /work/source build -ldflags "-X main.product=Chrome/${deb%-*}" -o /opt/lustret/supervisor .
 go -C /work/source build -o /opt/lustret/files ./cmd/files
+go -C /work/source build -o /opt/lustret/view ./cmd/view
 mkdir /files/in
 exec /opt/node /trial/control.mjs

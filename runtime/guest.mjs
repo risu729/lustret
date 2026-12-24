@@ -54,6 +54,19 @@ export function openBrowse(container, signal) {
   });
 }
 
+// The supervisor's view of this ID, once it has said that it waits for it.
+export function openView(container, id, signal) {
+  signal.throwIfAborted();
+  return container.exec([...guest, "view", id], {
+    user: "0:0",
+    cwd: "/",
+    signal,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+}
+
 // The mount needs root until it has opened /dev/fuse. It then changes to a user
 // of its own, so that nothing beside Chrome can stop or read it. It holds no
 // real storage key: the runtime answers on this name, for this task only.

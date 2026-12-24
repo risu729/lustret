@@ -1,7 +1,7 @@
 // Command supervisor owns one Chrome process, its private debugging pipe and
 // the browse relay paired with it. It accepts only requests to delete one
-// site's data and to close the browser. No browser protocol message or child
-// output crosses the outer control channel.
+// site's data, to show the tabs to the owner and to close the browser. No
+// browser protocol message or child output crosses the outer control channel.
 package main
 
 import (
@@ -133,9 +133,9 @@ type request struct {
 }
 
 type answer struct {
-	ID            int
-	Method        string
-	Error, Result json.RawMessage
+	ID                    int
+	Method, SessionID     string
+	Error, Result, Params json.RawMessage
 }
 
 // receive reads one bounded NUL-delimited frame.
@@ -155,16 +155,21 @@ func (b *browser) receive() (answer, bool) {
 	return a, json.Unmarshal(frame[:len(frame)-1], &a) == nil
 }
 
+func (b *browser) write(r request, deadline time.Time) bool {
+	command, err := json.Marshal(r)
+	if err != nil || b.command.SetWriteDeadline(deadline) != nil {
+		return false
+	}
+	_, err = b.command.Write(append(command, 0))
+	return err == nil
+}
+
 // exchange expects exactly one reply to each fixed command. An EOF, an extra
 // reply or any event but the expected one fails the run. The result is nil if
 // Chrome refused the command.
 func (b *browser) exchange(method string, params any, deadline time.Time) (json.RawMessage, bool) {
 	b.last++
-	command, err := json.Marshal(request{b.last, method, params, b.session})
-	if err != nil || b.command.SetWriteDeadline(deadline) != nil || b.reply.SetReadDeadline(deadline) != nil {
-		return nil, false
-	}
-	if _, err := b.command.Write(append(command, 0)); err != nil {
+	if b.reply.SetReadDeadline(deadline) != nil || !b.write(request{b.last, method, params, b.session}, deadline) {
 		return nil, false
 	}
 	a, ok := b.receive()
@@ -188,7 +193,7 @@ func (b *browser) verified(deadline time.Time) bool {
 	return b.call("Browser.getVersion", nil, &version, deadline) && version.Product == product
 }
 
-type target struct{ TargetID, Type, URL string }
+type target struct{ TargetID, Type, URL, Title string }
 
 func (b *browser) targets(origin string, deadline time.Time) []target {
 	var list struct{ TargetInfos []target }
@@ -227,7 +232,7 @@ func (b *browser) closePages(origin string, deadline time.Time) bool {
 // Only a reply repeating it can confirm that request.
 type order struct{ verb, id, domain string }
 
-var line = regexp.MustCompile(`^(close|clear) ([0-9a-f-]{36})(?: ([a-z0-9.-]{1,253}))?\n$`)
+var line = regexp.MustCompile(`^(close|clear|view) ([0-9a-f-]{36})(?: ([a-z0-9.-]{1,253}))?\n$`)
 
 // orders ends at the first input that is no request.
 func orders(input io.Reader, received chan<- order, done <-chan struct{}) {
@@ -287,17 +292,28 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 	defer close(done)
 	go orders(input, received, done)
 	var name string
+	var follow *order
 	for running := true; running; {
-		select {
-		case <-b.exited:
-			return false
-		case <-driver.gone():
-			running = false
-		case next := <-received:
-			if next.verb != "clear" {
-				name, running = next.id, false
-				break
+		var next order
+		if follow == nil {
+			select {
+			case <-b.exited:
+				return false
+			case <-driver.gone():
+				running = false
+				continue
+			case next = <-received:
 			}
+		} else {
+			next, follow = *follow, nil
+		}
+		switch next.verb {
+		case "view":
+			var ok bool
+			if follow, ok = b.watch(next, output, received, driver.gone()); !ok {
+				return false
+			}
+		case "clear":
 			gone, ok := b.clear(next.domain)
 			if !ok {
 				return false
@@ -309,6 +325,8 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 			if _, err := io.WriteString(output, verdict+next.id+"\n"); err != nil {
 				return false
 			}
+		default:
+			name, running = next.id, false
 		}
 	}
 	// Try to close on a lost controller or driver too, without authorizing a

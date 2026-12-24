@@ -1,8 +1,11 @@
-import { openSupervisor } from "./guest.mjs";
+import { openSupervisor, openView } from "./guest.mjs";
 
 const started = "started\n";
 // The guest supervisor gives Chrome 15 seconds to stop. Allow for the exec.
 const closeLimit = 30_000;
+// It waits 20 seconds for a connection to a view, and as long for Chrome and the
+// connection to end it.
+const viewLimit = 60_000;
 
 function check(ok) {
   if (!ok) throw new Error("Unconfirmed browser exit");
@@ -103,20 +106,51 @@ export async function startBrowser({ container, lease, waitUntil }) {
       answered = resolve;
     });
     await input.write(new TextEncoder().encode(`${[verb, id, ...args].join(" ")}\n`));
-    return { input, answer: answer.then((text) => text !== failed) };
+    return { id, input, answer: answer.then((text) => text !== failed) };
   }
+  const lost = ended.then(() => {
+    throw new Error("Lost browser");
+  });
+  lost.catch(ignore);
 
   // Delete one site's data. Resolve to whether Chrome confirmed the deletion. The
   // supervisor limits each step. If it gives up, the run ends.
   async function clear(domain) {
     const { answer } = await ask("clear", ["cleared", "failed"], domain);
-    const lost = ended.then(() => {
-      throw new Error("Lost browser");
-    });
     const cleared = await Promise.race([lost, answer]);
     allowed = [received];
     asked = false;
     return cleared;
+  }
+
+  // Let the owner act in the tabs. Resolves to the pipes of the connection, and
+  // end closes it. end resolves once the browser takes requests again. A
+  // connection that fails or ends early leaves the browser as it is.
+  async function view() {
+    const { id, answer } = await ask("view", ["viewing"]);
+    await Promise.race([lost, answer]);
+    const over = new Promise((resolve) => {
+      answered = resolve;
+    });
+    allowed = [`${received}viewed ${id}\n`];
+    const connection = new AbortController();
+    let ending;
+    async function finish() {
+      connection.abort();
+      const late = setTimeout(() => run.abort(), viewLimit);
+      await Promise.race([lost, over]).finally(() => clearTimeout(late));
+      asked = false;
+    }
+    const end = () => (ending ??= finish());
+    try {
+      const until = AbortSignal.any([signal, connection.signal]);
+      const opened = await openView(container, id, until);
+      opened.exitCode.catch(ignore);
+      return { stdin: opened.stdin, stdout: opened.stdout, end };
+    } catch {
+      await end();
+      throw new Error("Unavailable view");
+    }
   }
 
   let closing = false;
@@ -156,7 +190,7 @@ export async function startBrowser({ container, lease, waitUntil }) {
     run.abort();
     throw new Error("Unavailable browser");
   }
-  return { clear, close, ended, hold };
+  return { clear, close, ended, hold, view };
 }
 
 // Stop an idle temporary task and publish its profile for the same task.

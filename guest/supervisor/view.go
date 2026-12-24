@@ -1,0 +1,566 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"math"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	"github.com/risu729/lustret/guest/supervisor/internal/view"
+)
+
+const (
+	// How long the runtime may take to connect after it asked for a view.
+	viewWait = 20 * time.Second
+	// How long Chrome may take to end a view.
+	leaveLimit = 10 * time.Second
+	// Chrome reports no change of the list of tabs in this mode.
+	listEvery = time.Second
+	// The owner gets at most ten frames per second.
+	pace = 100 * time.Millisecond
+	// Chrome drops frames while two others wait for their receipts. After this
+	// time without a frame, ask for the current state of the page.
+	inFlight    = 2
+	settle      = 500 * time.Millisecond
+	messageSize = 64 << 10
+	titleLimit  = 256
+	tabLimit    = 100
+)
+
+// wish is what the owner's page may ask for, one field in each message. No
+// DevTools command and no address crosses this boundary.
+type wish struct {
+	// The page has shown the last frame.
+	Ack     bool    `json:"ack"`
+	Tab     string  `json:"tab"`
+	Go      string  `json:"go"`
+	Text    string  `json:"text"`
+	Compose *string `json:"compose"`
+	Key     *struct {
+		Name  string `json:"name"`
+		Shift bool   `json:"shift"`
+	} `json:"key"`
+	Mouse *struct {
+		Type string  `json:"type"`
+		X    float64 `json:"x"`
+		Y    float64 `json:"y"`
+	} `json:"mouse"`
+	Wheel *struct {
+		X  float64 `json:"x"`
+		Y  float64 `json:"y"`
+		DX float64 `json:"dx"`
+		DY float64 `json:"dy"`
+	} `json:"wheel"`
+	Dialog *struct {
+		Accept bool   `json:"accept"`
+		Text   string `json:"text"`
+	} `json:"dialog"`
+}
+
+// news is what the owner's page gets, one field in each message.
+type news struct {
+	Frame *picture `json:"frame,omitempty"`
+	List  *list    `json:"list,omitempty"`
+	// What a dialog of the page asks. An empty type means that it is gone.
+	Dialog *question `json:"dialog,omitempty"`
+}
+
+type picture struct {
+	Data   string `json:"data"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// Tab is the one that the owner sees, or empty.
+type list struct {
+	Tab  string `json:"tab"`
+	Tabs []tab  `json:"tabs"`
+}
+
+type tab struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Origin string `json:"origin"`
+}
+
+type question struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Default string `json:"default"`
+}
+
+// The Windows key codes that Chrome wants with each key.
+var keys = map[string]int{
+	"Backspace": 8, "Tab": 9, "Enter": 13, "Escape": 27, "PageUp": 33, "PageDown": 34, "End": 35, "Home": 36,
+	"ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Delete": 46,
+}
+
+var mouseTypes = map[string]string{"down": "mousePressed", "move": "mouseMoved", "up": "mouseReleased"}
+
+// origin shows whose page a tab is. Go's own parser rejects some addresses that
+// Chrome accepts. It is empty for the browser's own pages.
+func origin(address string) string {
+	address = strings.TrimPrefix(address, "blob:")
+	scheme, rest, _ := strings.Cut(address, ":")
+	switch scheme {
+	case "http", "https":
+		rest, ok := strings.CutPrefix(rest, "//")
+		if !ok {
+			return ""
+		}
+		if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+			rest = rest[:end]
+		}
+		return scheme + "://" + rest[strings.LastIndex(rest, "@")+1:]
+	case "about", "data":
+		return scheme + ":"
+	}
+	return ""
+}
+
+func shorten(text string, limit int) string {
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit])
+	}
+	return text
+}
+
+type params = map[string]any
+
+// viewer shows one tab at a time. Replies and events of Chrome arrive in any
+// order here, unlike in exchange.
+type viewer struct {
+	b    *browser
+	send func(news)
+	// What to do with the reply to each command that needs one.
+	waiting map[int]func(json.RawMessage)
+	pages   []tab
+	shown   list
+	target  string
+	// An attachment that is under way must end before the view can.
+	attaching bool
+	// The newest frame, and how many receipts Chrome waits for in which cast.
+	frame    *picture
+	cast     int
+	receipts int
+	// A frame can be missing.
+	dropped bool
+	last    time.Time
+	// The page has shown the frame that it got at that time.
+	ready   bool
+	sent    time.Time
+	pressed bool
+}
+
+// tell sends a command without waiting for its reply.
+func (v *viewer) tell(session, method string, given params, then func(json.RawMessage)) bool {
+	v.b.last++
+	if then != nil {
+		v.waiting[v.b.last] = then
+	}
+	return v.b.write(request{v.b.last, method, given, session}, time.Now().Add(leaveLimit))
+}
+
+func (v *viewer) page(method string, given params) bool {
+	return v.b.session == "" || v.tell(v.b.session, method, given, nil)
+}
+
+func (v *viewer) start() bool {
+	v.receipts, v.dropped = 0, false
+	return v.page("Page.startScreencast", params{"format": "jpeg", "quality": 60})
+}
+
+// leave detaches from the tab. Its page keeps its state.
+func (v *viewer) leave() bool {
+	session := v.b.session
+	v.b.session, v.target = "", ""
+	v.receipts, v.frame, v.dropped, v.pressed = 0, nil, false, false
+	return session == "" || v.tell("", "Target.detachFromTarget", params{"sessionId": session}, nil)
+}
+
+func (v *viewer) enter(id string) bool {
+	if v.attaching || id == v.target || !slices.ContainsFunc(v.pages, func(t tab) bool { return t.ID == id }) {
+		return true
+	}
+	if !v.leave() {
+		return false
+	}
+	v.attaching = true
+	return v.tell("", "Target.attachToTarget", params{"targetId": id, "flatten": true}, func(result json.RawMessage) {
+		v.attaching = false
+		var session struct{ SessionID string }
+		// The tab can have closed since the list.
+		if json.Unmarshal(result, &session) == nil {
+			v.b.session, v.target = session.SessionID, id
+		}
+	})
+}
+
+func (v *viewer) list() bool {
+	filter := params{"filter": []map[string]string{{"type": "page"}}}
+	return v.tell("", "Target.getTargets", filter, func(result json.RawMessage) {
+		var found struct{ TargetInfos []target }
+		if json.Unmarshal(result, &found) != nil {
+			return
+		}
+		v.pages = nil
+		for _, t := range found.TargetInfos {
+			if from := origin(t.URL); from != "" && len(v.pages) < tabLimit {
+				v.pages = append(v.pages, tab{t.TargetID, shorten(t.Title, titleLimit), shorten(from, titleLimit)})
+			}
+		}
+	})
+}
+
+// report sends the list of tabs if it differs from the last one.
+func (v *viewer) report() {
+	if v.pages == nil || v.shown.Tab == v.target && slices.Equal(v.shown.Tabs, v.pages) {
+		return
+	}
+	v.shown = list{v.target, v.pages}
+	v.send(news{List: &v.shown})
+}
+
+// hear takes one reply or event of Chrome.
+func (v *viewer) hear(a answer) bool {
+	if a.ID != 0 {
+		then := v.waiting[a.ID]
+		delete(v.waiting, a.ID)
+		if then == nil {
+			return true
+		}
+		session := v.b.session
+		then(a.Result)
+		v.report()
+		return v.b.session == session || v.b.session == "" || v.page("Page.enable", nil) &&
+			v.page("Emulation.setFocusEmulationEnabled", params{"enabled": true}) && v.start()
+	}
+	if a.Method == "Target.detachedFromTarget" {
+		var gone struct{ SessionID string }
+		if json.Unmarshal(a.Params, &gone) == nil && gone.SessionID == v.b.session {
+			v.b.session = ""
+			v.leave()
+			v.report()
+		}
+		return true
+	}
+	if a.SessionID != v.b.session || v.b.session == "" {
+		return true
+	}
+	switch a.Method {
+	case "Page.screencastFrame":
+		var frame struct {
+			Data      string
+			SessionID int
+			Metadata  struct{ DeviceWidth, DeviceHeight float64 }
+		}
+		if json.Unmarshal(a.Params, &frame) != nil {
+			return false
+		}
+		if v.cast != frame.SessionID {
+			v.cast, v.receipts = frame.SessionID, 0
+		}
+		v.receipts++
+		v.dropped = v.receipts >= inFlight
+		v.frame = &picture{
+			frame.Data, int(math.Round(frame.Metadata.DeviceWidth)), int(math.Round(frame.Metadata.DeviceHeight)),
+		}
+		v.last = time.Now()
+	case "Page.javascriptDialogOpening":
+		var dialog struct{ Type, Message, DefaultPrompt string }
+		if json.Unmarshal(a.Params, &dialog) != nil {
+			return false
+		}
+		v.send(news{Dialog: &question{dialog.Type, shorten(dialog.Message, 4096), shorten(dialog.DefaultPrompt, 4096)}})
+	case "Page.javascriptDialogClosed":
+		v.send(news{Dialog: &question{}})
+	}
+	return true
+}
+
+// show passes on the newest frame once the page has taken the last one.
+func (v *viewer) show(now time.Time) bool {
+	if v.frame != nil && v.ready && now.Sub(v.sent) >= pace {
+		frame := v.frame
+		v.frame, v.ready, v.sent = nil, false, now
+		v.send(news{Frame: frame})
+		for ; v.receipts > 0; v.receipts-- {
+			if !v.page("Page.screencastFrameAck", params{"sessionId": v.cast}) {
+				return false
+			}
+		}
+	}
+	return !v.dropped || v.frame != nil || now.Sub(v.last) < settle || v.start()
+}
+
+func (v *viewer) grant(w wish) bool {
+	switch {
+	case w.Ack:
+		v.ready = true
+	case w.Tab != "":
+		return v.enter(w.Tab)
+	case w.Go == "reload":
+		return v.page("Page.reload", nil)
+	case w.Go == "back":
+		return v.back()
+	case w.Text != "":
+		return v.page("Input.insertText", params{"text": w.Text})
+	case w.Compose != nil:
+		end := len(utf16.Encode([]rune(*w.Compose)))
+		return v.page("Input.imeSetComposition", params{"text": *w.Compose, "selectionStart": end, "selectionEnd": end})
+	case w.Key != nil && keys[w.Key.Name] != 0:
+		return v.press(w.Key.Name, w.Key.Shift)
+	case w.Mouse != nil && mouseTypes[w.Mouse.Type] != "":
+		return v.point(w.Mouse.Type, w.Mouse.X, w.Mouse.Y)
+	case w.Wheel != nil:
+		return v.page("Input.dispatchMouseEvent", params{
+			"type": "mouseWheel", "x": w.Wheel.X, "y": w.Wheel.Y, "deltaX": w.Wheel.DX, "deltaY": w.Wheel.DY,
+		})
+	case w.Dialog != nil:
+		return v.page("Page.handleJavaScriptDialog", params{"accept": w.Dialog.Accept, "promptText": w.Dialog.Text})
+	}
+	return true
+}
+
+func (v *viewer) back() bool {
+	if v.b.session == "" {
+		return true
+	}
+	session := v.b.session
+	return v.tell(session, "Page.getNavigationHistory", nil, func(result json.RawMessage) {
+		var history struct {
+			CurrentIndex int
+			Entries      []struct{ ID int }
+		}
+		if json.Unmarshal(result, &history) == nil && history.CurrentIndex > 0 && history.CurrentIndex <= len(history.Entries) {
+			_ = v.tell(session, "Page.navigateToHistoryEntry", params{"entryId": history.Entries[history.CurrentIndex-1].ID}, nil)
+		}
+	})
+}
+
+func (v *viewer) press(name string, shift bool) bool {
+	event := params{"key": name, "code": name, "windowsVirtualKeyCode": keys[name], "type": "rawKeyDown"}
+	if shift {
+		event["modifiers"] = 8
+	}
+	if name == "Enter" {
+		// Without its text the key submits no form and starts no line.
+		event["type"], event["text"] = "keyDown", "\r"
+	}
+	if !v.page("Input.dispatchKeyEvent", event) {
+		return false
+	}
+	delete(event, "text")
+	event["type"] = "keyUp"
+	return v.page("Input.dispatchKeyEvent", event)
+}
+
+func (v *viewer) point(kind string, x, y float64) bool {
+	event := params{"type": mouseTypes[kind], "x": x, "y": y}
+	if kind != "move" {
+		event["button"], event["clickCount"] = "left", 1
+		v.pressed = kind == "down"
+	}
+	if v.pressed {
+		event["button"], event["buttons"] = "left", 1
+	}
+	return v.page("Input.dispatchMouseEvent", event)
+}
+
+// wishes ends at the first input that is no message.
+func wishes(input io.Reader, received chan<- wish, done <-chan struct{}) {
+	defer close(received)
+	lines := bufio.NewReaderSize(input, messageSize)
+	for {
+		text, err := lines.ReadSlice('\n')
+		var next wish
+		if err != nil || json.Unmarshal(text, &next) != nil {
+			return
+		}
+		select {
+		case received <- next:
+		case <-done:
+			return
+		}
+	}
+}
+
+// listen waits for the runtime on a socket that only the guest's user can reach.
+func listen(directory string) (*net.UnixListener, bool) {
+	if directory == "" || os.Mkdir(directory, 0o700) != nil {
+		return nil, false
+	}
+	listener, err := net.ListenUnix("unix", view.Address(directory))
+	return listener, err == nil
+}
+
+func accept(listener *net.UnixListener, wait time.Duration) <-chan net.Conn {
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		defer close(accepted)
+		if listener.SetDeadline(time.Now().Add(wait)) != nil {
+			return
+		}
+		if conn, err := listener.Accept(); err == nil {
+			accepted <- conn
+		}
+	}()
+	return accepted
+}
+
+// view lets the owner act in the tabs until the connection ends or the
+// controller asks for something else, which it returns. Without ok nothing is
+// known about the browser any more. A failure of the connection alone changes
+// nothing in the browser.
+func (b *browser) view(conn net.Conn, received <-chan order, gone <-chan struct{}) (next *order, ok bool) {
+	heard, done := make(chan answer), make(chan struct{})
+	defer close(done)
+	// The reader stops right after the reply to the last command. Nothing else
+	// may read from Chrome until then.
+	final := make(chan int, 1)
+	if b.reply.SetReadDeadline(time.Time{}) != nil {
+		return nil, false
+	}
+	go b.hearing(heard, final, done)
+	wanted := make(chan wish)
+	go wishes(conn, wanted, done)
+	lines := json.NewEncoder(conn)
+	open := true
+	v := &viewer{b: b, waiting: map[int]func(json.RawMessage){}, ready: true}
+	v.send = func(message news) {
+		// A page that takes nothing for this long is gone.
+		if !open || conn.SetWriteDeadline(time.Now().Add(leaveLimit)) != nil {
+			open = false
+			return
+		}
+		if err := lines.Encode(message); err != nil {
+			open = false
+		}
+	}
+	defer func() { b.session = "" }()
+	if !v.list() {
+		return nil, false
+	}
+	listed := time.Now()
+	ticks := time.NewTicker(pace / 2)
+	defer ticks.Stop()
+	for open {
+		good := true
+		select {
+		case <-b.exited:
+			return nil, false
+		case <-gone:
+			open = false
+		case asked := <-received:
+			next, open = &asked, false
+		case w, more := <-wanted:
+			open, good = more, !more || v.grant(w)
+		case a, more := <-heard:
+			good = more && v.hear(a)
+		case now := <-ticks.C:
+			good = v.show(now)
+			if good && now.Sub(listed) >= listEvery {
+				listed, good = now, v.list()
+			}
+		}
+		if !good {
+			return nil, false
+		}
+	}
+	return next, v.end(heard, final)
+}
+
+func (b *browser) hearing(heard chan<- answer, final <-chan int, done <-chan struct{}) {
+	defer close(heard)
+	last := 0
+	for {
+		a, ok := b.receive()
+		if !ok {
+			return
+		}
+		select {
+		case last = <-final:
+		default:
+		}
+		select {
+		case heard <- a:
+		case <-done:
+			return
+		}
+		if last != 0 && a.ID == last {
+			return
+		}
+	}
+}
+
+// end leaves Chrome without a session, so that it sends no event afterwards.
+func (v *viewer) end(heard <-chan answer, final chan<- int) bool {
+	deadline := time.Now().Add(leaveLimit)
+	if v.b.reply.SetReadDeadline(deadline) != nil {
+		return false
+	}
+	v.send = func(news) {}
+	for v.attaching {
+		if a, ok := <-heard; !ok || !v.hear(a) {
+			return false
+		}
+	}
+	if !v.leave() {
+		return false
+	}
+	final <- v.b.last + 1
+	if !v.tell("", "Browser.getVersion", nil, nil) {
+		return false
+	}
+	last := v.b.last
+	for a := range heard {
+		if a.ID == last {
+			_, more := <-heard
+			return !more && v.b.frames.Buffered() == 0
+		}
+	}
+	return false
+}
+
+// watch opens the socket for one view and reports its start and end.
+func (b *browser) watch(asked order, output io.Writer, received <-chan order, gone <-chan struct{}) (next *order, ok bool) {
+	directory := view.Directory(asked.id)
+	listener, ok := listen(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
+	if !ok {
+		return nil, false
+	}
+	defer func() { _ = listener.Close() }()
+	if _, err := io.WriteString(output, "viewing "+asked.id+"\n"); err != nil {
+		return nil, false
+	}
+	accepted := accept(listener, viewWait)
+	select {
+	case <-b.exited:
+		return nil, false
+	case <-gone:
+	case other := <-received:
+		next = &other
+	case conn := <-accepted:
+		if conn != nil {
+			next, ok = b.view(conn, received, gone)
+			_ = conn.Close()
+		}
+	}
+	if !ok {
+		return nil, false
+	}
+	// Someone can have connected at the last moment.
+	_ = listener.Close()
+	if late := <-accepted; late != nil {
+		_ = late.Close()
+	}
+	_, err := io.WriteString(output, "viewed "+asked.id+"\n")
+	return next, err == nil
+}
