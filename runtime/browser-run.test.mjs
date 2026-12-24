@@ -247,7 +247,11 @@ for (const [name, reply] of Object.entries({
 const viewing = /^view ([0-9a-f-]{36})\n$/u;
 const showing = (g, id, text) =>
   id ? g.exit(0, `closed ${id}\n`) : g.say(`viewing ${viewing.exec(text)[1]}\n`);
-const pipes = { exitCode: Promise.resolve(0), stdin: "in", stdout: "out" };
+const pipes = () => ({
+  exitCode: Promise.resolve(0),
+  stdin: new WritableStream(),
+  stdout: new ReadableStream(),
+});
 
 test("a view has its own connection and the run goes on after it", async () => {
   const connections = [];
@@ -256,12 +260,12 @@ test("a view has its own connection and the run goes on after it", async () => {
     async view(g, id, { signal }) {
       connections.push(id);
       signal.addEventListener("abort", () => g.say(`viewed ${id}\n`), { once: true });
-      return pipes;
+      return pipes();
     },
   });
   const browser = await guest.started();
   const { stdin, stdout, end } = await browser.view();
-  assert.deepEqual([stdin, stdout], ["in", "out"]);
+  assert(stdin instanceof WritableStream && stdout instanceof ReadableStream);
   await assert.rejects(browser.clear("one.example"), unconfirmed);
   await Promise.all([end(), end()]);
   await (await browser.view()).end();
@@ -283,6 +287,20 @@ test("a view can be over before its connection opens", async () => {
   });
   const browser = await guest.started();
   await assert.rejects(browser.view(), { message: "Unavailable view" });
+  await browser.close();
+});
+
+test("a close does not wait for a connection that never opens", async () => {
+  const guest = fixture({
+    reply: showing,
+    view(g, id, { signal }) {
+      signal.addEventListener("abort", () => g.say(`viewed ${id}\n`), { once: true });
+      return new Promise(() => {});
+    },
+  });
+  const browser = await guest.started();
+  browser.view().catch(() => {});
+  await turn();
   await browser.close();
 });
 
@@ -311,7 +329,7 @@ test("a view that nobody can connect to leaves the browser as it is", async () =
 
 test("a view that never ends ends the run", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const guest = fixture({ reply: showing, view: async () => pipes });
+  const guest = fixture({ reply: showing, view: async () => pipes() });
   const browser = await guest.started();
   const { end } = await browser.view();
   const ending = assert.rejects(end(), { message: "Lost browser" });

@@ -188,6 +188,12 @@ func (v *viewer) start() bool {
 	return v.page("Page.startScreencast", params{"format": "jpeg", "quality": 60})
 }
 
+// forget drops the commands of a session. Chrome never answers for a page that
+// hangs, not even once its tab is closed.
+func (v *viewer) forget(session string) {
+	maps.DeleteFunc(v.waiting, func(_ int, p pending) bool { return session != "" && p.session == session })
+}
+
 // leave detaches from the tab. Its page keeps its state.
 func (v *viewer) leave() bool {
 	// Nobody could answer a dialog later, and its page would wait forever.
@@ -204,8 +210,7 @@ func (v *viewer) leave() bool {
 	session := v.b.session
 	v.b.session, v.target = "", ""
 	v.frame, v.frames, v.receipts, v.pressed = nil, 0, 0, false
-	// Chrome never answers for a page that hangs.
-	maps.DeleteFunc(v.waiting, func(_ int, p pending) bool { return session != "" && p.session == session })
+	v.forget(session)
 	return session == "" || v.tell("", "Target.detachFromTarget", params{"sessionId": session}, nil)
 }
 
@@ -282,7 +287,11 @@ func (v *viewer) hear(a answer) bool {
 	}
 	if a.Method == "Target.detachedFromTarget" {
 		var gone struct{ SessionID string }
-		if json.Unmarshal(a.Params, &gone) == nil && gone.SessionID == v.b.session {
+		if json.Unmarshal(a.Params, &gone) != nil {
+			return false
+		}
+		v.forget(gone.SessionID)
+		if gone.SessionID == v.b.session {
 			v.b.session = ""
 			v.leave()
 			v.report()

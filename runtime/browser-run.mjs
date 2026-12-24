@@ -125,10 +125,9 @@ export async function startBrowser({ container, lease, waitUntil }) {
     return text === cleared;
   }
 
-  // Let the owner act in the tabs. Resolves to the pipes of the connection, and
-  // end closes it. end resolves once the browser takes requests again. A
-  // connection that fails or ends early leaves the browser as it is.
-  async function openOne() {
+  // Resolves once the supervisor waits for the connection to a view. end closes
+  // it and resolves once the browser takes requests again.
+  async function announce() {
     const { id, answer } = await ask("view", (name) => {
       const opened = `viewing ${name}\n`;
       // The supervisor can give up before this side has read the first line.
@@ -150,8 +149,16 @@ export async function startBrowser({ container, lease, waitUntil }) {
       asked = false;
     }
     const end = () => (ending ??= finish());
+    return { id, end, until: AbortSignal.any([signal, connection.signal]) };
+  }
+  let announced = null;
+  // Let the owner act in the tabs. Resolves to the pipes of the connection. One
+  // that fails or ends early leaves the browser as it is.
+  async function view() {
+    check(!asked);
+    announced = announce();
+    const { id, end, until } = await announced;
     try {
-      const until = AbortSignal.any([signal, connection.signal]);
       const connecting = openView(container, id, until);
       connecting.then((unused) => until.aborted && discard(unused), ignore);
       const opened = await Promise.race([lost, connecting]);
@@ -161,12 +168,6 @@ export async function startBrowser({ container, lease, waitUntil }) {
       await end();
       throw new Error("Unavailable view");
     }
-  }
-  let opening = null;
-  async function view() {
-    check(!asked);
-    opening = openOne();
-    return opening;
   }
 
   let closing = false;
@@ -182,7 +183,7 @@ export async function startBrowser({ container, lease, waitUntil }) {
     lease.addEventListener("abort", refuse, { once: true });
     async function exchange() {
       const { exit } = await running;
-      await opening?.then(({ end }) => end(), ignore);
+      await announced?.then(({ end }) => end(), ignore);
       const [[code]] = await Promise.all([
         exit,
         ask("close", (id) => [`closed ${id}\n`]).then(({ input }) => input.close()),

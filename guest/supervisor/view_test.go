@@ -402,7 +402,8 @@ func TestBacklog(t *testing.T) {
 	r.silent = false
 	r.mu.Unlock()
 	r.ask(t, `{"tab":"A"}`)
-	r.wait(t, `Target.attachToTarget {"flatten":true,"targetId":"A"}`)
+	r.hear(t, `{"list":{"tab":"",`+tabs+`}}`)
+	r.hear(t, `{"list":{"tab":"A",`+tabs+`}}`)
 	r.ask(t, `{"text":"x"}`)
 	r.wait(t, "X Input.insertText")
 	_ = r.conn.Close()
