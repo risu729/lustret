@@ -59,6 +59,17 @@ SOURCES
 	fi
 }
 
+# APT gives up on a file, whatever Acquire::Retries says, if the connection
+# breaks right after its last byte. Another run fetches only what is missing.
+change_debian_packages() {
+	local options=(-y --no-remove --no-install-recommends) pause
+	for pause in 5 15; do
+		if debian_apt "${options[@]}" --download-only "$@"; then break; fi
+		sleep "${pause}"
+	done
+	debian_apt "${options[@]}" "$@"
+}
+
 debian_status() {
 	local installed plan line summary="" installs=0
 	installed="$(dpkg-query -W -f='${db:Status-Status}\n' apt fonts-noto-cjk google-chrome-stable openssl)" || return 1

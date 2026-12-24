@@ -112,6 +112,49 @@ def probe(*, ca=None, **overrides):
         )
 
 
+def change(failures):
+    """Return the exit code, the APT calls and the waits when the first calls fail."""
+    commands = r"""
+source "$0"
+debian_apt() {
+    echo "apt $*"
+    ((failures-- <= 0))
+}
+sleep() { echo "sleep $1"; }
+change_debian_packages install example
+"""
+    result = subprocess.run(
+        [
+            "/bin/bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            commands,
+            str(SCRIPT.with_name("debian.sh")),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"failures": str(failures)},
+    )
+    return result.returncode, result.stdout.splitlines()
+
+
+class DebianPackages(unittest.TestCase):
+    def test_lost_download_is_repeated_before_the_installation(self):
+        options = "apt -y --no-remove --no-install-recommends"
+        install = f"{options} install example"
+        fetch = f"{options} --download-only install example"
+        for failures, code, calls in [
+            (0, 0, [fetch, install]),
+            (1, 0, [fetch, "sleep 5", fetch, install]),
+            (2, 0, [fetch, "sleep 5", fetch, "sleep 15", install]),
+            (3, 1, [fetch, "sleep 5", fetch, "sleep 15", install]),
+        ]:
+            with self.subTest(failures=failures):
+                self.assertEqual(change(failures), (code, calls))
+
+
 class DebianProbe(unittest.TestCase):
     def test_skip_rebuild_for_current_packages(self):
         result = probe()
