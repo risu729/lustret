@@ -8,7 +8,7 @@ node = "26.15.1"
 go = "1.27.5"
 golangci-lint = "2.16.0"
 rust = { version = "1.100.1", profile = "minimal", components = "rustfmt" }
-"npm:renovate" = { version = "45.49.9", trust_policy_excludes = [
+"npm:renovate" = { version = "45.49.10", trust_policy_excludes = [
   "@yarnpkg/libzip@3.2.2",
 ] }
 hk = "2.18.0"
