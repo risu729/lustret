@@ -16,6 +16,7 @@ function fixture({
   reply = (guest, id) => guest.exit(0, `closed ${id}\n`),
   stdin = {},
   opened = async () => {},
+  view = async () => {},
 } = {}) {
   const lease = new AbortController();
   const exit = Promise.withResolvers();
@@ -38,7 +39,8 @@ function fixture({
     options: () => options,
   };
   const container = {
-    async exec(_argv, given) {
+    async exec(argv, given) {
+      if (argv.at(-2) === "view") return view(guest, argv.at(-1), given);
       options = given;
       await opened();
       return {
@@ -241,6 +243,100 @@ for (const [name, reply] of Object.entries({
     assert.equal(guest.written.length, 1);
   });
 }
+
+const viewing = /^view ([0-9a-f-]{36})\n$/u;
+const showing = (g, id, text) =>
+  id ? g.exit(0, `closed ${id}\n`) : g.say(`viewing ${viewing.exec(text)[1]}\n`);
+const pipes = () => ({
+  exitCode: Promise.resolve(0),
+  stdin: new WritableStream(),
+  stdout: new ReadableStream(),
+});
+
+test("a view has its own connection and the run goes on after it", async () => {
+  const connections = [];
+  const guest = fixture({
+    reply: showing,
+    async view(g, id, { signal }) {
+      connections.push(id);
+      signal.addEventListener("abort", () => g.say(`viewed ${id}\n`), { once: true });
+      return pipes();
+    },
+  });
+  const browser = await guest.started();
+  const { stdin, stdout, end } = await browser.view();
+  assert(stdin instanceof WritableStream && stdout instanceof ReadableStream);
+  await assert.rejects(browser.clear("one.example"), unconfirmed);
+  await Promise.all([end(), end()]);
+  await (await browser.view()).end();
+  assert.equal(new Set(connections).size, 2);
+  // A close ends the view first.
+  browser.view();
+  await browser.close();
+  assert.equal(guest.written.length, 4);
+});
+
+test("a view can be over before its connection opens", async () => {
+  const guest = fixture({
+    reply(g, id, text) {
+      if (id) return showing(g, id);
+      const [, asked] = viewing.exec(text);
+      g.say(`viewing ${asked}\nviewed ${asked}\n`);
+    },
+    view: () => Promise.reject(new Error("synthetic")),
+  });
+  const browser = await guest.started();
+  await assert.rejects(browser.view(), { message: "Unavailable view" });
+  await browser.close();
+});
+
+test("a close does not wait for a connection that never opens", async () => {
+  const guest = fixture({
+    reply: showing,
+    view(g, id, { signal }) {
+      signal.addEventListener("abort", () => g.say(`viewed ${id}\n`), { once: true });
+      return new Promise(() => {});
+    },
+  });
+  const browser = await guest.started();
+  browser.view().catch(() => {});
+  await turn();
+  await browser.close();
+});
+
+test("a run that ends while a view opens ends the view", async () => {
+  const guest = fixture({ reply: showing, view: () => new Promise(() => {}) });
+  const browser = await guest.started();
+  const opening = assert.rejects(browser.view());
+  await turn();
+  guest.lease.abort();
+  await opening;
+  await browser.ended;
+});
+
+test("a view that nobody can connect to leaves the browser as it is", async () => {
+  const guest = fixture({
+    reply: showing,
+    async view(g, id) {
+      setImmediate(() => g.say(`viewed ${id}\n`));
+      throw new Error("synthetic");
+    },
+  });
+  const browser = await guest.started();
+  await assert.rejects(browser.view(), { message: "Unavailable view" });
+  await browser.close();
+});
+
+test("a view that never ends ends the run", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const guest = fixture({ reply: showing, view: async () => pipes() });
+  const browser = await guest.started();
+  const { end } = await browser.view();
+  const ending = assert.rejects(end(), { message: "Lost browser" });
+  t.mock.timers.tick(60_000);
+  await ending;
+  await browser.ended;
+});
 
 test("only one request at a time reaches the supervisor", async () => {
   const guest = fixture({ reply: () => {} });

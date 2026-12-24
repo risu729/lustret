@@ -44,20 +44,23 @@ FROM compiler AS supervisor
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off
 # Create the destination as the compiler first. A directory created by
 # COPY with the source files' 0444 mode cannot be traversed.
-RUN --network=none mkdir -p cmd/files cmd/pateat cmd/role internal/browse internal/receipt internal/share
+RUN --network=none mkdir -p cmd/files cmd/pateat cmd/role cmd/view internal/browse internal/receipt internal/share internal/view
 COPY --chmod=0444 supervisor/go.mod supervisor/go.sum ./
 RUN GOPROXY=https://proxy.golang.org go mod download
-COPY --chmod=0444 supervisor/main.go supervisor/main_test.go supervisor/network.go supervisor/network_test.go supervisor/relay.go supervisor/relay_test.go supervisor/reset.go supervisor/reset.js supervisor/reset_test.go chrome.lock ./
+COPY --chmod=0444 supervisor/main.go supervisor/main_test.go supervisor/network.go supervisor/network_test.go supervisor/relay.go supervisor/relay_test.go supervisor/reset.go supervisor/reset.js supervisor/reset_test.go supervisor/view.go supervisor/view_test.go chrome.lock ./
 COPY --chmod=0444 supervisor/cmd/files/main.go supervisor/cmd/files/main_test.go ./cmd/files/
 COPY --chmod=0444 supervisor/cmd/pateat/main.go supervisor/cmd/pateat/main_test.go ./cmd/pateat/
 COPY --chmod=0444 supervisor/cmd/role/main.go supervisor/cmd/role/main_test.go ./cmd/role/
+COPY --chmod=0444 supervisor/cmd/view/main.go ./cmd/view/
 COPY --chmod=0444 supervisor/internal/browse/browse.go ./internal/browse/
 COPY --chmod=0444 supervisor/internal/receipt/receipt.go ./internal/receipt/
 COPY --chmod=0444 supervisor/internal/share/share.go ./internal/share/
+COPY --chmod=0444 supervisor/internal/view/view.go ./internal/view/
 RUN --network=none go test ./... \
     && go build -trimpath -buildvcs=false -ldflags="-s -w" -o pateat ./cmd/pateat \
     && go build -trimpath -buildvcs=false -ldflags="-s -w" -o role ./cmd/role \
     && go build -trimpath -buildvcs=false -ldflags="-s -w" -o files ./cmd/files \
+    && go build -trimpath -buildvcs=false -ldflags="-s -w" -o view ./cmd/view \
     && install -m 0444 "$(go list -m -f '{{.Dir}}' github.com/coder/websocket)/LICENSE.txt" websocket-license \
     && read -r name version <chrome.lock \
     && test "$name" = google-chrome-stable \
@@ -84,6 +87,7 @@ RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=supervisor,source=/tmp/build/pateat,target=/pateat \
     --mount=type=bind,from=supervisor,source=/tmp/build/role,target=/role \
     --mount=type=bind,from=supervisor,source=/tmp/build/files,target=/report \
+    --mount=type=bind,from=supervisor,source=/tmp/build/view,target=/view \
     --mount=type=bind,from=supervisor,source=/tmp/build/websocket-license,target=/websocket-license \
     --mount=type=bind,from=tigrisfs,source=/tmp/build/output,target=/filesystem \
     bash /scripts/install.sh

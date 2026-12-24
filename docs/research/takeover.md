@@ -2,7 +2,9 @@
 
 A task stops today when a person must act. This record evaluates for
 [issue 11](https://github.com/risu729/lustret/issues/11) whether the owner could
-act in the same page and give it back. Nothing here is implemented or approved.
+act in the same page and give it back. The owner decided on 2026-12-24 to build
+it. So far only the [guest's side](../../guest/README.md) exists. No owner can
+reach it yet.
 A public entry point, a permission or a paid resource needs its own decision.
 
 ## Ways to show and control the page
@@ -32,9 +34,8 @@ On 2026-12-24 UTC the [takeover trial](fixtures/session/takeover.mjs) ran Chrome
 Stable 159.0.8154.112 and browse 0.5.2 behind the
 [task session](../../runtime/session.mjs). It played the owner through a
 debugging port on loopback, which only the trial's build of the supervisor
-opens. The recommended way through the supervisor's pipe was not built. The
-Container is simulated by local processes. Three of three runs passed. The page
-was 780 × 493 pixels at JPEG quality 60, on one local machine.
+opens. The Container is simulated by local processes. Three of three runs
+passed. The page was 780 × 493 pixels at JPEG quality 60, on one local machine.
 
 | Load of Chrome | Frames per second | KiB per second | Processor time |
 | --- | ---: | ---: | ---: |
@@ -69,7 +70,15 @@ so a moving page could need all of it. Limit the frames per second there.
   was looked at. Keys still chose another entry. A separate check, which is not
   in the repository, received an event for a JavaScript dialog and answered it.
 
-The trial covers no real network, phone or login page. A site may tell this
+The [supervisor's view](../../guest/supervisor/view.go) was then built and
+[tried](fixtures/session/view.mjs) in the same way, without a debugging port and
+with its limit of ten frames per second. Mouse, text, a composition and keys
+reached an input in a frame of another site. The owner answered a dialog and
+changed to a tab that the site had opened. The first frame came 55 ms after the
+request for the view. A moving page sent 8 frames and 67 KiB per second. The
+agent then went on, and the idle stop saved the profile.
+
+Neither trial covers a real network, phone or login page. A site may tell this
 input from a person's.
 
 `handoff()` of browse 0.5.2 does not solve this. It keeps a script waiting while

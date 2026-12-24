@@ -86,10 +86,10 @@ ensure exclusive ownership before launch.
    if that directory exists and deletes it before it confirms a close. The
    extension keeps its own old pairing in the profile. A new relay does not know
    it. The private pipe carries fixed commands for the version, the extension's
-   own pages, a site reset and the close. No caller can supply flags, URLs or
-   debugging commands. Losing the relay ends the run. Chrome sends site traffic
-   to the supervisor's [HTTP proxy](supervisor/network.go), which works only
-   with the controller's
+   own pages, a site reset, the owner's view and the close. No caller can supply
+   flags, URLs or debugging commands. Losing the relay ends the run. Chrome
+   sends site traffic to the supervisor's [HTTP proxy](supervisor/network.go),
+   which works only with the controller's
    [site relay](../docs/research/lustret-files.md#the-site-relay).
 2. Run one [`openBrowse`](../runtime/guest.mjs) client per script through
    `role browse`. It speaks MCP on its standard streams and offers `execute`,
@@ -102,13 +102,24 @@ ensure exclusive ownership before launch.
    answers `failed <id>` if a tab stays open, if Chrome splits the domain into
    several sites or if data remains after 20 seconds. Any other result ends the
    run.
-4. Drain the task, then write `close <id>` followed by LF to
+4. Between scripts, `view <id>` followed by LF
+   [shows the tabs to the owner](supervisor/view.go). The supervisor answers
+   `viewing <id>` and waits 20 seconds for one connection by
+   [`role view <id>`](supervisor/cmd/view/main.go). JSON lines then carry
+   frames, the list of tabs and dialogs one way, and a fixed set of wishes the
+   other way: a tab, mouse, wheel, text, keys, a dialog's answer, going back and
+   reloading. No DevTools command and no URL crosses this connection. The owner
+   sees at most ten frames per second, and none before the last one was
+   acknowledged. The view ends with the connection or the next request, and
+   `viewed <id>` says so. A connection that fails or sends something else
+   leaves the browser as it is.
+5. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. It then deletes the
    guest's own files in `/tmp`, where scripts can write. Startup, pairing
    and shutdown each have a 15-second bound. The controller allows 30
    seconds for the whole close. Its caller bounds startup through the lease.
-5. Require `closed <id>` with the same ID as the last line of output
+6. Require `closed <id>` with the same ID as the last line of output
    **and** exit code zero. Output from before this request cannot name its
    ID. The [browser controller](../runtime/browser-run.mjs) enforces this.
    Lost input before the command triggers an attempted close and a failure.
