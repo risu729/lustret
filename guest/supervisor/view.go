@@ -327,10 +327,14 @@ func (v *viewer) hear(a answer) bool {
 		if json.Unmarshal(a.Params, &page) != nil {
 			return false
 		}
-		// Do not wait for the next list. A failed load has an address of its own.
-		if u := page.Frame.URL; page.Frame.ParentID == "" && origin(u) == "" && !strings.HasPrefix(u, "chrome-error:") {
-			return v.leave() && v.list(nil)
+		if page.Frame.ParentID != "" {
+			return true
 		}
+		// Do not wait for the next list. A failed load has an address of its own.
+		if u := page.Frame.URL; origin(u) == "" && !strings.HasPrefix(u, "chrome-error:") && !v.leave() {
+			return false
+		}
+		return len(v.waiting) >= backlog || v.list(nil)
 	case "Page.javascriptDialogOpening":
 		var dialog struct{ Type, Message, DefaultPrompt string }
 		if json.Unmarshal(a.Params, &dialog) != nil {

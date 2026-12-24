@@ -1,0 +1,130 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+body {
+  margin: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+main {
+  margin: 0 auto;
+  max-width: 40rem;
+  padding: 1rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+}
+
+h2 {
+  font-size: 1.1rem;
+}
+
+blockquote,
+#question {
+  border-inline-start: 0.25rem solid gray;
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding-inline-start: 0.75rem;
+  white-space: pre-wrap;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  min-height: 2.5rem;
+  padding: 0 0.75rem;
+}
+
+.main {
+  background: #1a5fb4;
+  border: 0;
+  border-radius: 0.4rem;
+  color: white;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-block-start: 1rem;
+}
+
+#acting {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+header {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.4rem;
+}
+
+#origin {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
+}
+
+#tabs {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
+#lost {
+  margin: 0;
+  padding: 0.4rem;
+}
+
+#open {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+#screen {
+  background: gray;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+#frame {
+  display: block;
+  max-width: 100%;
+  touch-action: none;
+  user-select: none;
+}
+
+#screen.zoomed #frame {
+  max-width: none;
+}
+
+/* Keep the text field where the owner looks, so that a phone does not scroll. */
+#keys {
+  border: 0;
+  /* Safari on a phone zooms in on a field with smaller text. */
+  font-size: 16px;
+  height: 1px;
+  left: 0;
+  opacity: 0;
+  padding: 0;
+  position: fixed;
+  resize: none;
+  top: 50%;
+  width: 1px;
+}
+
+dialog {
+  max-width: 30rem;
+}

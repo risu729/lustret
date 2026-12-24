@@ -328,6 +328,28 @@ func TestViewEnds(t *testing.T) {
 	}
 }
 
+// The owner decides by the origin where to type, so it must not wait for the
+// next list, which comes once a second.
+func TestViewOfNavigation(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.ask(t, `{"tab":"B"}`)
+	r.hear(t, inTabB)
+	start := time.Now()
+	for _, next := range []string{"https://one.test", "https://two.test", "https://three.test"} {
+		r.mu.Lock()
+		r.tabs = `[{"targetId":"B","type":"page","title":"Pay","url":"` + next + `/x"}]`
+		r.mu.Unlock()
+		r.event("X", "Page.frameNavigated", `{"frame":{"id":"B","url":"`+next+`/x"}}`)
+		r.hear(t, `{"list":{"tab":"B","tabs":[{"id":"B","title":"Pay","origin":"`+next+`"}]}}`)
+	}
+	if spent := time.Since(start); spent > 1500*time.Millisecond {
+		t.Errorf("three navigations were shown after %s", spent)
+	}
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
 // The owner gets no page of the browser itself, however a tab came to it.
 func TestViewOfInternalPages(t *testing.T) {
 	const nothing = `{"list":{"tab":"","tabs":[]}}`

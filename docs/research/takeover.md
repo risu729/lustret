@@ -3,8 +3,8 @@
 A task stops today when a person must act. This record evaluates for
 [issue 11](https://github.com/risu729/lustret/issues/11) whether the owner could
 act in the same page and give it back. The owner decided on 2026-12-24 to build
-it. The guest and the runtime can do it. The public Worker has no page yet, so
-no owner can reach it.
+it, and it works as described [below](#how-a-takeover-works). It has not run on
+Cloudflare yet.
 A public entry point, a permission or a paid resource needs its own decision.
 
 ## Ways to show and control the page
@@ -128,7 +128,10 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
    are deleted. The browser then stays for ten minutes without use instead of
    three. After that it saves the profile and stops as usual, so a waiting task
    costs nothing.
-2. The owner opens the page of the task. This alone changes nothing. A start is
+2. Every reply of a task that needs a person contains the link to the
+   [page](../../mcp/page/page.js) of the task, `/task/` and the task ID on the
+   host of the MCP endpoint. The same login of the owner protects both, and the
+   link holds no key. Opening the page alone changes nothing. A start is
    possible only while the last operation asks for a person. It is an operation
    of its own and uses the next operation ID, so no script can run beside it.
 3. A stopped browser starts again from its saved profile. Its tabs are gone, and
@@ -158,13 +161,21 @@ A lost connection or a failed view leaves the browser as it is. A dialog that is
 open at that moment is dismissed, because its page would wait forever. A lost
 browser or a deployment ends the task, as during a script.
 
+The page shows the origin of the tab above its picture, and no picture while the
+tab changes, so that the owner never acts on another site than the one shown.
+After the owner has typed, it recommends ending the task instead of giving the
+browser back. The WebSocket needs the exact origin of the page, because a
+browser sends the login with a connection from any site. It ends with the login.
+The page has run in Chromium at the size of a desktop and a phone, but not on a
+real phone or in Safari.
+
 Open lists of `select`, date pickers and file choosers are not shown yet. Keys
-still work in a list.
+still work in a list. Double clicks and shortcuts with Ctrl do not reach the
+site.
 
 ## Open questions for the owner
 
 - Is there a need beyond [managed Pateat](lustret-pateat.md), which is planned
   to handle sign-in, passkeys and codes by itself?
-- May the agent go on after the owner typed something into the page?
-- The page would be the first one that shows live browser content. Where may it
-  be served, and behind which login?
+- May the agent go on after the owner typed something into the page? So far the
+  owner chooses at the end.
