@@ -45,3 +45,102 @@ jobs:
             tasks+=(::: check:image ::: check:runtime)
           fi
           mise run --continue-on-error "${tasks[@]}"
+  security:
+    name: Security
+    # The CodeQL gate before a production deployment.
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.ref_protected
+      && github.event_name != 'pull_request' }}
+    permissions:
+      contents: read
+      security-events: write  # Publish CodeQL results.
+    uses: $/.github/workflows/codeql.yml
+  deploy:
+    name: Deploy Workers
+    needs:
+      - checks
+      - security
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.ref_protected
+      && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+      # Otherwise a late older commit replaces a waiting newer one.
+      queue: max
+    permissions:
+      contents: read
+    environment: production
+    steps:
+      - name: Checkout the checked commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install locked tools
+        uses: jdx/mise-action@v5.6.2
+        with:
+          version: 2026.12.14
+          cache: false
+      # Install the locked dependencies before any step that holds the token.
+      - name: Install locked dependencies
+        shell: bash
+        run: mise deps
+      # Each release stores another image and ends the open tasks. Compare with
+      # the last complete release, because the one before may have failed.
+      - name: Look for a change since the last release
+        id: change
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MCP_HOST: ${{ secrets.MCP_HOST }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
+        shell: bash
+        run: |-
+          released="$(mise exec -- node .github/scripts/deploy.mjs released)"
+          if [[ -n ${released} && ${released} != "${GITHUB_SHA}" ]] &&
+            git merge-base --is-ancestor HEAD "${released}"; then
+            # A newer commit is out already.
+            change=required=false
+          elif [[ ${GITHUB_EVENT_NAME} == workflow_dispatch ]]; then
+            change=required=true
+          else
+            change="$(bash .github/scripts/image-scope.sh "${released}")"
+          fi
+          echo "${change}" >> "${GITHUB_OUTPUT}"
+      # The builds declare the public hosts. One without them would skip them.
+      - name: Build the production Workers and the image
+        if: ${{ steps.change.outputs.required != 'false' }}
+        env:
+          MCP_HOST: ${{ secrets.MCP_HOST }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
+        shell: bash
+        run: |-
+          : "${MCP_HOST:?Missing the host of the tools}"
+          : "${FILES_HOST:?Missing the host of the file links}"
+          mise run build
+      # The public Worker calls the private one. Release the private one first.
+      - name: Deploy the private Worker and its image
+        if: ${{ steps.change.outputs.required != 'false' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
+          BLOCKED_HOSTS: ${{ secrets.BLOCKED_HOSTS }}
+        shell: bash
+        run: mise exec -- node .github/scripts/deploy.mjs runtime
+      - name: Deploy the public Worker and its hosts
+        if: ${{ steps.change.outputs.required != 'false' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MCP_HOST: ${{ secrets.MCP_HOST }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
+          ACCESS_ISSUER: ${{ secrets.ACCESS_ISSUER }}
+          ACCESS_AUDIENCE: ${{ secrets.ACCESS_AUDIENCE }}
+          OWNER_SUBJECT: ${{ secrets.OWNER_SUBJECT }}
+        shell: bash
+        run: mise exec -- node .github/scripts/deploy.mjs mcp

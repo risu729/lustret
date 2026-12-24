@@ -34,7 +34,6 @@ async function built(directory, handler = assert.fail) {
   assert.equal(config.domains, undefined);
   const local = {
     secret: (name) => ({ type: "text", value: settings[name] }),
-    "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
   };
   const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
     name,
@@ -111,6 +110,8 @@ async function connected(t, { pateat = false } = {}) {
     built("mcp", () => Response.json(keys)),
     built("runtime"),
   ]);
+  // The deployment does not have this binding yet.
+  back.config.env.NETWORK = { type: "worker", worker: network.config.name };
   const { Task } = back.config.exports;
   const guest = JSON.parse(
     await readFile(

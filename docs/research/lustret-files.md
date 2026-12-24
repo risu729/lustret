@@ -298,9 +298,10 @@ ip.dst in {PRIVATE} and not(onramp.type in {
 
 - The list holds every documented value of
   [Traffic Source](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/#traffic-source),
-  a beta selector. The logs name Workers VPC as a source, but the selector has
-  no documented value for it, and its result for an unknown source is not
-  documented either. Without this condition the rule would also cut the owner's
+  a beta selector. Gateway's logs record connections of a Worker as
+  `workers_vpc`, also those into a tunnel. The selector has no documented value
+  for that source, and its result for an unlisted source is not documented
+  either. Without this condition the rule would also cut the owner's
   devices off from their own private hosts.
 - The ranges are the private, loopback, link-local, shared (`100.64.0.0/10`) and
   unspecified ones of IPv4 and IPv6, IPv4 addresses inside IPv6, and
