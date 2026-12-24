@@ -200,9 +200,9 @@ export async function runScript({ container, lease, input: { script, tab }, stop
   return withClient({ container, lease }, async (client) => {
     // Without a tab the first page.goto would open one in the background.
     const target = tab ?? (await openTab(client));
-    // Nothing was sent to a site yet.
-    if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
     const earlier = new Set((await readTabs(client)).map(requestOf));
+    // Nothing was sent to a site yet. Await nothing from here to the listener.
+    if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
     const running = client.call("execute", { tab: target, code: script, timeoutMs: scriptLimit });
     const stopped = Promise.withResolvers();
     const request = () => stopped.resolve(null);

@@ -203,6 +203,15 @@ test("a stop before the script sends nothing", async () => {
   assert.equal((await fixture.run({ script: "1", tab: null })).stopped, true);
 });
 
+test("a stop while the tabs are read sends nothing", async () => {
+  const list = browse(assert.fail);
+  const fixture = setup((...call) => {
+    fixture.stop.abort();
+    return list(...call);
+  });
+  assert.equal((await fixture.run({ script: "1", tab: 7 })).stopped, true);
+});
+
 for (const [what, answer, options] of [
   ["a malformed reply", () => ({ content: [] }), { raw: () => ["{\n"] }],
   ["a flood", () => ({ content: [] }), { raw: () => ["a".repeat(33 * 1024 * 1024) + "\n"] }],

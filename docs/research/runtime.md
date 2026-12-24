@@ -252,7 +252,8 @@ script names another, and a task stops its script after ten minutes as well.
 Since then the runtime looks every second whether a script waits there and ends
 it. `demonstrate()` waits in the same way. With Chrome 159.0.8154.112 both ended
 after 1.0 seconds in one run each. `browse.handoff({ wait: false })` leaves a
-request behind its script, which does not stop a later one.
+request behind its script, which does not stop a later one. A script that goes
+on for more than about a second after such a call is ended as well.
 
 The session trial also checks that a page sees itself as visible and gets
 animation frames, also behind two other tabs, and that it can be clicked there.
