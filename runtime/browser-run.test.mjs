@@ -266,7 +266,34 @@ test("a view has its own connection and the run goes on after it", async () => {
   await Promise.all([end(), end()]);
   await (await browser.view()).end();
   assert.equal(new Set(connections).size, 2);
+  // A close ends the view first.
+  await browser.view();
   await browser.close();
+  assert.equal(guest.written.length, 4);
+});
+
+test("a view can be over before its connection opens", async () => {
+  const guest = fixture({
+    reply(g, id, text) {
+      if (id) return showing(g, id);
+      const [, asked] = viewing.exec(text);
+      g.say(`viewing ${asked}\nviewed ${asked}\n`);
+    },
+    view: () => Promise.reject(new Error("synthetic")),
+  });
+  const browser = await guest.started();
+  await assert.rejects(browser.view(), { message: "Unavailable view" });
+  await browser.close();
+});
+
+test("a run that ends while a view opens ends the view", async () => {
+  const guest = fixture({ reply: showing, view: () => new Promise(() => {}) });
+  const browser = await guest.started();
+  const opening = assert.rejects(browser.view());
+  await turn();
+  guest.lease.abort();
+  await opening;
+  await browser.ended;
 });
 
 test("a view that nobody can connect to leaves the browser as it is", async () => {

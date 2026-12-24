@@ -24,13 +24,17 @@ const (
 	listEvery = time.Second
 	// The owner gets at most ten frames per second.
 	pace = 100 * time.Millisecond
-	// Chrome drops frames while two others wait for their receipts. After this
-	// time without a frame, ask for the current state of the page.
+	// Chrome drops frames while two others wait for their receipts. Once a cast
+	// has sent two, a later one can be missing. After this time without another,
+	// ask for the current state of the page.
 	inFlight    = 2
 	settle      = 500 * time.Millisecond
 	messageSize = 64 << 10
 	titleLimit  = 256
-	tabLimit    = 100
+	// Chrome holds replies back while a page is busy or shows a dialog. More
+	// commands than this would keep it from ending a view in time.
+	backlog  = 1000
+	tabLimit = 100
 )
 
 // wish is what the owner's page may ask for, one field in each message. No
@@ -138,32 +142,32 @@ type params = map[string]any
 type viewer struct {
 	b    *browser
 	send func(news)
-	// What to do with the reply to each command that needs one.
-	waiting map[int]func(json.RawMessage)
+	// The commands without a reply so far, and what to do with it.
+	waiting map[int]func(json.RawMessage) bool
 	pages   []tab
 	shown   list
 	target  string
 	// An attachment that is under way must end before the view can.
 	attaching bool
-	// The newest frame, and how many receipts Chrome waits for in which cast.
+	// The newest frame, its cast, how many that one has sent so far and for how
+	// many Chrome waits for a receipt.
 	frame    *picture
 	cast     int
+	frames   int
 	receipts int
-	// A frame can be missing.
-	dropped bool
-	last    time.Time
+	last     time.Time
 	// The page has shown the frame that it got at that time.
 	ready   bool
 	sent    time.Time
 	pressed bool
+	// The page shows a dialog.
+	asking bool
 }
 
 // tell sends a command without waiting for its reply.
-func (v *viewer) tell(session, method string, given params, then func(json.RawMessage)) bool {
+func (v *viewer) tell(session, method string, given params, then func(json.RawMessage) bool) bool {
 	v.b.last++
-	if then != nil {
-		v.waiting[v.b.last] = then
-	}
+	v.waiting[v.b.last] = then
 	return v.b.write(request{v.b.last, method, given, session}, time.Now().Add(leaveLimit))
 }
 
@@ -172,50 +176,65 @@ func (v *viewer) page(method string, given params) bool {
 }
 
 func (v *viewer) start() bool {
-	v.receipts, v.dropped = 0, false
+	v.frames, v.receipts = 0, 0
 	return v.page("Page.startScreencast", params{"format": "jpeg", "quality": 60})
 }
 
 // leave detaches from the tab. Its page keeps its state.
 func (v *viewer) leave() bool {
+	// The page must not go on with a drag. Nothing is out there to click on.
+	if v.pressed && !v.point("up", -1, -1) {
+		return false
+	}
+	if v.asking {
+		v.asking = false
+		v.send(news{Dialog: &question{}})
+	}
 	session := v.b.session
 	v.b.session, v.target = "", ""
-	v.receipts, v.frame, v.dropped, v.pressed = 0, nil, false, false
+	v.frame, v.frames, v.receipts, v.pressed = nil, 0, 0, false
 	return session == "" || v.tell("", "Target.detachFromTarget", params{"sessionId": session}, nil)
 }
 
 func (v *viewer) enter(id string) bool {
-	if v.attaching || id == v.target || !slices.ContainsFunc(v.pages, func(t tab) bool { return t.ID == id }) {
+	if v.attaching || id == v.target || !v.listed(id) {
 		return true
 	}
 	if !v.leave() {
 		return false
 	}
 	v.attaching = true
-	return v.tell("", "Target.attachToTarget", params{"targetId": id, "flatten": true}, func(result json.RawMessage) {
+	return v.tell("", "Target.attachToTarget", params{"targetId": id, "flatten": true}, func(result json.RawMessage) bool {
 		v.attaching = false
 		var session struct{ SessionID string }
 		// The tab can have closed since the list.
 		if json.Unmarshal(result, &session) == nil {
 			v.b.session, v.target = session.SessionID, id
 		}
+		return true
 	})
 }
 
 func (v *viewer) list() bool {
 	filter := params{"filter": []map[string]string{{"type": "page"}}}
-	return v.tell("", "Target.getTargets", filter, func(result json.RawMessage) {
+	return v.tell("", "Target.getTargets", filter, func(result json.RawMessage) bool {
 		var found struct{ TargetInfos []target }
 		if json.Unmarshal(result, &found) != nil {
-			return
+			return true
 		}
-		v.pages = nil
+		v.pages = []tab{}
 		for _, t := range found.TargetInfos {
 			if from := origin(t.URL); from != "" && len(v.pages) < tabLimit {
 				v.pages = append(v.pages, tab{t.TargetID, shorten(t.Title, titleLimit), shorten(from, titleLimit)})
 			}
 		}
+		// A tab can close or change to a page of the browser itself.
+		return v.target == "" || v.listed(v.target) || v.leave()
 	})
+}
+
+func (v *viewer) listed(id string) bool {
+	return slices.ContainsFunc(v.pages, func(t tab) bool { return t.ID == id })
 }
 
 // report sends the list of tabs if it differs from the last one.
@@ -236,7 +255,9 @@ func (v *viewer) hear(a answer) bool {
 			return true
 		}
 		session := v.b.session
-		then(a.Result)
+		if !then(a.Result) {
+			return false
+		}
 		v.report()
 		return v.b.session == session || v.b.session == "" || v.page("Page.enable", nil) &&
 			v.page("Emulation.setFocusEmulationEnabled", params{"enabled": true}) && v.start()
@@ -264,21 +285,34 @@ func (v *viewer) hear(a answer) bool {
 			return false
 		}
 		if v.cast != frame.SessionID {
-			v.cast, v.receipts = frame.SessionID, 0
+			v.cast, v.frames, v.receipts = frame.SessionID, 0, 0
 		}
+		v.frames++
 		v.receipts++
-		v.dropped = v.receipts >= inFlight
 		v.frame = &picture{
 			frame.Data, int(math.Round(frame.Metadata.DeviceWidth)), int(math.Round(frame.Metadata.DeviceHeight)),
 		}
 		v.last = time.Now()
+	case "Page.frameNavigated":
+		var page struct {
+			Frame struct{ ParentID, URL string }
+		}
+		if json.Unmarshal(a.Params, &page) != nil {
+			return false
+		}
+		// Do not wait for the next list. A failed load has an address of its own.
+		if u := page.Frame.URL; page.Frame.ParentID == "" && origin(u) == "" && !strings.HasPrefix(u, "chrome-error:") {
+			return v.leave() && v.list()
+		}
 	case "Page.javascriptDialogOpening":
 		var dialog struct{ Type, Message, DefaultPrompt string }
 		if json.Unmarshal(a.Params, &dialog) != nil {
 			return false
 		}
+		v.asking = true
 		v.send(news{Dialog: &question{dialog.Type, shorten(dialog.Message, 4096), shorten(dialog.DefaultPrompt, 4096)}})
 	case "Page.javascriptDialogClosed":
+		v.asking = false
 		v.send(news{Dialog: &question{}})
 	}
 	return true
@@ -296,13 +330,22 @@ func (v *viewer) show(now time.Time) bool {
 			}
 		}
 	}
-	return !v.dropped || v.frame != nil || now.Sub(v.last) < settle || v.start()
+	return v.frames < inFlight || v.frame != nil || now.Sub(v.last) < settle || v.start()
 }
 
 func (v *viewer) grant(w wish) bool {
 	switch {
 	case w.Ack:
 		v.ready = true
+	case w.Dialog != nil:
+		// An answer can come after its dialog.
+		if !v.asking {
+			return true
+		}
+		v.asking = false
+		return v.page("Page.handleJavaScriptDialog", params{"accept": w.Dialog.Accept, "promptText": w.Dialog.Text})
+	case len(v.waiting) >= backlog:
+		return true
 	case w.Tab != "":
 		return v.enter(w.Tab)
 	case w.Go == "reload":
@@ -322,8 +365,6 @@ func (v *viewer) grant(w wish) bool {
 		return v.page("Input.dispatchMouseEvent", params{
 			"type": "mouseWheel", "x": w.Wheel.X, "y": w.Wheel.Y, "deltaX": w.Wheel.DX, "deltaY": w.Wheel.DY,
 		})
-	case w.Dialog != nil:
-		return v.page("Page.handleJavaScriptDialog", params{"accept": w.Dialog.Accept, "promptText": w.Dialog.Text})
 	}
 	return true
 }
@@ -333,14 +374,19 @@ func (v *viewer) back() bool {
 		return true
 	}
 	session := v.b.session
-	return v.tell(session, "Page.getNavigationHistory", nil, func(result json.RawMessage) {
+	return v.tell(session, "Page.getNavigationHistory", nil, func(result json.RawMessage) bool {
 		var history struct {
 			CurrentIndex int
-			Entries      []struct{ ID int }
+			Entries      []struct {
+				ID  int
+				URL string
+			}
 		}
-		if json.Unmarshal(result, &history) == nil && history.CurrentIndex > 0 && history.CurrentIndex <= len(history.Entries) {
-			_ = v.tell(session, "Page.navigateToHistoryEntry", params{"entryId": history.Entries[history.CurrentIndex-1].ID}, nil)
+		if json.Unmarshal(result, &history) != nil || history.CurrentIndex < 1 || history.CurrentIndex > len(history.Entries) {
+			return true
 		}
+		entry := history.Entries[history.CurrentIndex-1]
+		return origin(entry.URL) == "" || v.tell(session, "Page.navigateToHistoryEntry", params{"entryId": entry.ID}, nil)
 	})
 }
 
@@ -432,7 +478,7 @@ func (b *browser) view(conn net.Conn, received <-chan order, gone <-chan struct{
 	go wishes(conn, wanted, done)
 	lines := json.NewEncoder(conn)
 	open := true
-	v := &viewer{b: b, waiting: map[int]func(json.RawMessage){}, ready: true}
+	v := &viewer{b: b, waiting: map[int]func(json.RawMessage) bool{}, ready: true}
 	v.send = func(message news) {
 		// A page that takes nothing for this long is gone.
 		if !open || conn.SetWriteDeadline(time.Now().Add(leaveLimit)) != nil {
@@ -465,7 +511,7 @@ func (b *browser) view(conn net.Conn, received <-chan order, gone <-chan struct{
 			good = more && v.hear(a)
 		case now := <-ticks.C:
 			good = v.show(now)
-			if good && now.Sub(listed) >= listEvery {
+			if good && now.Sub(listed) >= listEvery && len(v.waiting) < backlog {
 				listed, good = now, v.list()
 			}
 		}

@@ -43,6 +43,10 @@ type screen struct {
 	// Each command as "session method params".
 	seen []string
 	tabs string
+	// The address of the earlier page of the tab.
+	earlier string
+	// Commands for a page get no reply.
+	silent bool
 }
 
 func (s *screen) event(session, method, params string) {
@@ -80,9 +84,13 @@ func (s *screen) serve() {
 		case "Target.attachToTarget":
 			result = `{"sessionId":"X"}`
 		case "Page.getNavigationHistory":
-			result = `{"currentIndex":1,"entries":[{"id":11},{"id":12}]}`
+			result = fmt.Sprintf(`{"currentIndex":1,"entries":[{"id":11,"url":%q},{"id":12}]}`, s.earlier)
 		}
+		silent := s.silent && got.SessionID != ""
 		s.mu.Unlock()
+		if silent {
+			continue
+		}
 		if got.Method == "Target.attachToTarget" {
 			s.event("", "Target.attachedToTarget", "{}")
 		}
@@ -145,7 +153,7 @@ func begin(t *testing.T) *trial {
 		t.Fatal(err)
 	}
 	r := &trial{
-		screen: &screen{in: in, out: out, tabs: twoTabs},
+		screen: &screen{in: in, out: out, tabs: twoTabs, earlier: "https://b.test/"},
 		b: &browser{
 			command: command, reply: reply, frames: bufio.NewReaderSize(reply, 64<<10), exited: make(chan struct{}),
 		},
@@ -206,7 +214,7 @@ func (r *trial) finish(t *testing.T) {
 	if _, err := os.Lstat(view.Directory(viewID)); err == nil {
 		t.Fatal("the socket is still there")
 	}
-	if pages, ok := r.b.pages(time.Now().Add(time.Second)); !ok || len(pages) != 3 || r.b.session != "" {
+	if pages, ok := r.b.pages(time.Now().Add(time.Second)); !ok || len(pages) == 0 || r.b.session != "" {
 		t.Fatal("the browser is out of step")
 	}
 }
@@ -215,6 +223,9 @@ const (
 	tabs   = `"tabs":[{"id":"A","title":"Shop","origin":"https://a.test"},{"id":"B","title":"Pay","origin":"https://b.test"}]`
 	noTab  = `{"list":{"tab":"",` + tabs + `}}`
 	inTabB = `{"list":{"tab":"B",` + tabs + `}}`
+
+	noDialog = `{"dialog":{"type":"","message":"","default":""}}`
+	internal = `{"targetId":"B","type":"page","title":"Settings","url":"chrome://settings/"}`
 )
 
 func TestView(t *testing.T) {
@@ -249,13 +260,14 @@ func TestView(t *testing.T) {
 	r.event("X", "Page.javascriptDialogOpening", `{"type":"confirm","message":"Sure?","defaultPrompt":""}`)
 	r.hear(t, `{"dialog":{"type":"confirm","message":"Sure?","default":""}}`)
 	r.event("X", "Page.javascriptDialogClosed", `{}`)
-	r.hear(t, `{"dialog":{"type":"","message":"","default":""}}`)
+	r.hear(t, noDialog)
 
 	for _, wish := range []string{
 		`{"mouse":{"type":"down","x":1,"y":2}}`, `{"mouse":{"type":"move","x":3,"y":2}}`,
 		`{"mouse":{"type":"up","x":3,"y":2}}`, `{"mouse":{"type":"other"}}`,
 		`{"wheel":{"x":1,"y":2,"dx":0,"dy":50}}`, `{"compose":"やま"}`, `{"text":"山"}`,
 		`{"key":{"name":"Enter"}}`, `{"key":{"name":"Tab","shift":true}}`, `{"key":{"name":"F12"}}`,
+		// The dialog is gone.
 		`{"dialog":{"accept":true,"text":"ok"}}`, `{"go":"back"}`, `{"go":"reload"}`,
 	} {
 		r.ask(t, wish)
@@ -285,7 +297,9 @@ func TestView(t *testing.T) {
 		t.Errorf("input %q", got)
 	}
 	r.wait(t, `X Page.navigateToHistoryEntry {"entryId":11}`)
-	r.wait(t, `X Page.handleJavaScriptDialog {"accept":true,"promptText":"ok"}`)
+	if answers := r.commands("X Page.handleJavaScriptDialog"); len(answers) != 0 {
+		t.Errorf("answered no dialog with %q", answers)
+	}
 	_ = r.conn.Close()
 	r.finish(t)
 	if r.next != nil {
@@ -312,6 +326,77 @@ func TestViewEnds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The owner gets no page of the browser itself, however a tab came to it.
+func TestViewOfInternalPages(t *testing.T) {
+	const nothing = `{"list":{"tab":"","tabs":[]}}`
+	for name, change := range map[string]func(*trial){
+		"list": func(*trial) {},
+		"navigation": func(r *trial) {
+			r.event("X", "Page.frameNavigated", `{"frame":{"id":"B","url":"chrome://settings/"}}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := begin(t)
+			r.earlier = "chrome://version/"
+			r.hear(t, noTab)
+			r.ask(t, `{"tab":"B"}`)
+			r.hear(t, inTabB)
+			r.wait(t, "X Page.startScreencast")
+			r.ask(t, `{"go":"back"}`)
+			r.wait(t, "X Page.getNavigationHistory")
+			// Neither is a page of the browser.
+			r.event("X", "Page.frameNavigated", `{"frame":{"id":"F","parentId":"B","url":"about:srcdoc"}}`)
+			r.event("X", "Page.frameNavigated", `{"frame":{"id":"B","url":"chrome-error://chromewebdata/"}}`)
+			r.mu.Lock()
+			r.tabs = `[` + internal + `]`
+			r.mu.Unlock()
+			change(r)
+			r.hear(t, nothing)
+			r.wait(t, "Target.detachFromTarget")
+			if back := r.commands("X Page.navigateToHistoryEntry"); len(back) != 0 {
+				t.Errorf("went back with %q", back)
+			}
+			_ = r.conn.Close()
+			r.finish(t)
+		})
+	}
+}
+
+// The next tab must not get the answer to a dialog of this one, nor its drag.
+func TestLeaveTab(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.ask(t, `{"tab":"B"}`)
+	r.hear(t, inTabB)
+	r.event("X", "Page.javascriptDialogOpening", `{"type":"alert","message":"Hi","defaultPrompt":""}`)
+	r.hear(t, `{"dialog":{"type":"alert","message":"Hi","default":""}}`)
+	r.ask(t, `{"mouse":{"type":"down","x":1,"y":2}}`)
+	r.ask(t, `{"tab":"A"}`)
+	r.hear(t, noDialog)
+	r.wait(t, `X Input.dispatchMouseEvent {"button":"left","clickCount":1,"type":"mouseReleased","x":-1,"y":-1}`)
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
+// A page that never answers must not collect more than Chrome can end in time.
+func TestBacklog(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.ask(t, `{"tab":"B"}`)
+	r.hear(t, inTabB)
+	r.wait(t, "X Page.startScreencast")
+	r.mu.Lock()
+	r.silent = true
+	r.mu.Unlock()
+	go func() { _, _ = io.WriteString(r.conn, strings.Repeat(`{"go":"reload"}`+"\n", 5*backlog)) }()
+	time.Sleep(300 * time.Millisecond)
+	if sent := len(r.commands("X Page.reload")); sent == 0 || sent > backlog {
+		t.Fatalf("%d commands without a reply", sent)
+	}
+	_ = r.conn.Close()
+	r.finish(t)
 }
 
 // A closed tab ends its session. The view goes on without it.

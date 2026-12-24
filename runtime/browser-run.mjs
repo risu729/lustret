@@ -12,6 +12,7 @@ function check(ok) {
 }
 
 const ignore = () => {};
+const clearAnswers = (id) => [`cleared ${id}\n`, `failed ${id}\n`];
 
 // An aborted exec can still deliver its process. Nobody will use it.
 function discard(guest) {
@@ -94,19 +95,19 @@ export async function startBrowser({ container, lease, waitUntil }) {
 
   let asked = false;
   // The caller sends one request at a time and none after close.
+  // answers gives the possible next outputs for the ID of the request.
   async function ask(verb, answers, ...args) {
     const { input } = await running;
     signal.throwIfAborted();
     check(!asked && allowed.length === 1 && received === allowed[0]);
     asked = true;
     const id = crypto.randomUUID();
-    allowed = answers.map((answer) => `${received}${answer} ${id}\n`);
-    const [, failed] = allowed;
+    allowed = answers(id).map((answer) => received + answer);
     const answer = new Promise((resolve) => {
       answered = resolve;
     });
     await input.write(new TextEncoder().encode(`${[verb, id, ...args].join(" ")}\n`));
-    return { id, input, answer: answer.then((text) => text !== failed) };
+    return { id, input, answer };
   }
   const lost = ended.then(() => {
     throw new Error("Lost browser");
@@ -116,35 +117,47 @@ export async function startBrowser({ container, lease, waitUntil }) {
   // Delete one site's data. Resolve to whether Chrome confirmed the deletion. The
   // supervisor limits each step. If it gives up, the run ends.
   async function clear(domain) {
-    const { answer } = await ask("clear", ["cleared", "failed"], domain);
-    const cleared = await Promise.race([lost, answer]);
+    const { answer } = await ask("clear", clearAnswers, domain);
+    const [cleared] = allowed;
+    const text = await Promise.race([lost, answer]);
     allowed = [received];
     asked = false;
-    return cleared;
+    return text === cleared;
   }
 
   // Let the owner act in the tabs. Resolves to the pipes of the connection, and
   // end closes it. end resolves once the browser takes requests again. A
   // connection that fails or ends early leaves the browser as it is.
+  let endView = null;
   async function view() {
-    const { id, answer } = await ask("view", ["viewing"]);
+    const { id, answer } = await ask("view", (name) => {
+      const opened = `viewing ${name}\n`;
+      // The supervisor can give up before this side has read the first line.
+      return [opened, `${opened}viewed ${name}\n`];
+    });
+    const [, whole] = allowed;
     await Promise.race([lost, answer]);
     const over = new Promise((resolve) => {
+      if (received === whole) resolve();
       answered = resolve;
     });
-    allowed = [`${received}viewed ${id}\n`];
+    allowed = [whole];
     const connection = new AbortController();
     let ending;
     async function finish() {
       connection.abort();
       const late = setTimeout(() => run.abort(), viewLimit);
       await Promise.race([lost, over]).finally(() => clearTimeout(late));
+      endView = null;
       asked = false;
     }
     const end = () => (ending ??= finish());
+    endView = end;
     try {
       const until = AbortSignal.any([signal, connection.signal]);
-      const opened = await openView(container, id, until);
+      const opening = openView(container, id, until);
+      opening.then((late) => until.aborted && discard(late), ignore);
+      const opened = await Promise.race([lost, opening]);
       opened.exitCode.catch(ignore);
       return { stdin: opened.stdin, stdout: opened.stdout, end };
     } catch {
@@ -166,9 +179,10 @@ export async function startBrowser({ container, lease, waitUntil }) {
     lease.addEventListener("abort", refuse, { once: true });
     async function exchange() {
       const { exit } = await running;
+      await endView?.();
       const [[code]] = await Promise.all([
         exit,
-        ask("close", ["closed"]).then(({ input }) => input.close()),
+        ask("close", (id) => [`closed ${id}\n`]).then(({ input }) => input.close()),
       ]);
       check(code === 0 && received === allowed[0]);
     }
