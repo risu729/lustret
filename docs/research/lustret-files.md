@@ -160,9 +160,15 @@ These choices are open to change:
 
 - The links use a public host of their own without an Access application. The
   host serves nothing else, and the public Worker passes its requests to the
-  private one. **The owner must approve this host before it exists.** It needs a
-  rate limit. Any request with the form of a link reaches the one object that
-  also issues links, so a flood could block both tools.
+  private one. **The owner must approve this host before it exists.**
+- One object finds and issues every link, so a flood of guesses could block both
+  tools. The public Worker answers 404 to a request without the form of a link.
+  It counts the others with a
+  [rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+  and answers 429 after 60 in a minute. It counts each client's address (each
+  `/64` with IPv6) in each Cloudflare location. The limit is approximate and
+  does not stop a flood from many addresses. Someone who shares the client's
+  address and location could use up its 60.
 - A link works for ten minutes. It names one version of one file. A download can
   be repeated within that time. An upload cannot replace a complete one.
 - An upload must have exactly the announced size, up to 100 MB. That is

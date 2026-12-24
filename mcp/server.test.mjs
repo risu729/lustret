@@ -114,17 +114,29 @@ async function connected(t, call) {
 
 test("The host for files only passes on links", async () => {
   const seen = [];
+  const counted = [];
   const env = {
     ...conf,
     FILES_HOST: "files.example.test",
+    FILES_LIMIT: {
+      async limit({ key }) {
+        counted.push(key);
+        return { success: counted.length < 6 };
+      },
+    },
     RUNTIME: {
-      async fetch(passed) {
-        seen.push([passed.method, new URL(passed.url).pathname]);
+      async fetch(got) {
+        seen.push([got.method, new URL(got.url).pathname]);
         return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
       },
     },
   };
-  const get = (host, extra) => serve(new Request(`https://${host}/link`), { ...env, ...extra });
+  const link = `/${"a".repeat(64)}`;
+  const get = (host, { path = link, address = "192.0.2.1", ...extra } = {}) =>
+    serve(new Request(`https://${host}${path}`, { headers: { "cf-connecting-ip": address } }), {
+      ...env,
+      ...extra,
+    });
   const { headers } = await get(env.FILES_HOST);
   assert.deepEqual(
     ["content-disposition", "cache-control", "x-content-type-options"].map((name) =>
@@ -137,7 +149,34 @@ test("The host for files only passes on links", async () => {
   // One shared host would put the links beside the tools.
   assert.equal((await get(env.MCP_HOST, { FILES_HOST: env.MCP_HOST })).status, 404);
   assert.equal((await get("undefined", { FILES_HOST: undefined })).status, 404);
-  assert.deepEqual(seen, [["GET", "/link"]]);
+  // Nothing else reaches the private Worker, not even to be counted.
+  for (const path of ["/", "/mcp", `${link}b`, `${link}/`, link.toUpperCase()])
+    // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
+    assert.equal((await get(env.FILES_HOST, { path })).status, 404, path);
+  assert.deepEqual(counted, ["192.0.2.1"]);
+  // One client can use every address of an IPv6 /64.
+  for (const address of [
+    "2001:db8:1:2:3:4:5:6",
+    "2001:db8:1:2::7",
+    "2001:db8::1",
+    "2001:db8::2:3:4:5",
+  ])
+    // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
+    assert.equal((await get(env.FILES_HOST, { address })).status, 200);
+  assert.deepEqual(counted.slice(1), [
+    "2001:db8:1:2",
+    "2001:db8:1:2",
+    "2001:db8:0:0",
+    "2001:db8:0:0",
+  ]);
+  const passed = ["GET", link];
+  assert.deepEqual(seen, [passed, passed, passed, passed, passed]);
+  const refused = await get(env.FILES_HOST);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.headers.get("retry-after"), "60");
+  // Without the limit the host stays closed.
+  assert.equal((await get(env.FILES_HOST, { FILES_LIMIT: undefined })).status, 500);
+  assert.equal(seen.length, 5);
 });
 
 test("Only the owner's Access assertion reaches the transport", async () => {
