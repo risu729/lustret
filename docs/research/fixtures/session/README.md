@@ -56,3 +56,10 @@ Add `sharing` to the command to run [the second driver](sharing.mjs) instead. It
 shares one browser between two tasks and then copies one saved profile, which
 the task session forbids. It prints and checks each
 [observation](../../concurrent-tasks.md).
+
+## The owner in the agent's tab
+
+Add `takeover` to run [the third driver](takeover.mjs). It builds the supervisor
+with an extra debugging port on loopback, which the image never has, and plays
+the owner with Chrome's screencast and input commands. See the
+[results](../../takeover.md).
