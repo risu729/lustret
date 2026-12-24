@@ -204,9 +204,6 @@ func TestProxyDeliversAnAnswerThatComesBeforeTheUploadEnds(t *testing.T) {
 	}, func(t *testing.T, client *http.Client, address string) {
 		t.Helper()
 		for range 5 {
-			// The proxy closes a connection whose upload it did not read. Go fails a
-			// POST that it sends over that connection at the same moment.
-			client.Transport = client.Transport.(*http.Transport).Clone() //nolint:forcetypeassert,errcheck // proxied made it.
 			status, got := fetch(t, client, address, upload)
 			if status != http.StatusRequestEntityTooLarge || !bytes.Equal(got, answer) {
 				t.Fatalf("status %d, %d bytes", status, len(got))

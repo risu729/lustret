@@ -44,4 +44,4 @@ jobs:
           if [[ ${IMAGE} != false ]]; then
             tasks+=(::: check:image ::: check:runtime)
           fi
-          mise run "${tasks[@]}"
+          mise run --continue-on-error "${tasks[@]}"
