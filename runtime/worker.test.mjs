@@ -85,7 +85,10 @@ test("tasks share the named profiles of one owner", { timeout: 60_000 }, async (
   assert.deepEqual([ran.operation.phase, ran.result.text], ["completed", "fresh first"]);
   const due = await (await send(server, "due", one.task)).json();
   assert(due > Date.now() && due <= Date.now() + 60_000);
-  assert.deepEqual(await execute(two, "second"), { refused: "profile_in_use" });
+  const { refused, use, freeAt } = await execute(two, "second");
+  assert.deepEqual([refused, use], ["profile_in_use", "idle"]);
+  const wait = Date.parse(freeAt) - Date.now();
+  assert(wait > 2 * 60_000 && wait <= 3 * 60_000);
   const [busy] = (await call(server, "list_profiles")).profiles;
   assert.deepEqual([busy.name, busy.busy], ["shop", true]);
   assert.deepEqual(await call(server, "close_session", { task: one.task }), { closed: true });

@@ -150,6 +150,11 @@ incomplete. Choices made there, all open to change:
   fixed reasons that tell the agent what to do. After that every reply carries
   the operation's phase. The result counts as an error unless the operation
   completed without one and needs no person.
+- A refusal because another task uses the profile also says whether that task
+  runs an operation, is idle or is returning the profile. For an idle one it
+  names the time when the save begins unless it is used again. If that
+  task gives no answer in five seconds, the refusal says so. It says nothing
+  else about that task. The owner chose this on 2026-12-24.
 - For a call that names a task, any other error or malformed reply is withheld
   and reported as an operation that may have run.
 - The Worker answers after 45 seconds at the latest. The agent then calls

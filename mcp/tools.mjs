@@ -150,7 +150,8 @@ export const refusals = {
     "The same operation ran before and its outcome is unknown. Check the page first. To repeat it on purpose, name that operation in repeats.",
   nothing_to_repeat:
     "No operation with the same arguments has an unknown outcome. Omit repeats. One with other arguments may still be unknown, so check the page first.",
-  profile_in_use: "Another task is using this profile. Try later or open a session without it.",
+  profile_in_use:
+    "Another task is using this profile. Repeat this call later with the same operation ID, or open a session without the profile.",
   profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",
   too_many_browsers: "All browsers are in use. Try later or close another task.",
   no_tab: "This tab is closed. Call status to list the open tabs.",
@@ -161,10 +162,26 @@ export const refusals = {
   not_confirmed: "confirm does not match the domain. Call again without confirm to see it.",
 };
 const named = "unknown_outcome";
+const inUse = "profile_in_use";
+// What to add to profile_in_use. The runtime knows a time only for an idle task.
+export const uses = {
+  running: "It is running an operation, so no time is known. Try again in a few minutes",
+  idle: "It is idle. Unless it is used again, it begins to save and return the profile",
+  ending:
+    "It is returning the profile. Try again in a minute. If this repeats, open a session without the profile",
+  unknown: "It did not tell how long. Try again in a few minutes",
+};
 const refusal = v.variant("refused", [
   v.strictObject({ refused: v.literal(named), operation: uuid }),
   v.strictObject({
-    refused: v.picklist(Object.keys(refusals).filter((reason) => reason !== named)),
+    refused: v.literal(inUse),
+    use: v.picklist(Object.keys(uses)),
+    freeAt: v.nullable(time),
+  }),
+  v.strictObject({
+    refused: v.picklist(
+      Object.keys(refusals).filter((reason) => reason !== named && reason !== inUse),
+    ),
   }),
 ]);
 

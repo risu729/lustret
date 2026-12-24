@@ -2,7 +2,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import * as v from "valibot";
 import { authorize } from "./access.mjs";
-import { inputs, parseReply, refusals } from "./tools.mjs";
+import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 
 // Answer before the Portal ends the request at 60 seconds. Status reports what
 // became of the operation.
@@ -90,11 +90,19 @@ function succeeded(operation) {
   );
 }
 
-function render(name, reply) {
-  if (reply.refused) {
-    const { refused, operation } = reply;
-    return failure(refusals[refused] + (operation ? ` Operation: ${operation}` : ""));
+// An agent may not know the time, so also say how long to wait.
+function explain({ refused, operation, use, freeAt }) {
+  const parts = [refusals[refused]];
+  if (operation) parts.push(`Operation: ${operation}`);
+  if (use) {
+    const seconds = Math.max(0, Math.ceil((Date.parse(freeAt) - Date.now()) / 1000));
+    parts.push(uses[use] + (freeAt ? ` in ${seconds} seconds, at ${freeAt}.` : "."));
   }
+  return parts.join(" ");
+}
+
+function render(name, reply) {
+  if (reply.refused) return failure(explain(reply));
   const acted = name === "execute" || (name === "clear_site_data" && !reply.confirm);
   const isError = acted && !succeeded(reply.operation);
   if (!reply.result) return { isError, content: [text(JSON.stringify(reply))] };

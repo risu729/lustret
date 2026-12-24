@@ -18,6 +18,8 @@ const stopLimit = minute / 2;
 const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
 const callLimit = minute / 2;
+// For a question whose answer only helps the agent to choose when to try again.
+const askLimit = minute / 12;
 const listLimit = 100;
 // How long the files stay after the end of the task. A task that nobody ends
 // can still go on for a day, so it keeps them one day more.
@@ -35,9 +37,9 @@ function receipt({ operation, next, firstUnknown }) {
   return { operation, next, firstUnknown };
 }
 
-async function limited(call) {
+async function limited(call, limit = callLimit) {
   const late = Promise.withResolvers();
-  const timer = setTimeout(() => late.reject(new Error("Late reply")), callLimit);
+  const timer = setTimeout(() => late.reject(new Error("Late reply")), limit);
   try {
     return await Promise.race([call(), late.promise]);
   } finally {
@@ -61,6 +63,7 @@ async function limited(call) {
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
 // running. guest.accepts tells whether it can still use a saved copy of a named
 // profile. browser.report looks for files that were completed after a script.
+// browsers.usage asks another task how it uses its profile.
 // files lists the complete files of the task and deletes them all. setAlarm
 // replaces the one alarm of the object, which calls alarm.
 export function session({
@@ -254,9 +257,11 @@ export function session({
         setAlarm(clock() + minute);
         const held = crypto.randomUUID();
         sql.exec("UPDATE session SET held = ?", held);
-        const taken = await limited(() => browsers.take(held, scope.profile));
-        if (taken.refused) sql.exec("UPDATE session SET held = NULL");
-        admitIf(!taken.refused, taken.refused);
+        const taken = await limited(() => browsers.take(held, scope.profile, scope.task));
+        if (taken.refused) {
+          sql.exec("UPDATE session SET held = NULL");
+          throw new Refusal(taken.refused, taken);
+        }
         ({ snapshot } = taken);
       }
       let admitted;
@@ -449,7 +454,28 @@ export function session({
     },
   };
 
+  // What the refused task learns about the other one. No answer is no reason to
+  // fail, and the profile may be free or taken again by the time it arrives.
+  // A run from before tasks were recorded has no holder to ask.
+  async function usageOf(holder) {
+    const unknown = { use: "unknown", freeAt: null };
+    if (!holder) return unknown;
+    try {
+      return await limited(() => browsers.usage(holder), askLimit);
+    } catch {
+      return unknown;
+    }
+  }
+
   return {
+    // Whether this task runs an operation in its browser, leaves it idle or is
+    // giving it back. An idle one begins its save at freeAt unless it is used
+    // again. This changes nothing and waits for nothing.
+    usage() {
+      if (!run || run.closing || run.savingAt !== null) return { use: "ending", freeAt: null };
+      if (run.operation) return { use: "running", freeAt: null };
+      return { use: "idle", freeAt: new Date(run.idleAt).toISOString() };
+    },
     open(scope) {
       const { owner, task, authorization, profile } = scope;
       // A second open fails on the primary key.
@@ -470,7 +496,8 @@ export function session({
         return await tools[name](args);
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        const { reason, operation } = error;
+        const { reason, operation, holder } = error;
+        if (reason === "profile_in_use") return { refused: reason, ...(await usageOf(holder)) };
         return operation ? { refused: reason, operation } : { refused: reason };
       }
     },
