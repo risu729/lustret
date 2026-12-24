@@ -67,7 +67,8 @@ An answer needs all of these:
 Any other request for the vault, a refusal by Recludat and a failure all end
 with an empty 403. Pateat's
 [document](https://github.com/risu729/pateat/blob/main/docs/architecture.md#managed-catalog-sessions)
-lists the bodies. The object answers `session` itself and
+lists the bodies. The object answers `session` itself with the account of the
+launch and either its Bitwarden cloud `region` or its Vaultwarden `server`. It
 passes the others to Recludat with the account of the launch, so that the guest
 cannot name another one.
 

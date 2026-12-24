@@ -31,6 +31,7 @@ test("only the current launch gets an answer, for the account of its start", asy
   assert.deepEqual(await launches.ask(first, { op: "session" }), {
     connectionId: "primary",
     ...account,
+    server: undefined,
   });
   assert.deepEqual(await launches.ask(first, scan), { kind: "scan", scan: "one" });
   const session = { launchId: first, userId: "user", keyGeneration: "generation" };
@@ -46,6 +47,26 @@ test("only the current launch gets an answer, for the account of its start", asy
   assert.equal(await launches.ask(second, { op: "session" }), null);
   launches.close();
   assert.equal(owner.calls.length, 4);
+});
+
+test("Pateat learns the cloud region or the Vaultwarden server of the account", async () => {
+  const pinned = { userId: "user", keyGeneration: "generation" };
+  const check = async (place) => {
+    const launches = vaultLaunches(vault({ session: async () => ({ ...pinned, ...place }) }));
+    const id = await launches.open();
+    const body = JSON.stringify({ op: "session" });
+    const response = await answerVault(
+      new Request("http://pateat.invalid/vault", {
+        method: "POST",
+        headers: { origin: "chrome-extension://synthetic", "content-length": body.length },
+        body,
+      }),
+      { extension: "synthetic", ask: (message) => launches.ask(id, message) },
+    );
+    assert.deepEqual(await response.json(), { connectionId: "primary", ...pinned, ...place });
+  };
+  await check({ region: "eu" });
+  await check({ server: "https://vaultwarden.example.test" });
 });
 
 test("an answer that arrives after the browser's end is dropped", async () => {
