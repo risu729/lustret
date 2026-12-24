@@ -9,10 +9,11 @@ data. Do not sign in to a real site with it.
 | `lustret-mcp` | One host for the tools behind Cloudflare Access, and one for [links to files](research/lustret-files.md) without a login |
 | `lustret-runtime` | Only the service binding of `lustret-mcp` |
 
-A push deploys only if it changes the image, a Worker or a tool version. A run
-of the workflow by hand always deploys. Each release stores another browser
-image in the account's registry and ends the open tasks. Delete old images by
-hand before they fill the
+A push deploys only if the image, a Worker or a tool version differs from the
+last complete release. The version of `lustret-mcp` names the commit of that
+release. A run of the workflow by hand always deploys, for example after a
+setting changed. Each release stores another browser image in the account's
+registry and ends the open tasks. Delete old images by hand before they fill the
 [storage limit](https://developers.cloudflare.com/containers/platform/limits/).
 
 ## Order
@@ -23,20 +24,24 @@ public one with its hosts. The private Worker must exist first, because the
 public one calls it. A resource that is missing stops the release, so these
 must exist beforehand:
 
-- both Workers, created empty
+- both Workers, created without a version
 - the R2 bucket `lustret-files`, with a rule that deletes old files
 - the Access application of the tools' host
 
 The owner's infrastructure repository declares the last two and the `production`
 environment.
 
+Check both host names before the first release. In CI, cf takes a host over from
+another DNS record or Worker without asking.
+
 ## Settings
 
-The `production` environment holds `CLOUDFLARE_API_TOKEN` and these secrets.
-Their values identify the owner's account, so keep them out of this repository
-and its logs. Every release sends them again.
+The `production` environment holds `CLOUDFLARE_API_TOKEN`,
+`CLOUDFLARE_ACCOUNT_ID` and these settings. All are secrets, because the logs
+are public and the values identify the owner's account. Every release sends the
+settings again.
 
-| Secret | Meaning | Worker |
+| Setting | Meaning | Worker |
 | --- | --- | --- |
 | `MCP_HOST` | Host of the tools | public |
 | `FILES_HOST` | Host of the links to files | both |

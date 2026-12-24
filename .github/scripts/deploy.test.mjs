@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { deploy } from "./deploy.mjs";
+import { deploy, released } from "./deploy.mjs";
 
 const env = {
   CLOUDFLARE_ACCOUNT_ID: "synthetic-account",
   CLOUDFLARE_API_TOKEN: "synthetic-token",
+  GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
   MCP_HOST: "mcp.example.test",
   FILES_HOST: "files.example.test",
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
@@ -17,11 +18,14 @@ const env = {
 function sent(worker, values = env) {
   let result;
   let path;
-  deploy(worker, values, (name, file) => {
+  deploy(worker, values, (name, file, commit) => {
     path = file;
     assert.equal(name, worker);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
-    result = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(commit, env.GITHUB_SHA);
+    const opened = openSync(file);
+    assert.equal(fstatSync(opened).mode & 0o777, 0o600);
+    result = JSON.parse(readFileSync(opened, "utf8"));
+    closeSync(opened);
   });
   assert.equal(existsSync(path), false);
   return result;
@@ -59,4 +63,36 @@ test("the settings are removed after a failed release", () => {
     failure,
   );
   assert.equal(existsSync(path), false);
+});
+
+// What Cloudflare answers about the deployments and the versions of the public Worker.
+function cloudflare(deployments, annotations) {
+  return (url, { headers }) => {
+    assert.equal(headers.Authorization, `Bearer ${env.CLOUDFLARE_API_TOKEN}`);
+    const path = url.split("/scripts/lustret-mcp/")[1];
+    if (path === "deployments") return Response.json({ result: { deployments } });
+    assert.equal(path, "versions/newest");
+    return Response.json({ result: { id: "newest", annotations } });
+  };
+}
+const active = [
+  { versions: [{ version_id: "newest", percentage: 100 }] },
+  { versions: [{ version_id: "older", percentage: 100 }] },
+];
+
+test("the last release is the commit that the public Worker names", async () => {
+  const message = (text) => cloudflare(active, { "workers/message": text });
+  assert.equal(await released(env, message(env.GITHUB_SHA)), env.GITHUB_SHA);
+  assert.equal(await released(env, message("by hand")), null);
+  assert.equal(await released(env, cloudflare(active)), null);
+  assert.equal(await released(env, cloudflare([])), null);
+});
+
+const refuse = () => new Response("synthetic-account", { status: 403 });
+
+test("a refused question about the last release stops it without the answer's text", async () => {
+  await assert.rejects(
+    released(env, refuse),
+    /^Error: Cloudflare answered 403 about the last release$/u,
+  );
 });
