@@ -71,6 +71,8 @@ function pause() {
   shown = "";
   wanted = "";
   asked = 0;
+  // The next connection drops a choice that comes before its first list.
+  at("tabs").replaceChildren();
   at("acting").inert = true;
   for (const dialog of document.querySelectorAll("dialog")) dialog.close();
 }

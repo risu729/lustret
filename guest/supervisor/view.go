@@ -235,7 +235,7 @@ func (v *viewer) enter(id string) bool {
 		var session struct{ SessionID string }
 		if json.Unmarshal(result, &session) != nil {
 			v.attaching = false
-			return true
+			return v.wanted == id || v.enter(v.wanted)
 		}
 		// The tab can have closed or changed since the last list.
 		return v.list(func() bool {

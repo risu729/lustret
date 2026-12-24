@@ -47,6 +47,8 @@ type screen struct {
 	earlier string
 	// Commands for a page get no reply.
 	silent bool
+	// Chrome fails to attach to this tab.
+	closed string
 }
 
 func (s *screen) event(session, method, params string) {
@@ -100,7 +102,11 @@ func (s *screen) serve() {
 			s.event("", "Target.detachedFromTarget", `{"sessionId":"X"}`)
 		}
 		s.mu.Lock()
-		_, err = fmt.Fprintf(s.out, `{"id":%d,"result":%s}`+"\x00", got.ID, result)
+		kind := "result"
+		if got.Method == "Target.attachToTarget" && s.closed != "" && strings.Contains(string(got.Params), s.closed) {
+			kind, result = "error", `{"code":-32602,"message":"No target with given id found"}`
+		}
+		_, err = fmt.Fprintf(s.out, `{"id":%d,%q:%s}`+"\x00", got.ID, kind, result)
 		s.mu.Unlock()
 		if err != nil {
 			return
@@ -465,6 +471,31 @@ func TestLastTabWins(t *testing.T) {
 			t.Fatal("no new picture")
 		}
 	}
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
+// A tab can close while the view attaches to it. The later wish still counts.
+func TestLastTabAfterFailure(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.mu.Lock()
+	r.closed = `"targetId":"B"`
+	r.mu.Unlock()
+	r.ask(t, `{"tab":"B"}`+"\n"+`{"tab":"A"}`)
+	r.wait(t, "X Page.startScreencast")
+	if attached := r.commands("Target.attachToTarget"); !strings.Contains(attached[len(attached)-1], `"A"`) {
+		t.Fatalf("attached with %q", attached)
+	}
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
+// The view must also end while tabs still change.
+func TestEndDuringChanges(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.ask(t, `{"tab":"B"}`+"\n"+`{"tab":"A"}`+"\n"+`{"tab":"B"}`)
 	_ = r.conn.Close()
 	r.finish(t)
 }
