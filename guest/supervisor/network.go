@@ -182,7 +182,7 @@ type upload struct {
 
 func (u *upload) Read(p []byte) (int, error) {
 	n, err := u.ReadCloser.Read(p)
-	if err != nil {
+	if errors.Is(err, io.EOF) {
 		u.ended.Store(true)
 	}
 	return n, err
@@ -191,11 +191,23 @@ func (u *upload) Read(p []byte) (int, error) {
 // announceClose tells Chrome that the server will close the connection. In full
 // duplex it does so without notice when an answer leaves an upload unread, and a
 // request sent at that moment is lost.
-func announceClose(r *http.Response) error {
-	if body, ok := r.Request.Body.(*upload); ok && !body.ended.Load() {
-		r.Header.Set("Connection", "close")
+func announceClose(r *http.Request, answer http.Header) {
+	if body, ok := r.Body.(*upload); ok && !body.ended.Load() {
+		answer.Set("Connection", "close")
+	}
+}
+
+func passOn(r *http.Response) error {
+	// This answer needs its own Connection header.
+	if r.StatusCode != http.StatusSwitchingProtocols {
+		announceClose(r.Request, r.Header)
 	}
 	return nil
+}
+
+func reportFailure(w http.ResponseWriter, r *http.Request, _ error) {
+	announceClose(r, w.Header())
+	w.WriteHeader(http.StatusBadGateway)
 }
 
 // network is the HTTP proxy between Chrome and the runtime. The runtime
@@ -212,7 +224,8 @@ func newNetwork(address string, client *http.Client) *network {
 	n.vault = &httputil.ReverseProxy{
 		Rewrite:        func(r *httputil.ProxyRequest) {},
 		Transport:      client.Transport,
-		ModifyResponse: announceClose,
+		ModifyResponse: passOn,
+		ErrorHandler:   reportFailure,
 		ErrorLog:       silent,
 	}
 	n.forward = &httputil.ReverseProxy{
@@ -239,7 +252,8 @@ func newNetwork(address string, client *http.Client) *network {
 			},
 		},
 		FlushInterval:  -1,
-		ModifyResponse: announceClose,
+		ModifyResponse: passOn,
+		ErrorHandler:   reportFailure,
 		ErrorLog:       silent,
 	}
 	return n
