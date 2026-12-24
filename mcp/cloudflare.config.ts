@@ -1,6 +1,9 @@
 import { bindings, defineConfig } from "cf/config";
 import * as entrypoint from "./index.mjs" with { type: "cf-worker" };
 
+// The production release supplies both public hosts. Other builds declare none.
+const { MCP_HOST: tools, FILES_HOST: files } = process.env;
+
 export default defineConfig({
   worker: {
     name: "lustret-mcp",
@@ -8,6 +11,7 @@ export default defineConfig({
     compatibilityDate: "2026-12-17",
     workersDev: false,
     previewUrls: false,
+    ...(tools && files ? { domains: [tools, files] } : {}),
     // Logs would record the links to files, which need no login.
     observability: { enabled: false },
     env: {

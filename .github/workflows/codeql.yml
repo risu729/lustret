@@ -1,9 +1,8 @@
 name: CodeQL
+# CI calls this on main before a deployment.
 'on':
   pull_request: {}
-  push:
-    branches:
-      - main
+  workflow_call: {}
   schedule:
     - cron: '31 4 * * 2'
 # A newer PR push cancels the older analysis; every main push and scheduled run

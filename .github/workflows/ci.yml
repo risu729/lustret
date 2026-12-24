@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      image: ${{ steps.image.outputs.required }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -53,3 +55,86 @@ jobs:
           test "${status}" = current
           # Reuses the layers of the build above.
           mise run check:runtime
+  security:
+    name: Security
+    # The CodeQL gate before a production deployment.
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.ref_protected
+      && github.event_name != 'pull_request' }}
+    permissions:
+      contents: read
+      security-events: write  # Publish CodeQL results.
+    uses: $/.github/workflows/codeql.yml
+  deploy:
+    name: Deploy Workers
+    # Only changes to the Workers or the image deploy, or a run by hand. Each
+    # release stores another image and ends the tasks that are open.
+    needs:
+      - checks
+      - security
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.ref_protected
+      && github.event_name != 'pull_request'
+      && needs.checks.outputs.image != 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    environment: production
+    steps:
+      - name: Checkout the checked commit
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install locked tools
+        uses: jdx/mise-action@v5.6.2
+        with:
+          version: 2026.12.14
+          cache: false
+      # Install the locked dependencies before any step that holds the token.
+      - name: Install locked dependencies
+        shell: bash
+        run: mise deps
+      # The builds declare the public hosts. One without them would skip them.
+      - name: Build the production Workers and the image
+        env:
+          MCP_HOST: ${{ secrets.MCP_HOST }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
+        shell: bash
+        run: |-
+          : "${MCP_HOST:?Missing the host of the tools}"
+          : "${FILES_HOST:?Missing the host of the file links}"
+          mise run build
+      - name: Leave a newer change to its own run
+        id: newer
+        shell: bash
+        run: |-
+          git fetch --no-tags --depth 1 origin main
+          main="$(git rev-parse FETCH_HEAD)"
+          bash .github/scripts/image-scope.sh "${main}" >> "${GITHUB_OUTPUT}"
+      # The public Worker calls the private one. Release the private one first.
+      - name: Deploy the private Worker and its image
+        if: ${{ steps.newer.outputs.required == 'false' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
+          BLOCKED_HOSTS: ${{ secrets.BLOCKED_HOSTS }}
+        shell: bash
+        run: mise exec -- node .github/scripts/deploy.mjs runtime
+      - name: Deploy the public Worker and its hosts
+        if: ${{ steps.newer.outputs.required == 'false' }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          MCP_HOST: ${{ secrets.MCP_HOST }}
+          FILES_HOST: ${{ secrets.FILES_HOST }}
+          ACCESS_ISSUER: ${{ secrets.ACCESS_ISSUER }}
+          ACCESS_AUDIENCE: ${{ secrets.ACCESS_AUDIENCE }}
+          OWNER_SUBJECT: ${{ secrets.OWNER_SUBJECT }}
+        shell: bash
+        run: mise exec -- node .github/scripts/deploy.mjs mcp
