@@ -259,11 +259,11 @@ major versions. Limit the zero-day release age exception to this dependency.
 Automatic adoption requires enforced CI on the exact PR. The owner accepted
 automatic updates and a new signing key for each release on 2026-12-23. The
 [Renovate configuration](../../.github/renovate.json) reads the pin from
-`managed/pateat.lock` and merges updates after CI. The rule stays inactive while
-that file is absent. After the first managed release, add the file in a Lustret
-PR together with a required CI step that fetches the pinned release and runs the
-[verifier](../../managed/README.md). Never add the file without that step. A
-change to the source or permissions requires separate review. Check the tested
+[`managed/pateat.lock`](../../managed/pateat.lock) and merges updates after CI.
+The required CI check [downloads the pinned release](../../managed/fetch.mjs)
+and runs the [verifier](../../managed/README.md). Never keep the file without
+that step. The deployed Lustret does not use the release yet. A change to the
+source or permissions requires separate review. Check the tested
 commit, publisher, tag, actual asset bytes, signature, signed ID, version,
 permissions and compatibility. A valid signature from a new key alone cannot
 identify the publisher. The
