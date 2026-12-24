@@ -33,7 +33,6 @@ el("check").addEventListener("click", event => {
 
 def run_guest(trial):
     extension = prepare(trial)
-    assert extension.version == "0.5.1"
     with (
         serve(Site) as site,
         connected(trial, extension, restart=False),

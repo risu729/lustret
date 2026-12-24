@@ -336,7 +336,7 @@ dependency modules. These measurements cover the standalone component.
 
 The original build and verification code uses the [MIT License](../LICENSE).
 The browse CLI, relay and extension use the
-[upstream MIT License](https://github.com/anomalyco/browse/blob/v0.5.1/LICENSE).
+[upstream MIT License](https://github.com/anomalyco/browse/blob/v0.5.2/LICENSE).
 The image carries the archive's notice in `/usr/share/doc/browse/LICENSE`.
 Google Chrome remains subject to
 [Google's terms](https://www.google.com/chrome/terms/).
