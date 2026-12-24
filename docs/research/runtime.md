@@ -245,12 +245,16 @@ therefore cannot close a tab or wait for a person. Popups and tabs stay open
 until the browser stops.
 
 With browse 0.5.2 `page.close()`, `context.pages()` and `context.newPage()` work
-inside `execute`. `handoff()` no longer fails but waits for a person, whom
-nothing can bring there yet. The script then runs until a cancel or the task's
-limit of ten minutes. The session trial also checks that a page sees itself as
-visible and gets animation frames, also behind two other tabs, that it can be
-clicked there, and that its tab is busy only while the script runs. It passed
-with 0.5.2. With 0.5.1 it failed at the page behind.
+inside `execute`. `context.pages()` lists only the tabs that the script used and
+their popups. `handoff()` no longer fails but waits for a person, whom nothing
+can bring there yet. It gives up after its own limit, ten minutes unless the
+script names another, and a task stops its script after ten minutes as well.
+
+The session trial also checks that a page sees itself as visible and gets
+animation frames, also behind two other tabs, and that it can be clicked there.
+A tab is busy during a script and idle after its cancel, also when the script
+closed its first tab and went on in another. The trial passed with 0.5.2. With
+0.5.1 it already failed when the only tab waited for an animation frame.
 
 Killing the client or sending `notifications/cancelled` both stopped a running
 script. Browse sent no reply to the cancelled request. Its `tabs` tool then no

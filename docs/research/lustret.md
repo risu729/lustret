@@ -319,7 +319,7 @@ receive capabilities from the platform. Keep the same restrictions on
 every future command and on restored guests.
 
 The
-[browse tool selector](https://github.com/anomalyco/browse/blob/v0.5.1/README.md#tools)
+[browse tool selector](https://github.com/anomalyco/browse/blob/v0.5.2/README.md#tools)
 limits advertised tools. Inspect what scripts can actually reach, including the
 [debugger's child targets](https://developer.chrome.com/docs/extensions/reference/api/debugger),
 network events, console, recording, temporary files and page scripts. Exercise
@@ -328,7 +328,7 @@ pipes. A regular expression over script text cannot enforce isolation. Do not
 expose raw CDP, a shell, unrestricted files, privileged tabs, relay
 configuration or other extensions. Ordinary pages can still observe typed values
 and make authenticated requests. Review
-[browse's security assumptions](https://github.com/anomalyco/browse/blob/v0.5.1/README.md#security).
+[browse's security assumptions](https://github.com/anomalyco/browse/blob/v0.5.2/README.md#security).
 
 Choose one lease authority per owner and logical profile. Keep routing,
 image and caller out of the lock key. Separate temporary and named profiles.

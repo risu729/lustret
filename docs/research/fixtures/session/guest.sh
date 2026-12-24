@@ -9,6 +9,10 @@ read -r _ deb </trial/guest/chrome.lock
 mkdir -p /work/input /work/out
 cp -R /checked/extension /work/input/
 version="${release%% *}"
+if ! grep -q "\"version\": *\"${version#v}\"" /checked/extension/manifest.json; then
+	echo "Use the browse release of guest/browse.lock, ${version}" >&2
+	exit 1
+fi
 printf '%s\n' "${version#v}" >/work/input/version
 (cd /work && bash /trial/guest/pack.sh /work/input)
 install -m 0555 /checked/browse /opt/lustret/browse

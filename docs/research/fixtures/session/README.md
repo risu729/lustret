@@ -9,7 +9,8 @@ The clock and the Container API are [simulated](stand-in.mjs), including the
 mount of the task's files. The mount is an empty file system that is always
 there, so the trial checks only the order of the calls.
 
-Follow the [input setup](../delivery/README.md#prepare-the-inputs). Use an
+Follow the [input setup](../delivery/README.md#prepare-the-inputs), but with the
+browse release that [browse.lock](../../../../guest/browse.lock) names. Use an
 unprivileged user on Linux amd64 with nested user namespaces, bubblewrap,
 OpenSSL and Chrome's shared libraries, the repository's Go and Node versions
 and its installed packages.
@@ -32,6 +33,8 @@ per script and `PASS` at the end.
 3. Cancel a script that sends requests. The outcome is unknown and no further
    request may arrive. Browse must report the tab as busy before the cancel and
    as idle after it. The next script uses the same tab.
+   Then do the same with a script that closed its first tab and went on in
+   another one.
 4. Pass three minutes without use. No process may remain and the copy must not
    contain the relay's token. An old tab handle is refused. The next script
    finds the page's marker in the restored profile, after a new pairing. The new

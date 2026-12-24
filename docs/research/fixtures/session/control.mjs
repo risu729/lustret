@@ -115,8 +115,8 @@ assert.match((await execute(front, tab)).result.text, /^visible,true/u);
 const thrown = await execute(`throw new Error("synthetic")`, tab);
 assert.deepEqual([thrown.operation.failed, thrown.tabs.length], [true, 1]);
 
-const last = next;
-const running = execute(
+let last = next;
+let running = execute(
   `for (let i = 0; i < 400; i++) { await page.evaluate((n) => fetch("/tick/" + n), i);
    await page.waitForTimeout(100) }`,
   tab,
@@ -128,16 +128,36 @@ const busy = async () => {
 };
 assert.deepEqual(await busy(), [true]);
 const from = performance.now();
-const cancelled = await task.call("cancel", { operation: last });
+let cancelled = await task.call("cancel", { operation: last });
 console.log(JSON.stringify({ cancelMs: Math.round(performance.now() - from) }));
 assert.equal(cancelled.operation.phase, "unknown");
 assert.equal((await running).result, null);
 assert.deepEqual(await busy(), [false]);
-const ticks = requests.length;
+let ticks = requests.length;
 await sleep(1000);
 assert(ticks > 5 && requests.length === ticks, "The script went on after the cancel");
 next = cancelled.next;
 assert.equal((await execute("return 1 + 1", tab)).operation.phase, "completed");
+
+// A script may use more tabs and close the one it started in.
+const more = await execute(`const other = await context.newPage(); await context.newPage();
+  await other.goto("${origin}/"); await page.close(); return "done"`);
+assert.match(more.result.text, /^done/u);
+last = next;
+running = execute(`const other = await context.newPage(); await other.goto("${origin}/");
+  await page.close();
+  for (let i = 0; i < 400; i++) { await other.evaluate((n) => fetch("/tick/" + n), i);
+    await other.waitForTimeout(100) }`);
+await sleep(2500);
+assert.equal((await busy()).filter(Boolean).length, 1);
+cancelled = await task.call("cancel", { operation: last });
+assert.equal(cancelled.operation.phase, "unknown");
+assert.equal((await running).result, null);
+const earlier = ticks;
+ticks = requests.length;
+await sleep(1000);
+assert(ticks > earlier + 5 && requests.length === ticks, "The script went on in another tab");
+({ next } = cancelled);
 
 at += 3 * minute;
 await task.alarm();

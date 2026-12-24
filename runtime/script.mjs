@@ -107,12 +107,12 @@ async function listTabs(client) {
 
 function render({ content, isError = false, oversized: cut = false }) {
   check(Array.isArray(content) && typeof isError === "boolean");
-  // Browse starts with its own number for the tab. The task has other handles.
+  // Browse starts with its own numbers for the tabs. The task has other handles.
   const text = content
     .filter(({ type }) => type === "text")
     .map((part) => part.text)
     .join("\n")
-    .replace(/^tab: \d+\n\n/u, "");
+    .replace(/^tab: \d+(?: \(also used: [\d, ]+\))?\n\n/u, "");
   check(!isError || !relayLost.test(text));
   const all = content.filter(({ type }) => type === "image");
   const screenshots = all
@@ -134,13 +134,14 @@ const later = (ms) =>
     setTimeout(resolve, ms);
   });
 
-// Browse stops the script and then no longer marks the tab as busy. Keep
-// asking. The task has its own limit for this.
-async function idleTabs(client, tab) {
+// Browse stops the script and then no longer marks its tabs as busy. The script
+// may have closed its first tab and gone on in another. Keep asking. The task
+// has its own limit for this.
+async function idleTabs(client) {
   const tabs = await listTabs(client);
-  if (!tabs.find(({ id }) => id === tab)?.busy) return tabs;
+  if (!tabs.some(({ busy }) => busy)) return tabs;
   await later(pollInterval);
-  return idleTabs(client, tab);
+  return idleTabs(client);
 }
 
 async function withClient({ container, lease }, action) {
@@ -172,7 +173,7 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     stop.removeEventListener("abort", request);
     if (result) return { ...render(result), tabs: await listTabs(client) };
     await client.cancel(running.id);
-    return { stopped: true, tabs: await idleTabs(client, target) };
+    return { stopped: true, tabs: await idleTabs(client) };
   });
 }
 
