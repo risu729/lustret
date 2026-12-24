@@ -224,9 +224,11 @@ not stored.
   and may go on for 90 seconds after a `cancel`. All limits here are proposals
   to bound the cost.
 - One [browse client](../../runtime/script.mjs) runs per script. A script
-  without a tab gets a new one. `personNeeded` stays false until managed Pateat
-  can report it. A script cannot get an answer from
-  [`handoff()`](runtime.md#running-a-whole-task).
+  without a tab gets a new one. A script that calls
+  [`handoff()`](runtime.md#running-a-whole-task) ends there within about a
+  second, and `personNeeded` is true. The reply has its message but no console
+  output. Nothing else sets it until managed Pateat
+  can report it.
 
 The [click timeouts](runtime.md#clicks-that-never-ended) seen with `execute`
 disappeared without paced input. Always include a short text result. Recheck the

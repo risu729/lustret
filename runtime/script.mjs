@@ -17,6 +17,7 @@ const relayLost = /^execute failed: the browse relay at /u;
 // The task stops a script earlier. Without this browse stops it after a minute.
 const scriptLimit = 15 * 60 * 1000;
 const pollInterval = 250;
+const handoffInterval = 1000;
 
 const ignore = () => {};
 
@@ -96,10 +97,15 @@ function connect(guest) {
   };
 }
 
-async function listTabs(client) {
+async function readTabs(client) {
   const { structuredContent, isError } = await client.call("tabs", { action: "list" }).result;
   check(!isError && Array.isArray(structuredContent?.tabs));
-  return structuredContent.tabs.map(({ tab, title, busy }) => {
+  return structuredContent.tabs;
+}
+
+async function listTabs(client) {
+  const tabs = await readTabs(client);
+  return tabs.map(({ tab, title, busy }) => {
     check(Number.isSafeInteger(tab) && typeof title === "string" && typeof busy === "boolean");
     return { id: tab, title, busy };
   });
@@ -121,7 +127,8 @@ function render({ content, isError = false, oversized: cut = false }) {
     .map(({ data, mimeType }) => ({ data, mimeType }));
   return {
     failed: isError,
-    // Only managed Pateat can tell, and it is not connected yet.
+    // A script that asks for a person does not get here. Managed Pateat can tell
+    // too, but it is not connected yet.
     personNeeded: false,
     text: text.slice(0, textLimit).toWellFormed(),
     truncated: cut || text.length > textLimit || screenshots.length < all.length,
@@ -153,6 +160,27 @@ async function idleTabs(client) {
   return idleTabs(client);
 }
 
+// A script that calls handoff() or demonstrate() would wait ten minutes for a
+// person, who cannot come while it runs. Resolves to its message, or never. An
+// earlier script can have left a request that nobody waits for.
+const requestOf = (tab) => tab?.handoff?.startedAt;
+async function askedForPerson(client, earlier, ended) {
+  await later(handoffInterval);
+  if (ended.aborted) return new Promise(ignore);
+  const tabs = await readTabs(client).catch(() => []);
+  const asking = tabs.find((tab) => requestOf(tab) && !earlier.has(requestOf(tab)));
+  return asking ? String(asking.handoff.message) : askedForPerson(client, earlier, ended);
+}
+const askedOutcome = (message) => ({
+  failed: false,
+  personNeeded: true,
+  text: `The script asked for a person and was stopped there: ${message}`
+    .slice(0, textLimit)
+    .toWellFormed(),
+  truncated: false,
+  screenshots: [],
+});
+
 async function withClient({ container, lease }, action) {
   const guest = await openBrowse(container, lease);
   const client = connect(guest);
@@ -172,17 +200,25 @@ export async function runScript({ container, lease, input: { script, tab }, stop
   return withClient({ container, lease }, async (client) => {
     // Without a tab the first page.goto would open one in the background.
     const target = tab ?? (await openTab(client));
-    // Nothing was sent to a site yet.
+    const earlier = new Set((await readTabs(client)).map(requestOf));
+    // Nothing was sent to a site yet. Await nothing from here to the listener.
     if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
     const running = client.call("execute", { tab: target, code: script, timeoutMs: scriptLimit });
     const stopped = Promise.withResolvers();
     const request = () => stopped.resolve(null);
     stop.addEventListener("abort", request, { once: true });
-    const result = await Promise.race([running.result, stopped.promise]);
-    stop.removeEventListener("abort", request);
-    if (result) return { ...render(result), tabs: await listTabs(client) };
+    const ended = new AbortController();
+    const asked = askedForPerson(client, earlier, ended.signal).then((message) => ({
+      asked: message,
+    }));
+    const result = await Promise.race([running.result, stopped.promise, asked]).finally(() => {
+      stop.removeEventListener("abort", request);
+      ended.abort();
+    });
+    if (result && !("asked" in result)) return { ...render(result), tabs: await listTabs(client) };
     await client.cancel(running.id);
-    return { stopped: true, tabs: await idleTabs(client) };
+    const tabs = await idleTabs(client);
+    return result ? { ...askedOutcome(result.asked), tabs } : { stopped: true, tabs };
   });
 }
 

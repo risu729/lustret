@@ -12,13 +12,13 @@ const tab = (id, busy = false) => ({
 });
 
 // Only browse is synthetic. answer gets each tool call and returns its result,
-// or undefined for no answer. raw replaces the encoding of the replies.
+// or undefined for no answer. raw replaces the encoding of the script's reply.
 function setup(answer, { raw = (line) => [line] } = {}) {
   const calls = [];
   const exit = Promise.withResolvers();
   let output;
-  const print = (message) => {
-    for (const part of raw(JSON.stringify(message) + "\n"))
+  const print = (message, encode) => {
+    for (const part of encode(JSON.stringify(message) + "\n"))
       output.enqueue(new TextEncoder().encode(part));
   };
   const container = {
@@ -41,7 +41,10 @@ function setup(answer, { raw = (line) => [line] } = {}) {
             calls.push(call);
             const result = answer(...call);
             if (result)
-              print({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } });
+              print(
+                { jsonrpc: "2.0", id, result: { resultType: "complete", ...result } },
+                params.name === "execute" ? raw : (line) => [line],
+              );
           },
           close() {
             calls.push(["closed"]);
@@ -85,6 +88,7 @@ test("one client sends one script and lists the tabs", async () => {
   });
   assert.deepEqual(fixture.calls, [
     ["tabs", { action: "new", keepVisible: true, keepOpen: true }],
+    ["tabs", { action: "list" }],
     ["execute", { tab: 7, code: "return 1", timeoutMs: 900_000 }],
     ["tabs", { action: "list" }],
     ["closed"],
@@ -97,7 +101,7 @@ test("an open tab is used again and an error is an ordinary outcome", async () =
   assert.deepEqual([outcome.failed, outcome.text], [true, "Tab 9 is gone"]);
   assert.deepEqual(
     fixture.calls.map(([name]) => name),
-    ["execute", "tabs", "closed"],
+    ["tabs", "execute", "tabs", "closed"],
   );
 });
 
@@ -143,15 +147,15 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
     if (name === "network" || name === "recording") return { content: [], isError: args.tab === 8 };
     if (name !== "tabs") return running(name, args);
     polls += 1;
-    return { content: [], structuredContent: { tabs: [tab(7, polls < 2), tab(8, polls < 3)] } };
+    return { content: [], structuredContent: { tabs: [tab(7, polls < 3), tab(8, polls < 4)] } };
   });
   const ended = fixture.run({ script: "1", tab: 7 });
   setTimeout(() => fixture.stop.abort(), 10);
   const { stopped, tabs } = await ended;
-  assert.deepEqual([stopped, tabs[0].busy, polls], [true, false, 3]);
-  assert.deepEqual(fixture.calls[1], [
+  assert.deepEqual([stopped, tabs[0].busy, polls], [true, false, 4]);
+  assert.deepEqual(fixture.calls[2], [
     "notifications/cancelled",
-    { ...fixture.calls[1][1], requestId: 1 },
+    { ...fixture.calls[2][1], requestId: 2 },
   ]);
   // A capture would keep its tab busy after the script.
   assert.deepEqual(
@@ -163,10 +167,49 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
   );
 });
 
+const request = (message, id) => ({
+  ...tab(id),
+  handoff: { message, startedAt: `2026-12-24T00:0${id}:00.000Z` },
+});
+
+test("a script that asks for a person ends there", async () => {
+  // An earlier script left this one behind.
+  const old = request("Earlier", 1);
+  let polls = 0;
+  let cancelled = false;
+  const fixture = setup((name, args) => {
+    if (name === "notifications/cancelled") cancelled = args.requestId === 2;
+    if (name !== "tabs") return undefined;
+    polls += 1;
+    // A failed list says nothing about the script.
+    if (polls === 2) return { content: [], isError: true };
+    const asking = { ...request("Solve the CAPTCHA", 7), busy: !cancelled };
+    return { content: [], structuredContent: { tabs: polls < 4 ? [old] : [old, asking] } };
+  });
+  assert.deepEqual(await fixture.run({ script: "1", tab: 7 }), {
+    failed: false,
+    personNeeded: true,
+    text: "The script asked for a person and was stopped there: Solve the CAPTCHA",
+    truncated: false,
+    screenshots: [],
+    tabs: [1, 7].map((id) => ({ id, title: "Synthetic", busy: false })),
+  });
+  assert.equal(polls, 5);
+});
+
 test("a stop before the script sends nothing", async () => {
   const fixture = setup(browse(assert.fail));
   fixture.stop.abort();
   assert.equal((await fixture.run({ script: "1", tab: null })).stopped, true);
+});
+
+test("a stop while the tabs are read sends nothing", async () => {
+  const list = browse(assert.fail);
+  const fixture = setup((...call) => {
+    fixture.stop.abort();
+    return list(...call);
+  });
+  assert.equal((await fixture.run({ script: "1", tab: 7 })).stopped, true);
 });
 
 for (const [what, answer, options] of [

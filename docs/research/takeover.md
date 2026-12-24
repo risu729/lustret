@@ -74,7 +74,8 @@ input from a person's.
 
 `handoff()` of browse 0.5.2 does not solve this. It keeps a script waiting while
 its own extension shows a card in a visible browser. Nobody sees that card in
-the guest, and the script ends after ten minutes.
+the guest, so the runtime ends such a script within about a second and sets
+`personNeeded`. A takeover can start from there.
 
 ## What the owner types stays with the agent
 
