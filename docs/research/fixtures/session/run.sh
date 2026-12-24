@@ -14,10 +14,13 @@ browse=$(realpath -e -- "$2")
 [[ -x "${chrome}/chrome" && -d "${chrome}/extensions" ]]
 [[ -x "${browse}/browse" && -f "${browse}/extension/manifest.json" ]]
 goroot=$(GOTOOLCHAIN=local go env GOROOT)
+# Verified against go.sum here, because the sandbox has no network.
+GOTOOLCHAIN=local go -C "${root}/guest/supervisor" mod download
+modules=$(go env GOMODCACHE)
 node=$(node -p 'process.execPath')
 network=$(readlink /proc/self/ns/net)
 files=()
-for name in browser-run browsers container guest operations refusal script session site temporary-task test-storage unnamed; do
+for name in browser-run browsers container guest mount operations refusal script session site storage temporary-task test-storage unnamed; do
 	files+=(--ro-bind "${root}/runtime/${name}.mjs" "/trial/${name}.mjs")
 done
 exec timeout -k 8s 240s bwrap \
@@ -25,11 +28,11 @@ exec timeout -k 8s 240s bwrap \
 	--clearenv --new-session --die-with-parent --proc /proc --dev /dev \
 	--ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
 	--ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
-	--ro-bind "${chrome}" /opt/google/chrome --ro-bind "${goroot}" /opt/go --ro-bind "${node}" /opt/node \
+	--ro-bind "${chrome}" /opt/google/chrome --ro-bind "${goroot}" /opt/go --ro-bind "${modules}" /opt/modules --ro-bind "${node}" /opt/node \
 	--ro-bind "${browse}" /checked \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
-	--tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
-	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules --ro-bind "${here}/control.mjs" /trial/control.mjs \
+	--tmpfs /files --tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
+	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules --ro-bind "${here}/control.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
 	--ro-bind "${here}/guest.sh" /trial/guest.sh --ro-bind "${root}/guest" /trial/guest --remount-ro /trial \
 	--chdir /work --setenv HOME /work --setenv PATH /opt/go/bin:/usr/bin:/bin \
 	--setenv LANG C.UTF-8 --setenv TRIAL_PARENT_NETWORK "${network}" \
