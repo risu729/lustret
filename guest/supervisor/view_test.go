@@ -47,6 +47,8 @@ type screen struct {
 	earlier string
 	// Commands for a page get no reply.
 	silent bool
+	// Chrome fails to attach to this tab.
+	closed string
 }
 
 func (s *screen) event(session, method, params string) {
@@ -100,7 +102,11 @@ func (s *screen) serve() {
 			s.event("", "Target.detachedFromTarget", `{"sessionId":"X"}`)
 		}
 		s.mu.Lock()
-		_, err = fmt.Fprintf(s.out, `{"id":%d,"result":%s}`+"\x00", got.ID, result)
+		kind := "result"
+		if got.Method == "Target.attachToTarget" && s.closed != "" && strings.Contains(string(got.Params), s.closed) {
+			kind, result = "error", `{"code":-32602,"message":"No target with given id found"}`
+		}
+		_, err = fmt.Fprintf(s.out, `{"id":%d,%q:%s}`+"\x00", got.ID, kind, result)
 		s.mu.Unlock()
 		if err != nil {
 			return
@@ -220,13 +226,24 @@ func (r *trial) finish(t *testing.T) {
 }
 
 const (
-	tabs   = `"tabs":[{"id":"A","title":"Shop","origin":"https://a.test"},{"id":"B","title":"Pay","origin":"https://b.test"}]`
-	noTab  = `{"list":{"tab":"",` + tabs + `}}`
-	inTabB = `{"list":{"tab":"B",` + tabs + `}}`
+	tabs  = `"tabs":[{"id":"A","title":"Shop","origin":"https://a.test"},{"id":"B","title":"Pay","origin":"https://b.test"}]`
+	noTab = `{"list":{"tab":"",` + tabs + `,"asked":0}}`
 
 	noDialog = `{"dialog":{"type":"","message":"","default":""}}`
 	internal = `{"targetId":"B","type":"page","title":"Settings","url":"chrome://settings/"}`
 )
+
+func inTab(id string, asked int) string {
+	return fmt.Sprintf(`{"list":{"tab":%q,%s,"asked":%d}}`, id, tabs, asked)
+}
+
+// enter asks for tab B and gets there.
+func (r *trial) enter(t *testing.T, asked int) {
+	t.Helper()
+	r.ask(t, `{"tab":"B"}`)
+	r.hear(t, inTab("", asked))
+	r.hear(t, inTab("B", asked))
+}
 
 func TestView(t *testing.T) {
 	r := begin(t)
@@ -234,8 +251,8 @@ func TestView(t *testing.T) {
 	// Without a tab there is nothing to act on.
 	r.ask(t, `{"text":"lost"}`)
 	r.ask(t, `{"tab":"S"}`)
-	r.ask(t, `{"tab":"B"}`)
-	r.hear(t, inTabB)
+	r.hear(t, inTab("", 1))
+	r.enter(t, 2)
 	r.wait(t, "X Page.startScreencast")
 	r.frame("one")
 	r.hear(t, `{"frame":{"data":"one","width":800,"height":600}}`)
@@ -317,8 +334,7 @@ func TestViewEnds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := begin(t)
 			r.hear(t, noTab)
-			r.ask(t, `{"tab":"B"}`)
-			r.hear(t, inTabB)
+			r.enter(t, 1)
 			end(r)
 			r.finish(t)
 			if (r.next != nil) != (name == "order") {
@@ -328,9 +344,30 @@ func TestViewEnds(t *testing.T) {
 	}
 }
 
+// The owner decides by the origin where to type, so it must not wait for the
+// next list, which comes once a second.
+func TestViewOfNavigation(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.enter(t, 1)
+	start := time.Now()
+	for _, next := range []string{"https://one.test", "https://two.test", "https://three.test"} {
+		r.mu.Lock()
+		r.tabs = `[{"targetId":"B","type":"page","title":"Pay","url":"` + next + `/x"}]`
+		r.mu.Unlock()
+		r.event("X", "Page.frameNavigated", `{"frame":{"id":"B","url":"`+next+`/x"}}`)
+		r.hear(t, `{"list":{"tab":"B","tabs":[{"id":"B","title":"Pay","origin":"`+next+`"}],"asked":1}}`)
+	}
+	if spent := time.Since(start); spent > 1500*time.Millisecond {
+		t.Errorf("three navigations were shown after %s", spent)
+	}
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
 // The owner gets no page of the browser itself, however a tab came to it.
 func TestViewOfInternalPages(t *testing.T) {
-	const nothing = `{"list":{"tab":"","tabs":[]}}`
+	const nothing = `{"list":{"tab":"","tabs":[],"asked":1}}`
 	for name, change := range map[string]func(*trial){
 		"list": func(*trial) {},
 		"navigation": func(r *trial) {
@@ -341,8 +378,7 @@ func TestViewOfInternalPages(t *testing.T) {
 			r := begin(t)
 			r.earlier = "chrome://version/"
 			r.hear(t, noTab)
-			r.ask(t, `{"tab":"B"}`)
-			r.hear(t, inTabB)
+			r.enter(t, 1)
 			r.wait(t, "X Page.startScreencast")
 			r.ask(t, `{"go":"back"}`)
 			r.wait(t, "X Page.getNavigationHistory")
@@ -368,8 +404,7 @@ func TestViewOfInternalPages(t *testing.T) {
 func TestLeaveTab(t *testing.T) {
 	r := begin(t)
 	r.hear(t, noTab)
-	r.ask(t, `{"tab":"B"}`)
-	r.hear(t, inTabB)
+	r.enter(t, 1)
 	r.event("X", "Page.javascriptDialogOpening", `{"type":"alert","message":"Hi","defaultPrompt":""}`)
 	r.hear(t, `{"dialog":{"type":"alert","message":"Hi","default":""}}`)
 	r.ask(t, `{"mouse":{"type":"down","x":1,"y":2}}`)
@@ -386,8 +421,7 @@ func TestLeaveTab(t *testing.T) {
 func TestBacklog(t *testing.T) {
 	r := begin(t)
 	r.hear(t, noTab)
-	r.ask(t, `{"tab":"B"}`)
-	r.hear(t, inTabB)
+	r.enter(t, 1)
 	r.wait(t, "X Page.startScreencast")
 	r.mu.Lock()
 	r.silent = true
@@ -402,10 +436,66 @@ func TestBacklog(t *testing.T) {
 	r.silent = false
 	r.mu.Unlock()
 	r.ask(t, `{"tab":"A"}`)
-	r.hear(t, `{"list":{"tab":"",`+tabs+`}}`)
-	r.hear(t, `{"list":{"tab":"A",`+tabs+`}}`)
+	r.hear(t, inTab("", 2))
+	r.hear(t, inTab("A", 2))
 	r.ask(t, `{"text":"x"}`)
 	r.wait(t, "X Input.insertText")
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
+// The page counts its wishes, so that it knows which tab its input reaches.
+func TestLastTabWins(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.ask(t, `{"tab":"B"}`+"\n"+`{"tab":"A"}`+"\n"+`{"tab":"B"}`+"\n"+`{"tab":"A"}`)
+	var last struct {
+		List struct {
+			Tab   string
+			Asked int
+		}
+	}
+	for last.List.Tab == "" || last.List.Asked < 4 {
+		if r.conn.SetReadDeadline(time.Now().Add(3*time.Second)) != nil || r.lines.Decode(&last) != nil {
+			t.Fatal("no list covers the last wish")
+		}
+	}
+	if last.List.Tab != "A" {
+		t.Fatalf("shows %q instead of the last tab", last.List.Tab)
+	}
+	// The page has dropped its picture, also if nothing changes.
+	r.ask(t, `{"tab":"A"}`)
+	r.hear(t, inTab("A", 5))
+	for end := time.Now().Add(3 * time.Second); len(r.commands("X Page.startScreencast")) < 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no new picture")
+		}
+	}
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
+// A tab can close while the view attaches to it. The later wish still counts.
+func TestLastTabAfterFailure(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.mu.Lock()
+	r.closed = `"targetId":"B"`
+	r.mu.Unlock()
+	r.ask(t, `{"tab":"B"}`+"\n"+`{"tab":"A"}`)
+	r.wait(t, "X Page.startScreencast")
+	if attached := r.commands("Target.attachToTarget"); !strings.Contains(attached[len(attached)-1], `"A"`) {
+		t.Fatalf("attached with %q", attached)
+	}
+	_ = r.conn.Close()
+	r.finish(t)
+}
+
+// The view must also end while tabs still change.
+func TestEndDuringChanges(t *testing.T) {
+	r := begin(t)
+	r.hear(t, noTab)
+	r.ask(t, `{"tab":"B"}`+"\n"+`{"tab":"A"}`+"\n"+`{"tab":"B"}`)
 	_ = r.conn.Close()
 	r.finish(t)
 }
@@ -414,12 +504,10 @@ func TestBacklog(t *testing.T) {
 func TestViewOfClosedTab(t *testing.T) {
 	r := begin(t)
 	r.hear(t, noTab)
-	r.ask(t, `{"tab":"B"}`)
-	r.hear(t, inTabB)
+	r.enter(t, 1)
 	r.event("", "Target.detachedFromTarget", `{"sessionId":"X"}`)
-	r.hear(t, noTab)
-	r.ask(t, `{"tab":"B"}`)
-	r.hear(t, inTabB)
+	r.hear(t, inTab("", 1))
+	r.enter(t, 2)
 	close(r.gone)
 	r.finish(t)
 }

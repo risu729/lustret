@@ -23,7 +23,7 @@ const tools = {
   },
   execute: {
     description:
-      "Run JavaScript that drives the browser of a task. script is the body of an async function: return a value to get it, or a screenshot from await page.screenshot(). It has a Playwright-style page for the tab (goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector, evaluate). await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. console output is returned too. A download of the page appears in files once it is complete, and so does what the script saves below /files/out, such as page.screenshot({ path: '/files/out/a.png' }). If only a person can go on, for example at a CAPTCHA, call await handoff('what to do'). It ends the script there and sets personNeeded. Console output and results are lost then, so put what you need into the message. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. If personNeeded is true, stop and tell the user what the page asks for. A null result means that this call did not see the operation end. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
+      "Run JavaScript that drives the browser of a task. script is the body of an async function: return a value to get it, or a screenshot from await page.screenshot(). It has a Playwright-style page for the tab (goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector, evaluate). await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. console output is returned too. A download of the page appears in files once it is complete, and so does what the script saves below /files/out, such as page.screenshot({ path: '/files/out/a.png' }). If only a person can go on, for example at a CAPTCHA, call await handoff('what to do'). It ends the script there and sets personNeeded. Console output and results are lost then, so put what you need into the message. Pass the next operation ID exactly once and use the new one in the reply for the next call. Name an open tab or omit it for a new one. Sign-in is automatic, so never type a password or a code. If personNeeded is true, stop, tell the user what the page asks for and give them the link in takeover. There they can act in this browser themselves. Wait until they tell you to go on, then call status for the next operation ID and look at the page again, because its tabs and its state can have changed. Never ask the user for a password, a code or a card number. A null result means that this call did not see the operation end. keepOpenMinutes keeps the browser open that long without use, instead of three minutes.",
     annotations: { ...destroy, openWorldHint: true },
   },
   status: {
@@ -117,7 +117,10 @@ function render(name, reply) {
   };
 }
 
-async function answer(runtime, name, args) {
+// Where the owner can act in the browser of this task.
+const takeover = (host, task) => `https://${host}/task/${task}`;
+
+async function answer(runtime, host, name, args) {
   const late = Promise.withResolvers();
   const timer = setTimeout(late.resolve, replyLimitMs, null);
   try {
@@ -125,7 +128,11 @@ async function answer(runtime, name, args) {
     // The runtime can fail after the reply. Nobody is left to take it.
     call.catch(() => {});
     const reply = await Promise.race([call, late.promise]);
-    if (reply !== null) return render(name, parseReply(name, reply));
+    if (reply !== null) {
+      const checked = parseReply(name, reply);
+      if (checked.operation?.personNeeded) checked.takeover = takeover(host, args.task);
+      return render(name, checked);
+    }
   } catch {
     // The runtime may have acted before it failed. Say so.
   } finally {
@@ -138,24 +145,24 @@ async function answer(runtime, name, args) {
   );
 }
 
-function makeServer(runtime) {
+function makeServer(runtime, host) {
   const server = new McpServer(
     { name: "lustret", version: "1.0.0", title: "Lustret" },
     { instructions },
   );
   for (const [name, schema] of Object.entries(inputs))
     server.registerTool(name, { ...tools[name], inputSchema: inputSchema(schema) }, (args) =>
-      answer(runtime, name, args),
+      answer(runtime, host, name, args),
     );
   return server;
 }
 
-function respond(status, base) {
+function respond(status, base, allow = "POST") {
   const response = new Response(base?.body ?? null, { status, headers: base?.headers });
   response.headers.set("Cache-Control", "no-store");
   response.headers.set("X-Content-Type-Options", "nosniff");
   response.headers.set("Referrer-Policy", "no-referrer");
-  if (status === 405 && !base) response.headers.set("Allow", "POST");
+  if (status === 405 && !base) response.headers.set("Allow", allow);
   return response;
 }
 
@@ -187,7 +194,57 @@ async function serveFile(request, env) {
   }
 }
 
-export async function serve(request, env, resolveKeys) {
+const takeoverPath = /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(\/live)?$/u;
+
+// The page is the same for every task. Its script asks for the task.
+function pageFiles(host, { html, script, style }) {
+  const policy = [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src data:",
+    `connect-src wss://${host}`,
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  return {
+    page: [html, "text/html; charset=utf-8", policy],
+    "/task/page.js": [script, "text/javascript; charset=utf-8", policy],
+    "/task/page.css": [style, "text/css; charset=utf-8", policy],
+  };
+}
+
+// The page where the owner acts in the browser of a task, and its connection to
+// the runtime. The caller has checked the login, which ends at until.
+async function serveTakeover(request, env, page, until) {
+  const { pathname, origin } = new URL(request.url);
+  const [, task, live] = takeoverPath.exec(pathname) ?? [];
+  if (request.method !== "GET") return respond(405, null, "GET");
+  if (live) {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return respond(426);
+    // A browser sends the login with a WebSocket of any site.
+    if (request.headers.get("origin") !== origin) return respond(403);
+    const url = `https://runtime.internal/task/${task}?until=${until}`;
+    try {
+      return await env.RUNTIME.fetch(url, { headers: { Upgrade: "websocket" } });
+    } catch {
+      return respond(500);
+    }
+  }
+  const found = pageFiles(env.MCP_HOST, page)[task ? "page" : pathname];
+  if (!found) return respond(404);
+  const [body, type, policy] = found;
+  const headers = {
+    "Content-Type": type,
+    "Content-Security-Policy": policy,
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  };
+  return respond(200, new Response(body, { headers }));
+}
+
+export async function serve(request, env, { page, resolveKeys }) {
   const url = new URL(request.url);
   if (
     env.FILES_HOST &&
@@ -198,16 +255,18 @@ export async function serve(request, env, resolveKeys) {
   if (
     !env.MCP_HOST ||
     url.origin !== "https://" + env.MCP_HOST ||
-    url.pathname !== "/mcp" ||
-    url.search
+    (url.pathname !== "/mcp" && !url.pathname.startsWith("/task/")) ||
+    // A chat client can add something to the link that the owner opens.
+    (url.pathname === "/mcp" && url.search)
   )
     return respond(404);
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== url.origin) return respond(403);
-  const status = await authorize(request, env, resolveKeys);
+  const { status, until } = await authorize(request, env, resolveKeys);
   if (status !== 200) return respond(status);
+  if (url.pathname !== "/mcp") return serveTakeover(request, env, page, until);
   if (request.method !== "POST") return respond(405);
-  const handler = createMcpHandler(() => makeServer(env.RUNTIME), {
+  const handler = createMcpHandler(() => makeServer(env.RUNTIME, env.MCP_HOST), {
     logger: {},
     legacy: "reject",
     responseMode: "json",

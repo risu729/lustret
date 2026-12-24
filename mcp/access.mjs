@@ -21,9 +21,9 @@ export async function authorize(request, env, resolve = signingKeys) {
     typeof owner !== "string" ||
     !/^\S{1,256}$/u.test(owner)
   )
-    return 503;
+    return { status: 503 };
   const jwt = request.headers.get("cf-access-jwt-assertion");
-  if (!jwt || jwt.length > 16384) return 401;
+  if (!jwt || jwt.length > 16384) return { status: 401 };
   try {
     const { payload } = await jwtVerify(jwt, resolve(issuer), {
       issuer,
@@ -39,10 +39,10 @@ export async function authorize(request, env, resolve = signingKeys) {
       !Number.isSafeInteger(payload.exp) ||
       payload.exp <= payload.iat
     )
-      return 401;
-    if (payload.sub !== owner || payload.common_name) return 403;
-    return 200;
+      return { status: 401 };
+    if (payload.sub !== owner || payload.common_name) return { status: 403 };
+    return { status: 200, until: payload.exp * 1000 };
   } catch {
-    return 401;
+    return { status: 401 };
   }
 }
