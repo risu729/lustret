@@ -2,11 +2,14 @@ import { saveIdle } from "./browser-run.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
 import { mountable } from "./storage.mjs";
+import { takeover } from "./takeover.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 
 const minute = 60_000;
 // The owner chose three minutes without use. A call can ask for up to 30.
 const idleMinutes = 3;
+// The owner has to see the agent's message first, and to tell it afterwards.
+const personMinutes = 10;
 // The alarm checks these. A step that never ends would keep a paid browser
 // open.
 const startLimit = 2 * minute;
@@ -14,6 +17,8 @@ const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
 // How long a script may take to stop when asked.
 const stopLimit = minute / 2;
+// The supervisor may take a minute to close the owner's view.
+const viewStopLimit = 1.5 * minute;
 // A site reset cannot stop. The supervisor ends it within about 65 seconds.
 const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
@@ -64,6 +69,7 @@ async function limited(call, limit = callLimit) {
 // running. guest.accepts tells whether it can still use a saved copy of a named
 // profile. browser.report looks for files that were completed after a script.
 // browsers.usage asks another task how it uses its profile.
+// browser.view, browser.open and browser.quiet serve the owner's takeover.
 // files lists the complete files of the task and deletes them all. setAlarm
 // replaces the one alarm of the object, which calls alarm.
 export function session({
@@ -85,6 +91,12 @@ export function session({
     owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
     profile TEXT, held TEXT, used INTEGER NOT NULL, copy TEXT, clean INTEGER
   )`);
+  // What the last script that asked for a person said, and on which page. ended is 1 if the owner
+  // ended the task.
+  sql.exec(`CREATE TABLE IF NOT EXISTS takeover (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), message TEXT, address TEXT,
+    ended INTEGER NOT NULL
+  )`);
   const coordinator = temporaryTask(storage, clock);
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
@@ -104,6 +116,8 @@ export function session({
   function current() {
     const scope = read();
     if (!run) coordinator.restarted(scope);
+    // A named profile is still being saved then.
+    admitIf(!endedByOwner(), "no_task");
     return scope;
   }
   function schedule() {
@@ -182,9 +196,9 @@ export function session({
     const { id, stopping } = owned.operation;
     const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
-    function finish(state, result) {
+    function finish(state, result, idle = idleLimit) {
       owned.operation = null;
-      owned.idleAt = clock() + idleLimit;
+      owned.idleAt = clock() + idle;
       schedule();
       return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
     }
@@ -223,9 +237,12 @@ export function session({
     lease.throwIfAborted();
     label(outcome.tabs);
     if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
-    const { failed, personNeeded, text, truncated, screenshots } = outcome;
+    const { failed, personNeeded, message, address = null, text, truncated, screenshots } = outcome;
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
-    return finish(ended, { text, truncated, screenshots });
+    if (message !== undefined)
+      sql.exec("INSERT OR REPLACE INTO takeover VALUES (1, ?, ?, 0)", message, address);
+    const idle = personNeeded ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
+    return finish(ended, { text, truncated, screenshots }, idle);
   }
 
   async function own(owned, scope, admitted, send, idleLimit) {
@@ -240,11 +257,23 @@ export function session({
   // input is everything that decides what the operation does to a site. send
   // gets the browser, a signal to stop and the number of the chosen tab. limit is
   // how long it may go on after that signal.
-  async function admit({ operation, repeats = null, keepOpenMinutes, tab, input, send, limit }) {
+  // owner is the takeover, if the owner acts instead of a script.
+  async function admit({
+    operation,
+    repeats = null,
+    keepOpenMinutes,
+    tab,
+    input,
+    send,
+    limit,
+    owner = null,
+  }) {
     const digest = await sha256(JSON.stringify(input));
     const { reply, outcome } = await exclusive(async () => {
       const scope = current();
       admitIf(!run?.closing, "no_task");
+      // The agent still has the ID that the takeover used.
+      admitIf(!run?.operation?.owner || run.operation.id !== operation, "owner_in_control");
       // Everything else is a replay or a refusal and needs no browser.
       let snapshot = null;
       const wanted = coordinator.status(scope).next === operation;
@@ -298,6 +327,7 @@ export function session({
         startedAt: clock(),
         stoppedAt: null,
         stopLimit: limit,
+        owner,
       };
       const target = run.tabs.get(tab)?.id ?? null;
       const work = own(
@@ -415,6 +445,7 @@ export function session({
       coordinator.status(scope, operation);
       const running = run?.operation;
       admitIf(running?.id === operation, "not_running");
+      admitIf(!running.owner, "owner_in_control");
       requestStop(running);
       schedule();
       await running.work;
@@ -467,7 +498,105 @@ export function session({
     }
   }
 
+  // The owner ended the task, or did something in it and never came back. The
+  // agent must not go on in either case.
+  function endByOwner() {
+    sql.exec(
+      "INSERT INTO takeover VALUES (1, NULL, NULL, 1) ON CONFLICT (singleton) DO UPDATE SET ended = 1",
+    );
+    control()?.finish("ended");
+    waitUntil(tools.close_session().catch(ignore));
+  }
+  // Only while the last operation asks for a person.
+  function offered({ operation }) {
+    return !run?.closing && !run?.operation && operation?.personNeeded === true;
+  }
+  const endedByOwner = () =>
+    !cleaned && sql.exec("SELECT 1 FROM takeover WHERE ended = 1").toArray().length > 0;
+
+  function asked() {
+    const [row] = sql.exec("SELECT message, address FROM takeover").toArray();
+    return { message: row?.message ?? "", address: row?.address ?? null };
+  }
+
+  // What the owner's page shows before and after a takeover.
+  function describe() {
+    try {
+      if (control()) return { state: "held" };
+      if (!offered(coordinator.status(current()))) return { state: "over", reason: "unneeded" };
+      const running = Boolean(run) && run.savingAt === null;
+      return { state: "offered", ...asked(), running };
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      return { state: "over", reason: endedByOwner() ? "ended" : "no_task" };
+    }
+  }
+  // The takeover that a page can join. pending is one that still waits for its
+  // browser.
+  let pending = null;
+  function control() {
+    const owner = run?.operation?.owner ?? pending;
+    return owner?.over() ? null : owner;
+  }
+  async function take(connection) {
+    const owner = takeover({ clock, expired: endByOwner, address: asked().address });
+    pending = owner;
+    try {
+      owner.attach(connection);
+      const { next: operation } = coordinator.status(current());
+      admitIf(operation !== null, "saving");
+      await admit({
+        operation,
+        keepOpenMinutes: personMinutes,
+        // Two takeovers are never the same operation.
+        input: ["takeover", crypto.randomUUID()],
+        limit: viewStopLimit,
+        owner,
+        send(browser, stopping) {
+          pending = null;
+          return owner.run(browser, stopping);
+        },
+      });
+      // Closing the task before the browser was ready never reached the line above.
+      owner.finish("closed");
+    } catch (error) {
+      if (pending === owner) pending = null;
+      const state = describe();
+      if (state.state === "over") return owner.finish(state.reason);
+      const { reason: refused = "unavailable", holder } = error;
+      owner.say({
+        ...state,
+        refused,
+        ...(refused === "profile_in_use" && (await usageOf(holder))),
+      });
+    }
+  }
+
   return {
+    // One open page of the owner, whose connection can send a text and close.
+    // Opening it changes nothing in the task.
+    connect(connection) {
+      connection.send(JSON.stringify(describe()));
+      return {
+        acting: () => control()?.holds(connection) ?? false,
+        left: () => control()?.detach(connection),
+        hear(text) {
+          const owner = control();
+          if (text === '{"start":true}') {
+            if (owner) owner.attach(connection);
+            else {
+              const state = describe();
+              if (state.state === "offered") waitUntil(take(connection));
+              else connection.send(JSON.stringify(state));
+            }
+          } else if (!owner?.holds(connection)) return;
+          else if (text === '{"return":true}') owner.finish("returned");
+          else if (text === '{"end":true}') endByOwner();
+          else if (text === '{"open":true}') owner.open();
+          else owner.wish(text);
+        },
+      };
+    },
     // Whether this task runs an operation in its browser, leaves it idle or is
     // giving it back. An idle one begins its save at freeAt unless it is used
     // again. This changes nothing and waits for nothing.
@@ -496,7 +625,9 @@ export function session({
         return await tools[name](args);
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        const { reason, operation, holder } = error;
+        const { operation, holder } = error;
+        const reason =
+          error.reason === "no_task" && endedByOwner() ? "ended_by_owner" : error.reason;
         if (reason === "profile_in_use") return { refused: reason, ...(await usageOf(holder)) };
         return operation ? { refused: reason, operation } : { refused: reason };
       }
@@ -520,7 +651,11 @@ export function session({
       if (closing) waitUntil(closing);
       if (operation) {
         const age = now - operation.startedAt;
-        if (age >= operationLimit) requestStop(operation);
+        if (operation.owner) {
+          if (operation.owner.check(now)) operation.stoppedAt ??= now;
+          // The preparation was only slow.
+          else if (!operation.stopping.signal.aborted) operation.stoppedAt = null;
+        } else if (age >= operationLimit) requestStop(operation);
         // Each call is new pending work with its own time limit.
         waitUntil(operation.work);
         const { stoppedAt } = operation;

@@ -134,6 +134,75 @@ test("a reset of the shared object strands no profile", { timeout: 60_000 }, asy
   assert.equal(busy, false);
 });
 
+// A page of the owner, as the public Worker connects it.
+async function visit(server, task, until) {
+  const { webSocket } = await server.dispatchFetch(
+    `http://local/OWNER/task/${task}?until=${until}`,
+    { headers: { Upgrade: "websocket" } },
+  );
+  const got = [];
+  const waiting = [];
+  webSocket.addEventListener("message", ({ data }) => {
+    got.push(JSON.parse(data));
+    waiting.shift()?.();
+  });
+  const closed = new Promise((resolve) => {
+    webSocket.addEventListener("close", ({ reason }) => resolve(reason));
+  });
+  webSocket.accept();
+  async function next() {
+    if (got.length === 0)
+      await new Promise((resolve) => {
+        waiting.push(resolve);
+      });
+    return got.shift();
+  }
+  return { next, closed, say: (message) => webSocket.send(JSON.stringify(message)) };
+}
+
+test("the owner acts in a task over one connection", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const { task, next } = await call(server, "open_session", { profile: "shop" });
+  const asked = await call(server, "execute", { task, operation: next, script: "ask" });
+  assert.equal(asked.operation.personNeeded, true);
+  const page = await visit(server, task, Date.now() + 60_000);
+  assert.deepEqual(await page.next(), {
+    state: "offered",
+    message: "Solve it",
+    address: null,
+    running: true,
+  });
+  page.say({ start: true });
+  assert.deepEqual(await page.next(), { state: "starting" });
+  assert.deepEqual(await page.next(), { state: "active", address: null, typed: false });
+  assert.deepEqual(await call(server, "execute", { task, operation: asked.next, script: "1" }), {
+    refused: "owner_in_control",
+  });
+  // Wait for the view. Until then a wish is dropped.
+  const again = setInterval(() => page.say({ text: "山" }), 50);
+  assert.deepEqual(await page.next(), { text: "山" });
+  clearInterval(again);
+
+  // A login that ends in the middle. Nothing that arrives later counts.
+  const short = await visit(server, task, Date.now() + 300);
+  assert.deepEqual(await short.next(), { state: "held" });
+  short.say({ start: true });
+  assert.equal((await short.next()).typed, true);
+  assert.equal(await page.closed, "replaced");
+  assert.equal(await short.closed, "login");
+
+  const last = await visit(server, task, Date.now() + 60_000);
+  last.say({ start: true });
+  last.say({ end: true });
+  assert.equal(await last.closed, "over");
+  assert.deepEqual(await call(server, "status", { task }), { refused: "ended_by_owner" });
+
+  const late = await visit(server, crypto.randomUUID(), Date.now() + 50);
+  assert.deepEqual(await late.next(), { state: "over", reason: "no_task" });
+  assert.equal(await late.closed, "login");
+});
+
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
@@ -145,4 +214,9 @@ test("only the public Worker's binding is served", { timeout: 60_000 }, async (t
     "Unknown consumer",
     "Unknown consumer",
   ]);
+  const path = `task/${crypto.randomUUID()}?until=0`;
+  const { webSocket } = await server.dispatchFetch(`http://local/OTHER/${path}`, {
+    headers: { Upgrade: "websocket" },
+  });
+  assert.equal(webSocket, null);
 });

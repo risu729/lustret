@@ -21,7 +21,8 @@ can use it. Tasks retain separate tabs, files and execution state. A fresh
 unnamed profile is available for one task. Pateat applies its existing login
 settings to both kinds. No extra per-site or per-job allowlist is planned.
 Normal pages stay visible during login. When an action requires a person,
-return the reason and stop. Passing the live screen to a person is later work.
+return the reason and stop. The owner can then
+[act in the same browser](takeover.md).
 
 [Managed Pateat](lustret-pateat.md) owns login. The browser API has no vault
 tools, enrollment operations or arbitrary vault RPC. Browser development,
@@ -189,7 +190,8 @@ creates an empty database. The records contain the profile's name, a saved
 copy's handle until the profile returns, the names of files and for every
 operation its IDs, its outcome and an unkeyed SHA-256 of its input. A guessed
 site or short script can be confirmed from that digest. Scripts and results are
-not stored.
+not stored, except for the message of a script that asked for a person and the
+address of its page without the query.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -204,7 +206,8 @@ not stored.
   also ends the task. The guest is stopped in both cases and an alarm repeats a
   failed stop.
 - The idle time starts at the end of a script. `keepOpenMinutes` applies until
-  the next one.
+  the next one. After a script that asks for a person it is at least ten
+  minutes.
 - The Container starts without internet access. A prepare step registers the
   [site relay](lustret-files.md#the-site-relay) and the task's storage before
   Chrome starts. It installs managed Pateat too, once a release is configured.
@@ -227,8 +230,8 @@ not stored.
   without a tab gets a new one. A script that calls
   [`handoff()`](runtime.md#running-a-whole-task) ends there within about a
   second, and `personNeeded` is true. The reply has its message but no console
-  output. Nothing else sets it until managed Pateat
-  can report it.
+  output. Nothing else sets it until managed Pateat can report it. The
+  [owner can then act](takeover.md) in its browser.
 
 The [click timeouts](runtime.md#clicks-that-never-ended) seen with `execute`
 disappeared without paced input. Always include a short text result. Recheck the

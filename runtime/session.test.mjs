@@ -57,6 +57,37 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
         log.push(["clear", domain]);
         return Promise.race([lost.promise, Promise.try(() => faults.clear(domain))]);
       },
+      async quiet() {
+        log.push("quiet");
+        await faults.quiet?.();
+        return [page(1)];
+      },
+      open: async (url) => void log.push(["open", url]),
+      async view() {
+        log.push("view");
+        if (faults.view) await faults.view();
+        const done = Promise.withResolvers();
+        const shown = { wishes: [], exit: done.resolve };
+        const stdout = new ReadableStream({
+          start(output) {
+            shown.say = (text) => output.enqueue(new TextEncoder().encode(text));
+            done.promise.then(() => output.close());
+          },
+        });
+        const stdin = new WritableStream({
+          write: (chunk) => void shown.wishes.push(new TextDecoder().decode(chunk)),
+        });
+        state.view = shown;
+        return {
+          stdin,
+          stdout,
+          async end() {
+            log.push("end view");
+            await faults.endView?.();
+            shown.exit();
+          },
+        };
+      },
       async close() {
         log.push("close");
         exit.resolve();
@@ -981,4 +1012,352 @@ test("a crash keeps no copy of a named profile", async (t) => {
   await turn();
   await turn();
   assert.deepEqual(state.pool.take("1", "work"), { snapshot: null });
+});
+
+const asking = () =>
+  outcome({
+    personNeeded: true,
+    message: "Solve it",
+    address: "https://a.example/",
+    text: "Asked",
+  });
+// The owner's screen. It keeps what it gets and why its connection closed.
+function visit(state) {
+  const screen = { got: [], closed: null };
+  const { hear, ...rest } = state.task.connect({
+    send: (text) => screen.got.push(JSON.parse(text)),
+    close: (reason) => {
+      screen.closed ??= reason;
+    },
+  });
+  screen.ask = (message) => hear(JSON.stringify(message));
+  screen.heard = async (find) => {
+    const found = screen.got.find(find);
+    if (found) return found;
+    await turn();
+    return screen.heard(find);
+  };
+  return Object.assign(screen, rest);
+}
+const inState = (name) => (message) => message.state === name;
+
+async function takeOver(t, options = {}) {
+  const state = setup(t, { run: asking, ...options });
+  const { next, operation } = await state.execute(state.first);
+  assert.equal(operation.personNeeded, true);
+  const screen = visit(state);
+  assert.deepEqual(screen.got, [
+    { state: "offered", message: "Solve it", address: "https://a.example/", running: true },
+  ]);
+  screen.ask({ start: true });
+  await screen.heard(inState("active"));
+  await state.reached("view");
+  await turn();
+  return { state, screen, next };
+}
+
+test("the owner acts instead of the agent and gives the browser back", async (t) => {
+  const { state, screen, next } = await takeOver(t);
+  const during = await state.call("status");
+  assert.deepEqual([during.operation.phase, during.next], ["dispatched", null]);
+  assert.deepEqual(await state.execute(next), { refused: "owner_in_control" });
+  assert.deepEqual(await state.call("cancel", { operation: next }), {
+    refused: "owner_in_control",
+  });
+  // The outcome of an earlier operation is still there.
+  assert.equal((await state.execute(state.first)).operation.phase, "completed");
+
+  state.view.say('{"frame":1}\n{"li');
+  state.view.say('st":2}\n');
+  await screen.heard(({ list }) => list === 2);
+  const wishes = [{ ack: true }, { tab: "A" }, { text: "x" }, { key: { name: "Enter" } }];
+  for (const wish of [...wishes, { url: "x" }, { text: "x", tab: "A" }, null, 1]) screen.ask(wish);
+  screen.ask({ text: "a".repeat(70_000) });
+  await turn();
+  assert.deepEqual(state.view.wishes.map(JSON.parse), wishes);
+
+  screen.ask({ return: true });
+  assert.deepEqual(screen.got.at(-1), { state: "over", reason: "returned" });
+  assert.equal(screen.closed, "over");
+  await state.reached("end view");
+  await turn();
+  const after = await state.call("status");
+  assert.deepEqual([after.operation.phase, after.operation.personNeeded], ["completed", false]);
+  assert.notEqual(after.next, next);
+  assert.equal((await state.execute(after.next)).operation.phase, "completed");
+  // Captures end before the owner acts.
+  assert(state.names().indexOf("quiet") < state.names().indexOf("view"));
+});
+
+test("a page that was not asked for shows nothing and starts nothing", async (t) => {
+  const state = setup(t);
+  await state.execute(state.first);
+  const screen = visit(state);
+  screen.ask({ start: true });
+  screen.ask({ end: true });
+  await turn();
+  assert.deepEqual(
+    screen.got,
+    [1, 2].map(() => ({ state: "over", reason: "unneeded" })),
+  );
+  assert.deepEqual([state.names().includes("view"), screen.acting()], [false, false]);
+});
+
+for (const profile of [null, "shop"])
+  test(`the owner ends a task with the profile ${profile}`, async (t) => {
+    const { state, screen, next } = await takeOver(t, { profile });
+    screen.ask({ text: "secret" });
+    screen.ask({ end: true });
+    await state.reached("stop");
+    await turn();
+    assert.deepEqual(screen.got.at(-1), { state: "over", reason: "ended" });
+    assert.deepEqual(await state.execute(next), { refused: "ended_by_owner" });
+    assert.deepEqual(await state.call("status"), { refused: "ended_by_owner" });
+    assert.deepEqual(visit(state).got, [{ state: "over", reason: "ended" }]);
+    assert.equal(state.names().includes("snapshot"), profile !== null);
+    if (profile === null) return;
+    // Its logins are kept, also if Chrome no longer lists its tabs.
+    const later = setup(t, { profile, pool: state.pool });
+    await later.execute(later.first);
+    assert.deepEqual(started(later), [{ kind: "restore", snapshot: "private-handle" }]);
+  });
+
+test("a task that the owner ended refuses calls while its profile is saved", async (t) => {
+  const saving = gate();
+  const { state, screen, next } = await takeOver(t, {
+    profile: "shop",
+    snapshot: () => saving.promise,
+  });
+  state.faults.quiet = failed;
+  screen.ask({ end: true });
+  await state.reached("snapshot");
+  assert.deepEqual(await state.call("status"), { refused: "ended_by_owner" });
+  assert.deepEqual(await state.execute(next), { refused: "ended_by_owner" });
+  assert.deepEqual(visit(state).got, [{ state: "over", reason: "ended" }]);
+  saving.resolve();
+});
+
+for (const [what, fault, act] of [
+  ["view that never opens", "view", () => {}],
+  ["view that never ends", "endView", (screen) => screen.ask({ return: true })],
+  ["tab list that never comes", "quiet", (screen) => screen.ask({ return: true })],
+])
+  test(`a ${what} does not keep the browser for ever`, async (t) => {
+    const { state, screen } = await takeOver(t);
+    state.faults[fault] = never;
+    if (fault === "view") {
+      state.view.exit();
+      await turn();
+      visit(state).ask({ start: true });
+    }
+    act(screen);
+    await state.until(state.at + 15 * minute);
+    await turn();
+    assert.equal(state.names().includes("stop"), true);
+    assert.deepEqual(await state.call("status"), { refused: "no_task" });
+  });
+
+test("captures that never end give the browser up", async (t) => {
+  const state = setup(t, { run: asking, quiet: never });
+  await state.execute(state.first);
+  const screen = visit(state);
+  screen.ask({ start: true });
+  await state.reached("quiet");
+  await state.until(state.at + 5 * minute);
+  await turn();
+  assert.deepEqual(screen.got.at(-1), { state: "over", reason: "no_task" });
+});
+
+test("captures that end late leave the owner the usual time", async (t) => {
+  const captures = gate();
+  const state = setup(t, { run: asking, quiet: () => captures.promise });
+  await state.execute(state.first);
+  const screen = visit(state);
+  screen.ask({ start: true });
+  await state.reached("quiet");
+  await state.until(state.at + 2.5 * minute);
+  captures.resolve();
+  await screen.heard(inState("active"));
+  await state.until(state.at + 5 * minute);
+  assert.equal(screen.acting(), true);
+});
+
+test("closing during the start of the owner's browser ends the takeover", async (t) => {
+  const starts = gate();
+  const state = setup(t, { run: asking, profile: "shop" });
+  await state.execute(state.first);
+  await state.until(state.at + 12 * minute);
+  state.faults.start = () => starts.promise;
+  const screen = visit(state);
+  state.log.length = 0;
+  screen.ask({ start: true });
+  await state.reached("start");
+  const closed = state.call("close_session");
+  await turn();
+  starts.resolve();
+  await closed;
+  await turn();
+  assert.deepEqual(screen.got.at(-1), { state: "over", reason: "closed" });
+  assert.deepEqual([screen.closed, screen.acting()], ["over", false]);
+  assert.deepEqual(visit(state).got, [{ state: "over", reason: "no_task" }]);
+});
+
+test("a second page joins a takeover that still waits for its browser", async (t) => {
+  const starts = gate();
+  const state = setup(t, { run: asking });
+  await state.execute(state.first);
+  await state.until(state.at + 12 * minute);
+  state.faults.prepare = () => starts.promise;
+  const [first, second] = [visit(state), visit(state)];
+  first.ask({ start: true });
+  second.ask({ start: true });
+  assert.equal(first.closed, "replaced");
+  assert.deepEqual(visit(state).got, [{ state: "held" }]);
+  starts.resolve();
+  await second.heard(inState("active"));
+  assert.equal(second.acting(), true);
+  assert.equal(state.names().filter((name) => name === "start").length, 2);
+});
+
+test("a page that comes while the browser is given back is not attached", async (t) => {
+  const listing = gate();
+  const { state, screen } = await takeOver(t);
+  state.faults.quiet = () => listing.promise;
+  screen.ask({ return: true });
+  await state.reached("end view");
+  const late = visit(state);
+  late.ask({ start: true });
+  await turn();
+  assert.deepEqual(late.got.at(-1), { state: "over", reason: "unneeded" });
+  listing.resolve();
+  await turn();
+  await turn();
+  assert.equal((await state.call("status")).operation.phase, "completed");
+});
+
+test("a lost connection or view leaves the browser to the next connection", async (t) => {
+  const { state, screen } = await takeOver(t);
+  screen.left();
+  await state.reached("end view");
+  await turn();
+  const again = visit(state);
+  assert.deepEqual(again.got, [{ state: "held" }]);
+  // Only the connection that acts can say anything.
+  again.ask({ end: true });
+  again.ask({ start: true });
+  await turn();
+  assert.equal(again.acting(), true);
+  assert.deepEqual(again.got.at(-1), {
+    state: "active",
+    address: "https://a.example/",
+    typed: false,
+  });
+  const third = visit(state);
+  third.ask({ start: true });
+  assert.equal(again.closed, "replaced");
+  await turn();
+  await turn();
+  state.view.exit();
+  await turn();
+  await turn();
+  assert.equal(third.closed, "lost");
+  state.faults.view = failed;
+  const fourth = visit(state);
+  fourth.ask({ start: true });
+  await turn();
+  await turn();
+  assert.equal(fourth.closed, "lost");
+  assert.equal((await state.call("status")).operation.phase, "dispatched");
+});
+
+for (const [what, acts, minutes, refused] of [
+  ["does nothing", (screen) => screen.ask({ mouse: { type: "move", x: 1, y: 1 } }), 11, null],
+  ["leaves", (screen) => screen.left(), 6, null],
+  ["types and leaves", (screen) => [screen.ask({ text: "x" }), screen.left()], 6, "ended_by_owner"],
+])
+  test(`an owner who ${what} does not keep the browser`, async (t) => {
+    const { state, screen } = await takeOver(t);
+    acts(screen);
+    await state.until(state.at + (minutes - 2) * minute);
+    assert.equal((await state.call("status")).operation?.phase, "dispatched");
+    await state.until(state.at + 2 * minute);
+    await turn();
+    const status = await state.call("status");
+    assert.equal(status.refused ?? null, refused);
+    if (refused) return;
+    assert.equal(status.operation.personNeeded, true);
+    assert.equal(visit(state).got[0].state, "offered");
+    // Then the profile is saved as after any script.
+    await state.until(state.at + 11 * minute);
+    assert.equal((await state.call("status")).browser, "stopped");
+  });
+
+test("an owner who stays has an hour", async (t) => {
+  const { state, screen } = await takeOver(t);
+  const wait = async (left) => {
+    if (left === 0) return;
+    screen.ask({ tab: "A" });
+    await state.until(state.at + 5 * minute);
+    await wait(left - 1);
+  };
+  await wait(11);
+  assert.equal(screen.acting(), true);
+  await wait(2);
+  assert.deepEqual(screen.got.at(-1), { state: "over", reason: "late" });
+});
+
+test("a stopped browser starts again for the owner", async (t) => {
+  const state = setup(t, { run: asking });
+  await state.execute(state.first);
+  // Ten minutes instead of three, so that the owner can come.
+  await state.until(state.at + 9 * minute);
+  assert.equal((await state.call("status")).browser, "running");
+  await state.until(state.at + 3 * minute);
+  assert.equal((await state.call("status")).browser, "stopped");
+  const screen = visit(state);
+  assert.equal(screen.got[0].running, false);
+  screen.ask({ start: true });
+  await screen.heard(inState("active"));
+  assert.equal(state.names().filter((name) => name === "start").length, 2);
+  await state.reached("view");
+  await turn();
+  screen.ask({ open: true });
+  assert.deepEqual(state.log.at(-1), ["open", "https://a.example/"]);
+});
+
+test("a profile in use is a refusal that the owner's page can explain", async (t) => {
+  const first = setup(t, { run: asking, profile: "shop" });
+  await first.execute(first.first);
+  await first.until(first.at + 12 * minute);
+  const second = setup(t, { profile: "shop", pool: first.pool });
+  second.at = first.at;
+  await second.execute(second.first);
+  const screen = visit(first);
+  screen.ask({ start: true });
+  const refused = await screen.heard((message) => message.refused);
+  assert.deepEqual(
+    [refused.refused, refused.use, refused.state],
+    ["profile_in_use", "idle", "offered"],
+  );
+  // The owner can try again.
+  assert.equal(screen.closed, null);
+  await second.call("close_session");
+  screen.ask({ start: true });
+  await screen.heard(inState("active"));
+});
+
+test("the agent can still close a task in which the owner acts", async (t) => {
+  const { state, screen } = await takeOver(t, { profile: "shop" });
+  assert.deepEqual(await state.call("close_session"), { closed: true });
+  assert.deepEqual(screen.got.at(-1), { state: "over", reason: "closed" });
+  assert.deepEqual(await state.call("status"), { refused: "no_task" });
+});
+
+test("a browser that crashes ends the takeover", async (t) => {
+  const { state, screen } = await takeOver(t);
+  state.crash();
+  await state.reached("stop");
+  await turn();
+  await turn();
+  assert.deepEqual(screen.got.at(-1), { state: "over", reason: "no_task" });
 });

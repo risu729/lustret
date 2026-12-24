@@ -3,8 +3,8 @@
 A task stops today when a person must act. This record evaluates for
 [issue 11](https://github.com/risu729/lustret/issues/11) whether the owner could
 act in the same page and give it back. The owner decided on 2026-12-24 to build
-it. So far only the [guest's side](../../guest/README.md) exists. No owner can
-reach it yet.
+it. The guest and the runtime can do it. The public Worker has no page yet, so
+no owner can reach it.
 A public entry point, a permission or a paid resource needs its own decision.
 
 ## Ways to show and control the page
@@ -74,9 +74,10 @@ The [supervisor's view](../../guest/supervisor/view.go) was then built and
 [tried](fixtures/session/view.mjs) in the same way, without a debugging port and
 with its limit of ten frames per second. Mouse, text, a composition and keys
 reached an input in a frame of another site. The owner answered a dialog and
-changed to a tab that the site had opened. The first frame came 55 ms after the
-request for the view. A moving page sent 8 frames and 67 KiB per second. The
-agent then went on, and the idle stop saved the profile.
+changed to a tab that the site had opened. The first frame came about 70 ms
+after the request for the view. A moving page sent 8 frames and 64 KiB per
+second. The agent then went on, and the idle stop saved the profile. The owner
+also came back to a stopped browser and opened the page again.
 
 Neither trial covers a real network, phone or login page. A site may tell this
 input from a person's.
@@ -112,36 +113,53 @@ task also holds one of the owner's five browsers.
 
 ## Recommendation
 
-Use Chrome's screencast if this is built. It needs no larger image, no open port
-and no desktop, and Lustret decides what the owner can do. Consider Selkies only
-if sites need more than Lustret can show around one tab.
+Use Chrome's screencast. It needs no larger image, no open port and no desktop,
+and Lustret decides what the owner can do. Consider Selkies only if sites need
+more than Lustret can show around one tab.
 
-The runtime must own the change of control:
+## How a takeover works
 
-1. A script ends first. Its operation keeps its outcome, also an unknown one.
-   End all network captures and recordings too, since they outlive their script
-   and can read what the owner sends. The task then changes to a state in which
-   only the owner acts.
-2. In that state `execute` and `clear_site_data` are refused before they reach
-   the browser, with their own reason. `status` says that the owner has control.
-   `close_session` still ends the task.
-3. The owner opens the page with a fresh login and for one task. A new
-   connection replaces the earlier one. Its link holds no key. Frames and input
-   are neither logged nor stored.
-4. The owner's page always shows the origin of the tab, as the browser reports
-   it and not the page. The agent chose this page and may have been misled, so
-   the owner must be able to recognize a false site.
-5. The supervisor passes on a fixed set of commands: frames, mouse, touch, keys,
-   text, dialogs, and going back or reloading. It never passes on DevTools
-   commands. The owner sees when the site opens another tab and can change to
-   it.
-6. The state has its own time limit. A disconnect does not end it at once,
-   because phones lose connections. At the limit the page closes as in an idle
-   stop. A deployment can end the task at any time, as today.
-7. The owner gives control back, declines or ends the task. The agent already
-   holds the next operation ID, so the ledger must replace it on return. The
-   agent then has to read the page before it acts. Nothing is repeated by
-   itself.
+The [runtime](../../runtime/takeover.mjs) owns the change of control. The
+[session](../../runtime/session.mjs) and the
+[view trial](fixtures/session/view.mjs) cover these steps.
+
+1. A script asks for a person and ends. The task keeps the script's message and
+   the address of its page without the query and the fragment, until its records
+   are deleted. The browser then stays for ten minutes without use instead of
+   three. After that it saves the profile and stops as usual, so a waiting task
+   costs nothing.
+2. The owner opens the page of the task. This alone changes nothing. A start is
+   possible only while the last operation asks for a person. It is an operation
+   of its own and uses the next operation ID, so no script can run beside it.
+3. A stopped browser starts again from its saved profile. Its tabs are gone, and
+   the owner can open the kept address again. What was filled in is lost, and so
+   are logins that last only until the browser closes. If another task has the
+   profile, the page says when it may be free.
+4. All network captures and recordings of earlier scripts end first. They could
+   read what the owner sends.
+5. Meanwhile `execute`, `clear_site_data` and `cancel` are refused with
+   `owner_in_control`. `status` shows a running operation, and `close_session`
+   still ends the task.
+6. The supervisor passes on frames, the origin of each tab as the browser
+   reports it, and dialogs. It takes a
+   [fixed set of wishes](../../guest/README.md) and no DevTools command.
+   Nothing of this is logged or stored. A new connection replaces the earlier
+   one.
+7. The owner gives the browser back or ends the task. The agent then gets a new
+   operation ID from `status` and has to read the page before it acts. After an
+   end, every call is refused with `ended_by_owner`, and a named profile is
+   saved.
+8. A takeover ends after ten minutes without input, five minutes without a
+   connection or one hour. If the owner has done anything in the page, the task
+   ends too, because the agent could read it. Otherwise the last operation asks
+   for a person again. These limits are proposals.
+
+A lost connection or a failed view leaves the browser as it is. A dialog that is
+open at that moment is dismissed, because its page would wait forever. A lost
+browser or a deployment ends the task, as during a script.
+
+Open lists of `select`, date pickers and file choosers are not shown yet. Keys
+still work in a list.
 
 ## Open questions for the owner
 
@@ -150,5 +168,3 @@ The runtime must own the change of control:
 - May the agent go on after the owner typed something into the page?
 - The page would be the first one that shows live browser content. Where may it
   be served, and behind which login?
-- How long may a task wait for its owner? The Container runs and costs money
-  during that time.
