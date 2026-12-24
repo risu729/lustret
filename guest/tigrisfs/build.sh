@@ -51,10 +51,11 @@ cache="${GOCACHE:-${work}/cache}"
 modules="$(go env GOMODCACHE)"
 goroot="$(go env GOROOT)"
 mkdir home
+processors="$(nproc)"
 guest_go() {
 	env -i PATH="${PATH}" HOME="${work}/home" GOENV=off GOTOOLCHAIN=local GOWORK=off \
 		GOROOT="${goroot}" GOCACHE="${cache}" GOMODCACHE="${modules}" \
-		GOMAXPROCS="${GOMAXPROCS:-2}" CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 \
+		GOMAXPROCS="${GOMAXPROCS:-${processors}}" CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 \
 		GOPROXY=off AWS_EC2_METADATA_DISABLED=true go "$@"
 }
 guest_go mod verify
