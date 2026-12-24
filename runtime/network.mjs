@@ -1,3 +1,4 @@
+import ipaddr from "ipaddr.js";
 import { parse } from "tldts";
 
 // Site connections of a guest. Its proxy opens a WebSocket for each and names
@@ -5,6 +6,8 @@ import { parse } from "tldts";
 // The proxy is guest/supervisor/network.go. It uses the same window.
 const window = 256 << 10;
 const patience = 15_000;
+// A name's owner chooses how many addresses it has.
+const attempts = 3;
 // Everything in a guest can open connections and ignore the window. Together
 // with it these limits keep the memory of one isolate below its 128 MB.
 const connections = 200;
@@ -36,6 +39,37 @@ export function destination(to, blocked) {
   if (!publicName(plain)) return null;
   if (own.some((entry) => plain === entry || plain.endsWith(`.${entry}`))) return null;
   return `${plain}:${port}`;
+}
+
+const internet = ipaddr.parseCIDR("2000::/3");
+// Cloudflare gives these to devices and to names with a route into a tunnel.
+const reserved = ["172.64.128.0/20", "2606:4700:cf1::/48"].map((range) => ipaddr.parseCIDR(range));
+
+// The address in the form to connect to, or null if it is not on the Internet.
+export function publicAddress(text) {
+  if (!ipaddr.isValid(text)) return null;
+  const address = ipaddr.process(text);
+  const six = address.kind() === "ipv6";
+  if (address.range() !== "unicast" || (six && !address.match(internet))) return null;
+  if (reserved.some(([base, bits]) => base.kind() === address.kind() && address.match(base, bits)))
+    return null;
+  return six ? `[${address}]` : String(address);
+}
+
+async function records(host, kind, type, signal) {
+  const url = `https://cloudflare-dns.com/dns-query?name=${host}&type=${kind}`;
+  const headers = { accept: "application/dns-json" };
+  const reply = await fetch(url, { headers, redirect: "manual", signal });
+  if (!reply.ok) throw new Error(`The DNS service answered ${reply.status}`);
+  const { Answer: answers = [] } = await reply.json();
+  // The list also holds the aliases on the way.
+  return answers.filter((answer) => answer.type === type).map(({ data }) => data);
+}
+
+// The addresses of a name. IPv6 is only for a name without IPv4.
+export async function lookup(host, signal) {
+  const found = await records(host, "A", 1, signal);
+  return found.length ? found : records(host, "AAAA", 28, signal);
 }
 
 // Copy bytes both ways until either side ends. A binary message holds data. A
@@ -108,33 +142,71 @@ export async function carry(socket, connection, limit = patience) {
   await finish();
 }
 
-async function opened(connection) {
-  const late = AbortSignal.timeout(patience);
-  const expired = new Promise((_, reject) => {
-    late.addEventListener("abort", () => reject(late.reason), { once: true });
-  });
-  await Promise.race([connection.opened, expired]);
+async function opened(connection, signal) {
+  signal.throwIfAborted();
+  const { promise, reject } = Promise.withResolvers();
+  const expire = () => reject(signal.reason);
+  signal.addEventListener("abort", expire, { once: true });
+  try {
+    await Promise.race([connection.opened, promise]);
+  } finally {
+    signal.removeEventListener("abort", expire);
+  }
+}
+
+// Connect to the first address that accepts, or return null. They share the time,
+// so a silent one does not use up the turn of the next.
+async function reach(route, addresses, signal) {
+  for (const address of addresses) {
+    if (signal.aborted) break;
+    const turn = AbortSignal.any([signal, AbortSignal.timeout(patience / addresses.length)]);
+    let connection;
+    try {
+      connection = route.connect(address);
+      // oxlint-disable-next-line no-await-in-loop -- The next one is only a fallback.
+      await opened(connection, turn);
+      return connection;
+    } catch {
+      connection?.close().catch(ignore);
+    }
+  }
+  return null;
 }
 
 // Answer one request of the guest's proxy. Only a connected site gets a
 // WebSocket, so Chrome can tell an unreachable site from a connected one.
-export async function connectSite(request, { route, blocked, waitUntil }) {
+//
+// A public name can point into the owner's private networks, which the route also
+// reaches. So connect to the checked address and not to the name, whose answer can
+// change in between.
+export async function connectSite(request, { route, blocked, waitUntil, find = lookup }) {
   if (request.headers.get("upgrade") !== "websocket") return new Response(null, { status: 426 });
-  const address = destination(new URL(request.url).searchParams.get("to"), blocked);
-  if (!address) return new Response(null, { status: 403 });
+  const site = destination(new URL(request.url).searchParams.get("to"), blocked);
+  if (!site) return new Response(null, { status: 403 });
+  // Without a route not even the name leaves the Worker.
+  if (!route) return new Response(null, { status: 502 });
   if (current >= connections) return new Response(null, { status: 503 });
   current++;
   const leave = () => {
     current--;
   };
-  let connection;
+  let connection = null;
+  let refused = false;
   try {
-    connection = route.connect(address);
-    await opened(connection);
-  } catch {
+    const signal = AbortSignal.timeout(patience);
+    const [host, port] = site.split(":");
+    const found = await find(host, signal);
+    const addresses = found.map(publicAddress).filter(Boolean).slice(0, attempts);
+    refused = found.length > 0 && addresses.length === 0;
+    connection = await reach(
+      route,
+      addresses.map((address) => `${address}:${port}`),
+      signal,
+    );
+  } catch {}
+  if (!connection) {
     leave();
-    connection?.close().catch(ignore);
-    return new Response(null, { status: 502 });
+    return new Response(null, { status: refused ? 403 : 502 });
   }
   const [client, server] = Object.values(new WebSocketPair());
   server.binaryType = "arraybuffer";

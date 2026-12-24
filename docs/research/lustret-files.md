@@ -233,10 +233,9 @@ the [proxy](../../guest/supervisor/network.go) opens a WebSocket to a name that
 only the Container's
 [HTTP intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
 knows. The [private Worker](../../runtime/network.mjs) checks the destination
-and connects through the
-[`cf1:network` binding](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/)
-by hostname. TLS stays between Chrome and the site. For plain HTTP the proxy
-adds no header.
+and connects to one of the site's addresses through the
+[`cf1:network` binding](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/).
+TLS stays between Chrome and the site. For plain HTTP the proxy adds no header.
 
 - Only ports 80 and 443 of a name on the
   [public suffix list](https://publicsuffix.org/) are allowed. The Worker
@@ -248,12 +247,10 @@ adds no header.
   script in the guest could ask for another site on the same CDN and then name
   the owner's host inside TLS. A page cannot. The owner's hosts must therefore
   keep their own login.
-- The Worker does not see the address that a name resolves to. A public name can
-  point to a private address, and `cf1:network` also reaches the account's
-  private networks. **Before any real site is opened** block private
-  destinations outside the Worker, with the
-  [Gateway rule below](#blocking-private-destinations). A lookup in the Worker
-  would not help, because the answer can change before the connection.
+- A public name can point to a private address, and `cf1:network` also reaches
+  the account's private networks. The Worker therefore
+  [checks the address itself](#refusing-private-destinations) and connects to
+  that address, not to the name.
 - Chrome learns that a tunnel is open only after the binding reports the
   connection as opened. Whether that means that the site accepted it needs the
   trial on Cloudflare. The Worker waits 15 seconds. After a refusal or a failure
@@ -279,63 +276,58 @@ stand-in for the virtual network. It covers neither HTTPS nor a real network.
 The [proxy's tests](../../guest/supervisor/network_test.go) cover HTTPS without
 Chrome.
 
-#### Blocking private destinations
+#### Refusing private destinations
 
-This is the plan from Cloudflare's documentation as of 2026-12-23. Nothing of it
-has run yet. Gateway
-[enforces network policies](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/#egress-to-the-public-internet)
-on the traffic of `cf1:network` if its proxy is on. It knows the address of the
-connection, so a rule there can refuse a public name with a private address. Add
-one block rule to the owner's infrastructure repository, before any allow rule.
-`PRIVATE` stands for the ranges:
+The Worker asks Cloudflare's public DNS service over HTTPS for the addresses of
+a name, drops every address that is not on the Internet and passes a remaining
+one to the binding. The name's owner can change the answer later, but not the
+address that was checked. If a name has only refused addresses, the relay
+answers 403.
 
-```txt
-ip.dst in {PRIVATE} and not(onramp.type in {
-  "device_client" "mesh" "cloudflare_wan" "clientless_rdp"
-  "proxy_endpoint" "agentless_biso" "mcp_portal"
-})
-```
+- Refused are the private, loopback, link-local, shared (`100.64.0.0/10`),
+  multicast and other special ranges of IPv4 and IPv6, IPv4 addresses inside
+  IPv6, and what
+  [Cloudflare gives](https://developers.cloudflare.com/cloudflare-one/networks/routes/reserved-ips/)
+  to devices and to names with a route into a tunnel (`172.64.128.0/20` and
+  `2606:4700:cf1::/48`). The IPv4 range is Cloudflare's default. If the account
+  ever uses another public range for such names, refuse that one here.
+- A tunnel route for a public address in the account's default network would
+  still be reachable. On 2026-12-24 there was none. Before adding one, refuse
+  its range here too.
+- A hostname route of the account does not apply, because Gateway sees no name
+  when the connection opens. Such a site opens from Cloudflare's network and not
+  through the tunnel.
+- Gateway's DNS policies do not apply either. Its network policies do.
 
-- The list holds every documented value of
-  [Traffic Source](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/#traffic-source),
-  a beta selector. Gateway's logs record connections of a Worker as
-  `workers_vpc`, also those into a tunnel. The selector has no documented value
-  for that source, and its result for an unlisted source is not documented
-  either. Without this condition the rule would also cut the owner's
-  devices off from their own private hosts.
-- The ranges are the private, loopback, link-local, shared (`100.64.0.0/10`) and
-  unspecified ones of IPv4 and IPv6, IPv4 addresses inside IPv6, and
-  Cloudflare's
-  [device addresses](https://developers.cloudflare.com/cloudflare-one/networks/routes/reserved-ips/)
-  in `2606:4700:0cf1:1000::/64`. Add every tunnel route with a public address.
-- Gateway gives a name with a hostname route an address of its own, so the rule
-  probably does not see where such a route ends. A hostname route to a private
-  host therefore also needs an entry in `BLOCKED_HOSTS`.
-- Gateway
-  [opens the connection before it evaluates the rule](https://developers.cloudflare.com/cloudflare-one/traffic-controls/order-of-enforcement/).
-  A blocked private host still sees that attempt, and the guest may learn
-  whether port 80 or 443 is open. No byte of either side may pass.
+Two rules outside the Worker were considered on 2026-12-24:
+
+- A Gateway rule for the whole account that blocks private destinations for
+  every source but the documented ones. The
+  [Traffic Source](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/#traffic-source)
+  selector is in beta and has no documented value for Workers. An error in it
+  would cut the owner's devices off from their own hosts.
+- A
+  [virtual network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/#select-a-virtual-network)
+  without private routes. The documentation does not say whether it still
+  reaches the owner's devices or public sites. It stays an option as a second
+  barrier.
 
 Test on Cloudflare with synthetic public names and a listener on the private
-side. Gateway logs only connections that were established, so a refusal without
-a listener proves nothing.
+side, before any real site is opened:
 
-1. Without the rule, show that each name connects: the address of a private
-   tunnel route, a device's IPv4 and its IPv6 address, an alias of such a name
-   and a name with both a public and a private address. Use ports 80 and 443.
-2. With the rule, none of them may deliver a byte to the listener. The Gateway
-   log must show this rule and Workers VPC as the source. The
-   [overview](https://developers.cloudflare.com/workers-vpc/) lists public, Mesh
-   and WAN traffic as passing through Gateway but not tunnel routes.
-3. Change a name from a public to a private address and repeat.
-4. The owner's devices must still reach the same private hosts, and Chrome must
-   still open public sites, also one with a hostname route.
-
-Repeat the second step regularly, because the selector may change. If a tunnel
-route passes the rule, also bind a new
-[virtual network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/#select-a-virtual-network)
-without private routes and repeat every test. The documentation does not say
-whether such a network reaches public sites or devices.
+1. Run a small Worker locally with the same binding set to `remote`. Connect it
+   to the address of a private tunnel route and of a device, on ports 80 and
+   443. The listener must get the connection. Otherwise the next step proves
+   nothing.
+2. Open names with those addresses in Chrome, also through an alias and beside a
+   public address. The listener must get no connection.
+3. Change a name from a public to a private address while Chrome uses it, and
+   repeat.
+4. Chrome must open public sites over IPv4 and IPv6, also sites behind
+   Cloudflare. Workers may not
+   [connect to Cloudflare's addresses](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/)
+   directly, and the documentation does not say whether the binding may. The
+   owner's devices must still reach their private hosts.
 
 Keep Gateway's TLS decryption off for this traffic. With it Gateway would read
 what the browser exchanges with a site. Gateway's logs can still hold each

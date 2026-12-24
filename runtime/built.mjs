@@ -49,6 +49,28 @@ async function built(directory, handler = assert.fail) {
   };
 }
 
+// Stands for the DNS service. The last name points into a private network.
+const names = {
+  "shop.example.com": "1.2.3.1",
+  "live.example.com": "1.2.3.2",
+  "upload.example.com": "1.2.3.3",
+  "home.example.com": "10.0.0.1",
+};
+function dns(request) {
+  const { origin, searchParams } = new URL(request.url);
+  assert.equal(origin, "https://cloudflare-dns.com");
+  assert.equal(request.headers.get("accept"), "application/dns-json");
+  const data = names[searchParams.get("name")];
+  assert(data, `Chrome asked for ${searchParams.get("name")}`);
+  return Response.json({
+    Status: 0,
+    Answer: [
+      { type: 5, data: "alias." },
+      { type: 1, data },
+    ],
+  });
+}
+
 // Stands for the account's virtual network.
 const network = {
   config: {
@@ -108,7 +130,7 @@ async function connected(t, { pateat = false } = {}) {
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
   const [front, back] = await Promise.all([
     built("mcp", () => Response.json(keys)),
-    built("runtime"),
+    built("runtime", dns),
   ]);
   // The deployment does not have this binding yet.
   back.config.env.NETWORK = { type: "worker", worker: network.config.name };
@@ -315,13 +337,15 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
   return Promise.all([
     echo, read("http://shop.example.com/"), live,
     read("http://www.own.example.com/"), read("http://192.0.2.1/"),
+    read("http://home.example.com/"),
   ]);
 }));`,
   });
   assert.deepEqual(JSON.parse(result.text), [
     true,
-    "<h1>shop.example.com:80</h1>",
-    "live.example.com:80",
+    "<h1>1.2.3.1:80</h1>",
+    "1.2.3.2:80",
+    "failed",
     "failed",
     "failed",
   ]);
