@@ -28,10 +28,17 @@ export class Task extends worker.Task {
           ended: ended.promise,
           hold() {},
           async report() {},
+          quiet: async () => [{ id: 1, title: "Synthetic" }],
+          // Sends each wish back as if it were a frame.
+          async view() {
+            const { readable, writable } = new TransformStream();
+            return { stdin: writable, stdout: readable, async end() {} };
+          },
           async run({ script }) {
             return {
               failed: false,
-              personNeeded: false,
+              personNeeded: script === "ask",
+              ...(script === "ask" ? { message: "Solve it" } : {}),
               text: `${launch.kind} ${script}`,
               truncated: false,
               screenshots: [],
@@ -51,6 +58,13 @@ export class Task extends worker.Task {
 
 export default {
   async fetch(request, env, { exports }) {
+    if (request.headers.has("upgrade")) {
+      const { pathname, search } = new URL(request.url);
+      const [, name, ...path] = pathname.split("/");
+      return env[name].fetch(`https://runtime.internal/${path.join("/")}${search}`, {
+        headers: { Upgrade: "websocket" },
+      });
+    }
     const [binding, name, args] = await request.json();
     const { Browsers: shared, Task: tasks } = exports;
     if (binding === "due") return Response.json(await tasks.getByName(name).due());

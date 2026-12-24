@@ -6,6 +6,9 @@ const meta = {
 };
 // The limits of one reply in the public contract.
 const textLimit = 128 * 1024;
+// What the owner reads about the reason.
+const messageLimit = 2000;
+const addressLimit = 2000;
 const imageLimit = 4 * 1024 * 1024;
 const images = 4;
 const imageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -160,6 +163,15 @@ async function idleTabs(client) {
   return idleTabs(client);
 }
 
+// Where the owner can go on after a restart. The rest of an address can hold what
+// was typed or a key, so it is not kept.
+function addressOf(address) {
+  const url = URL.parse(address);
+  if (!url || !["http:", "https:"].includes(url.protocol)) return null;
+  const kept = url.origin + url.pathname;
+  return kept.length <= addressLimit ? kept : url.origin;
+}
+
 // A script that calls handoff() or demonstrate() would wait ten minutes for a
 // person, who cannot come while it runs. Resolves to its message, or never. An
 // earlier script can have left a request that nobody waits for.
@@ -169,11 +181,15 @@ async function askedForPerson(client, earlier, ended) {
   if (ended.aborted) return new Promise(ignore);
   const tabs = await readTabs(client).catch(() => []);
   const asking = tabs.find((tab) => requestOf(tab) && !earlier.has(requestOf(tab)));
-  return asking ? String(asking.handoff.message) : askedForPerson(client, earlier, ended);
+  return asking
+    ? { message: String(asking.handoff.message), address: addressOf(asking.url) }
+    : askedForPerson(client, earlier, ended);
 }
-const askedOutcome = (message) => ({
+const askedOutcome = ({ message, address }) => ({
   failed: false,
   personNeeded: true,
+  message: message.slice(0, messageLimit).toWellFormed(),
+  address,
   text: `The script asked for a person and was stopped there: ${message}`
     .slice(0, textLimit)
     .toWellFormed(),
@@ -193,6 +209,13 @@ async function withClient({ container, lease }, action) {
 }
 
 export const openTabs = (guest) => withClient(guest, listTabs);
+export const openPage = (guest, url) => withClient(guest, (client) => openTab(client, { url }));
+// Also end what earlier scripts left running.
+export const quietTabs = (guest) =>
+  withClient(guest, async (client) => {
+    await idleTabs(client);
+    return listTabs(client);
+  });
 
 // Run one script in the browser of this container, exactly once. A lost client
 // rejects. The script may then still have run.
@@ -208,8 +231,8 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     const request = () => stopped.resolve(null);
     stop.addEventListener("abort", request, { once: true });
     const ended = new AbortController();
-    const asked = askedForPerson(client, earlier, ended.signal).then((message) => ({
-      asked: message,
+    const asked = askedForPerson(client, earlier, ended.signal).then((found) => ({
+      asked: found,
     }));
     const result = await Promise.race([running.result, stopped.promise, asked]).finally(() => {
       stop.removeEventListener("abort", request);
@@ -222,9 +245,13 @@ export async function runScript({ container, lease, input: { script, tab }, stop
   });
 }
 
-async function openTab(client) {
-  const opened = await client.call("tabs", { action: "new", keepVisible: true, keepOpen: true })
-    .result;
+async function openTab(client, given = {}) {
+  const opened = await client.call("tabs", {
+    action: "new",
+    keepVisible: true,
+    keepOpen: true,
+    ...given,
+  }).result;
   const tab = opened.structuredContent?.tab;
   check(!opened.isError && Number.isSafeInteger(tab));
   return tab;

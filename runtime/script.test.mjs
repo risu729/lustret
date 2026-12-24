@@ -183,12 +183,18 @@ test("a script that asks for a person ends there", async () => {
     polls += 1;
     // A failed list says nothing about the script.
     if (polls === 2) return { content: [], isError: true };
-    const asking = { ...request("Solve the CAPTCHA", 7), busy: !cancelled };
+    const asking = {
+      ...request("Solve the CAPTCHA", 7),
+      url: "https://user:key@a.example/pay?card=1#x",
+      busy: !cancelled,
+    };
     return { content: [], structuredContent: { tabs: polls < 4 ? [old] : [old, asking] } };
   });
   assert.deepEqual(await fixture.run({ script: "1", tab: 7 }), {
     failed: false,
     personNeeded: true,
+    message: "Solve the CAPTCHA",
+    address: "https://a.example/pay",
     text: "The script asked for a person and was stopped there: Solve the CAPTCHA",
     truncated: false,
     screenshots: [],

@@ -1,6 +1,6 @@
 import { startBrowser } from "./browser-run.mjs";
 import { mountFiles } from "./mount.mjs";
-import { openTabs, runScript } from "./script.mjs";
+import { openPage, openTabs, quietTabs, runScript } from "./script.mjs";
 
 // Every program starts through exec. This one only keeps the container up.
 const entrypoint = ["/usr/bin/sleep", "infinity"];
@@ -64,6 +64,8 @@ export function containerGuest({ container, image, instance, prepare, record }) 
           if (!outcome.stopped) await files.report().catch(ignore);
           return outcome;
         },
+        open: (url) => openPage({ container, lease: signal }, url),
+        quiet: () => quietTabs({ container, lease: signal }),
         report: () => files.report().catch(ignore),
         async close() {
           await files.close();

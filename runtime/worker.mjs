@@ -16,6 +16,9 @@ const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
 const prefixOf = (task) => `tasks/${task}/`;
+// The owner's page of one task, and how long it may stay open without acting.
+const takeoverPath = /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u;
+const lookLimit = 10 * 60_000;
 
 // One object lends the browsers and named profiles of the owner.
 export class Browsers extends DurableObject {
@@ -121,6 +124,52 @@ export class Task extends DurableObject {
   usage() {
     return this.#session.usage();
   }
+  // A WebSocket of the owner's page, until the login ends that opened it.
+  fetch(request) {
+    const { 0: client, 1: socket } = new WebSocketPair();
+    socket.accept();
+    let open = true;
+    let page;
+    let expiry;
+    let look;
+    // Also when this side closes. The other one may ignore that.
+    const left = () => {
+      open = false;
+      clearTimeout(expiry);
+      clearInterval(look);
+      page?.left();
+    };
+    const close = (reason) => {
+      if (!open) return;
+      open = false;
+      try {
+        socket.close(1000, reason);
+      } catch {
+        // The other side was faster.
+      }
+      left();
+    };
+    page = this.#session.connect({
+      close,
+      send(text) {
+        try {
+          socket.send(text);
+        } catch {
+          close("lost");
+        }
+      },
+    });
+    const until = Number(new URL(request.url).searchParams.get("until"));
+    // A timer cannot wait longer than about 24 days.
+    expiry = setTimeout(close, Math.min(until - Date.now(), 2 ** 31 - 1), "login");
+    look = setInterval(() => page.acting() || close("idle"), lookLimit);
+    socket.addEventListener("close", left);
+    socket.addEventListener("error", left);
+    socket.addEventListener("message", ({ data }) => {
+      if (open && typeof data === "string") page.hear(data);
+    });
+    return new Response(null, { status: 101, webSocket: client });
+  }
   alarm() {
     return this.#session.alarm();
   }
@@ -194,9 +243,12 @@ export class Runtime extends WorkerEntrypoint {
     const { task, ...rest } = args;
     return this.ctx.exports.Task.getByName(task).call(name, rest);
   }
-  // The public Worker passes on requests for links without a login.
+  // The public Worker passes on requests for links without a login, and the
+  // WebSockets of the owner's page after it has checked the login.
   fetch(request) {
     checkCaller(this.ctx.props);
+    const [, task] = takeoverPath.exec(new URL(request.url).pathname) ?? [];
+    if (task) return this.ctx.exports.Task.getByName(task).fetch(request);
     return transfer(request, {
       bucket: this.env.FILES,
       find: (link) => this.ctx.exports.Transfers.getByName(owner).find(link),

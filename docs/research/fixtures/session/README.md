@@ -62,7 +62,8 @@ the task session forbids. It prints and checks each
 Add `view` to run [this driver](view.mjs). It acts in the tabs through the
 supervisor's own view, without a debugging port: text, a composition, keys and
 clicks in a frame of another site, a dialog, a new tab and a moving page. The
-agent then goes on and the profile is saved.
+agent then goes on and the profile is saved. Last, the owner comes only after
+the browser has stopped, and opens the page again.
 
 ## The owner in the agent's tab
 
