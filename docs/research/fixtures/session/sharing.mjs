@@ -38,7 +38,11 @@ const site = createServer(async (request, response) => {
   let body = form;
   if (url.pathname === "/login") {
     const [session, refresh] = [newToken(), newToken()];
-    sessions.set(session, url.searchParams.get("user"));
+    const asked = url.searchParams.get("user");
+    sessions.set(
+      session,
+      ["first", "second"].find((name) => name === asked),
+    );
     families.set(refresh, { live: true, current: refresh });
     set("session", session);
     set("refresh", refresh);
