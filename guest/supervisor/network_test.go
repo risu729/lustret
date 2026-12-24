@@ -212,6 +212,35 @@ func TestProxyDeliversAnAnswerThatComesBeforeTheUploadEnds(t *testing.T) {
 	})
 }
 
+// The server closes the connection after either answer. A request that follows
+// without this notice is lost.
+func TestProxyAnnouncesThatAnUnreadUploadClosesTheConnection(t *testing.T) {
+	eachScheme(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+	}, func(t *testing.T, client *http.Client, address string) {
+		t.Helper()
+		if strings.HasPrefix(address, "https:") {
+			t.Skip("Chrome talks to the site itself")
+		}
+		for host, want := range map[string]int{
+			address: http.StatusRequestEntityTooLarge, "http://gone.example.com": http.StatusBadGateway,
+		} {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, host, bytes.NewReader(make([]byte, 8<<20)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := client.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = response.Body.Close()
+			if response.StatusCode != want || !response.Close {
+				t.Errorf("status %d, announced %t", response.StatusCode, response.Close)
+			}
+		}
+	})
+}
+
 func TestProxyDoesNotCompleteABrokenAnswer(t *testing.T) {
 	eachScheme(t, func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "half a page")
