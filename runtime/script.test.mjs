@@ -109,6 +109,13 @@ test("replies can arrive in any pieces", async () => {
   assert.equal((await fixture.run({ script: "1", tab: 7 })).text, "請求書");
 });
 
+test("the numbers that browse prints for several tabs are left out", async () => {
+  const fixture = setup(
+    browse(() => ({ content: [text("tab: 7 (also used: 8, 9)\n\ntab: 7\n\ndone")] })),
+  );
+  assert.equal((await fixture.run({ script: "1", tab: 7 })).text, "tab: 7\n\ndone");
+});
+
 test("long text and extra images are cut and say so", async () => {
   const long = setup(browse(() => ({ content: [text("a".repeat(200_000))] })));
   const cut = await long.run({ script: "1", tab: 7 });
@@ -129,13 +136,14 @@ test("a reply too long to read still ends the operation", async () => {
   );
 });
 
-test("a stop cancels the script and waits until its tab is idle", async () => {
+test("a stop cancels the script and waits until every tab is idle", async () => {
   let polls = 0;
   const running = browse(() => undefined);
   const fixture = setup((name, args) => {
+    if (name === "network" || name === "recording") return { content: [], isError: args.tab === 8 };
     if (name !== "tabs") return running(name, args);
     polls += 1;
-    return { content: [], structuredContent: { tabs: [tab(7, polls < 3), tab(8, true)] } };
+    return { content: [], structuredContent: { tabs: [tab(7, polls < 2), tab(8, polls < 3)] } };
   });
   const ended = fixture.run({ script: "1", tab: 7 });
   setTimeout(() => fixture.stop.abort(), 10);
@@ -145,6 +153,14 @@ test("a stop cancels the script and waits until its tab is idle", async () => {
     "notifications/cancelled",
     { ...fixture.calls[1][1], requestId: 1 },
   ]);
+  // A capture would keep its tab busy after the script.
+  assert.deepEqual(
+    fixture.calls.filter(([name]) => name === "network" || name === "recording"),
+    [7, 8, 8].flatMap((id) => [
+      ["network", { tab: id, action: "cancel" }],
+      ["recording", { tab: id, action: "cancel" }],
+    ]),
+  );
 });
 
 test("a stop before the script sends nothing", async () => {
