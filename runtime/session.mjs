@@ -456,11 +456,14 @@ export function session({
 
   // What the refused task learns about the other one. No answer is no reason to
   // fail, and the profile may be free or taken again by the time it arrives.
+  // A run from before tasks were recorded has no holder to ask.
   async function usageOf(holder) {
+    const unknown = { use: "unknown", freeAt: null };
+    if (!holder) return unknown;
     try {
       return await limited(() => browsers.usage(holder), askLimit);
     } catch {
-      return { use: "unknown", freeAt: null };
+      return unknown;
     }
   }
 

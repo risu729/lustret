@@ -167,7 +167,8 @@ const inUse = "profile_in_use";
 export const uses = {
   running: "It is running an operation, so no time is known. Try again in a few minutes",
   idle: "It is idle. Unless it is used again, it begins to save and return the profile",
-  ending: "It is returning the profile. Try again in about 30 seconds",
+  ending:
+    "It is returning the profile. Try again in a minute. If this repeats, open a session without the profile",
   unknown: "It did not tell how long. Try again in a few minutes",
 };
 const refusal = v.variant("refused", [

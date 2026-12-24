@@ -777,6 +777,36 @@ test("a refused task learns how the profile is used", async (t) => {
   await refused("unknown");
 });
 
+test("a task that closes during its script is returning the profile", async (t) => {
+  const { promise, resolve } = gate();
+  const one = setup(t, work({ run: () => promise }));
+  const two = setup(t, work({ pool: one.pool }));
+  const running = one.execute(one.first);
+  await one.reached("run");
+  const closing = one.call("close_session");
+  // Let the close reach the point where it waits for the script.
+  await new Promise(setImmediate);
+  assert.equal((await two.execute(two.first)).use, "ending");
+  resolve(outcome());
+  await Promise.allSettled([running, closing]);
+});
+
+test("nobody is asked about a run without a recorded task", async (t) => {
+  let asked = 0;
+  const usage = () => {
+    asked += 1;
+    return { use: "ending", freeAt: null };
+  };
+  const state = setup(t, work({ usage }));
+  state.pool.take("1", "work");
+  assert.deepEqual(await state.execute(state.first), {
+    refused: "profile_in_use",
+    use: "unknown",
+    freeAt: null,
+  });
+  assert.equal(asked, 0);
+});
+
 test("a task that gives no answer delays the refusal by five seconds", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const one = setup(t, work());

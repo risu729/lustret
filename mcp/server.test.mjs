@@ -411,7 +411,7 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
   const inUse = { refused: "profile_in_use", use: "running", freeAt: null };
   const said = async (reply) => (await answered({ ...inUse, ...reply })).content[0].text;
   assert.match(await said({}), /same operation ID.+running an operation.+few minutes\.$/u);
-  assert.match(await said({ use: "ending" }), /30 seconds\.$/u);
+  assert.match(await said({ use: "ending" }), /in a minute\. If this repeats, .+\.$/u);
   assert.match(await said({ use: "unknown" }), /few minutes\.$/u);
   const freeAt = new Date(Date.now() + 90_000).toISOString();
   const idle = await said({ use: "idle", freeAt });
