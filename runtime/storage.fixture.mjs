@@ -20,6 +20,10 @@ export default {
       return new Response((await BUCKET.get(key))?.body);
     }
     const prefix = request.headers.get("x-task") ?? "tasks/one/";
-    return storage({ bucket: BUCKET, prefix, allow })(request);
+    const answer = await storage({ bucket: BUCKET, prefix, allow })(request);
+    // A refusal can come before the client has sent everything. The closed
+    // connection would then hide the answer from the test.
+    if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
+    return answer;
   },
 };

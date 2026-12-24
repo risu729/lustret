@@ -98,6 +98,48 @@ func fetch(t *testing.T, client *http.Client, address string, body []byte) (int,
 	return response.StatusCode, answer
 }
 
+// The server would otherwise first read the request to its end and close it,
+// which can cut off an answer that has started.
+func TestProxyPassesOnAnAnswerBeforeTheRequestEnds(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			t.Error(err)
+		}
+		_, _ = io.CopyN(w, r.Body, 9)
+	}))
+	t.Cleanup(site.Close)
+	var asked []string
+	client := proxied(t, site, &asked)
+	body, upload := io.Pipe()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://shop.example.com/", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan string, 1)
+	go func() {
+		defer close(answered)
+		response, err := client.Do(request)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = response.Body.Close() }()
+		answer, _ := io.ReadAll(response.Body)
+		answered <- string(answer)
+	}()
+	_, _ = io.WriteString(upload, "synthetic")
+	select {
+	case answer := <-answered:
+		if answer != "synthetic" {
+			t.Errorf("answer %q", answer)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("no answer before the end of the request")
+	}
+	_ = upload.Close()
+	<-answered
+}
+
 func TestProxyCarriesMoreThanOneWindowBothWays(t *testing.T) {
 	body := bytes.Repeat([]byte("synthetic "), window/2)
 	echo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
