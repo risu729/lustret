@@ -208,7 +208,10 @@ exit mode. A page, API and CDN can use different routes. Direct traffic
 does not inherit the network selection. The owner accepted this limitation
 on 2026-12-23. An
 [option that turns off traffic Lustret cannot relay](https://github.com/risu729/lustret/issues/23)
-waits for a real use case.
+waits for a real use case. A
+[local trial](network.md#what-chrome-sends-around-its-proxy) found that of the
+transports tested only WebRTC's UDP goes around the proxy, and that one managed
+policy stops it. DNS queries for TURN servers still leave.
 
 | Flow | Initial behavior | Failure boundary |
 | --- | --- | --- |

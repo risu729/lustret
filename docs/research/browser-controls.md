@@ -336,9 +336,11 @@ The temporary context used
 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`. The persistent
 profile set `webrtc.ip_handling_policy` to `default` or
 `disable_non_proxied_udp` and checked the stored setting after shutdown. Compare
-within rows because the contexts differ. Chrome
+within rows because the contexts differ. The flag had no effect in a
+[later trial](network.md#what-chrome-sends-around-its-proxy) either, which also
+tested the
 [managed policy](https://github.com/chromium/chromium/blob/main/components/policy/resources/templates/policy_definitions/WebRtc/WebRtcIPHandling.yaml)
-was untested. No call, media permission or public network was involved.
+and a flag that works. No call, media permission or public network was involved.
 
 ### Sites advertising HTTP/3
 

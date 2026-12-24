@@ -74,6 +74,57 @@ exit visible to an origin are four different observations.
   and outside every boundary. A gap in an exclusion list can send an unrelated
   range toward the network's default route.
 
+## What Chrome sends around its proxy
+
+On 2026-12-24 UTC a [local trial](fixtures/transports/) ran headless Chrome
+Stable 159.0.8154.112 on a virtual link with direct UDP and TCP available. It
+prepares [issue 23](https://github.com/risu729/lustret/issues/23), an option
+that turns off traffic Lustret cannot relay. The owner asked for the trial only.
+The option is not built and waits for a real use case. All three runs gave the
+same results. The sites asked for HTTP/3 from the first request on.
+
+| Setup | Page | WebSocket | WebTransport | STUN over UDP |
+| --- | --- | --- | --- | --- |
+| No proxy | HTTP/3, direct | Direct | Direct | Sent |
+| No proxy, policy `QuicAllowed` false | HTTP/1.1, direct | Direct | Direct | Sent |
+| HTTP proxy, as in the guest | HTTP/1.1, proxy | Proxy | Failed | **Sent** |
+| Proxy and `--disable-quic` | HTTP/1.1, proxy | Proxy | Failed | **Sent** |
+| Proxy and `--force-webrtc-ip-handling-policy` | HTTP/1.1, proxy | Proxy | Failed | **Sent** |
+| Proxy and `--webrtc-ip-handling-policy` | HTTP/1.1, proxy | Proxy | Failed | None |
+| Proxy and preference `webrtc.ip_handling_policy` | HTTP/1.1, proxy | Proxy | Failed | None |
+| Proxy and policy `WebRtcIPHandling` | HTTP/1.1, proxy | Proxy | Failed | None |
+
+The WebRTC settings all had the value `disable_non_proxied_udp`.
+
+- **The proxy setting alone** already moves pages from HTTP/3 to HTTP/1.1 and
+  stops WebTransport. Of the transports tested only the UDP traffic of WebRTC
+  went around it.
+- **One managed policy**, `WebRtcIPHandling`, stopped that UDP traffic. A page
+  cannot change it. The flag with `force` in its name had no effect, which
+  explains the
+  [earlier failure](browser-controls.md#webrtc-while-https-uses-a-proxy).
+- **Calls** then need a TURN server over TCP or TLS. Chrome still asked the
+  proxy for both. A connection between two peers of the same page failed. The
+  proxy in the guest allows only ports 80 and 443, so many TURN servers stay
+  unreachable.
+- **`QuicAllowed` false** did not stop WebTransport without a proxy.
+- **A proxy exclusion** for one host sent its WebSocket and WebTransport
+  directly, also with both policies set.
+- **A stopped proxy** failed the page with `ERR_PROXY_CONNECTION_FAILED`. Chrome
+  did not try the direct route.
+- **DNS** queries for the names of TURN servers still left, also with the
+  policy. A page chooses these names, so it can send data to a DNS server that
+  way. No other name was looked up with a proxy, except the excluded host. An
+  earlier version of the trial also saw a query for a `preconnect` hint.
+- **Loopback and link-local addresses** go around the proxy by
+  [Chrome's own rule](https://chromium.googlesource.com/chromium/src/+/HEAD/net/docs/proxy.md#implicit-bypass-rules).
+
+IPv6 is still open, because the kernel of the test machine had none. Issue 23
+asks for it, so test it before building the option. The servers were synthetic.
+These settings bind Chrome only. Other processes in the guest could still
+connect. The guest has no direct Internet access today, so none of this traffic
+leaves it with or without the option.
+
 ## Public WSS versus intercepted WS
 
 In each configuration, alternate two routes to the same handler, authorization
