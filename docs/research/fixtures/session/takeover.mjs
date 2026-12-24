@@ -82,14 +82,17 @@ async function connect() {
   let last = 0;
   function send(method, params = {}) {
     last += 1;
-    const { promise, resolve } = Promise.withResolvers();
-    waiting.set(last, resolve);
+    const reply = Promise.withResolvers();
+    waiting.set(last, reply);
     socket.send(JSON.stringify({ id: last, method, params }));
-    return promise;
+    return reply.promise;
   }
   socket.addEventListener("message", ({ data }) => {
     const { id, result, method, params } = JSON.parse(data);
-    waiting.get(id)?.(result);
+    if (waiting.has(id)) {
+      waiting.get(id).resolve(result);
+      waiting.delete(id);
+    }
     if (method !== "Page.screencastFrame") return;
     frames.push({ at: performance.now(), bytes: Buffer.from(params.data, "base64").length });
     send("Page.screencastFrameAck", { sessionId: params.sessionId });
