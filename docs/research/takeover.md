@@ -130,10 +130,11 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
    costs nothing.
 2. Every reply of a task that needs a person contains the link to the
    [page](../../mcp/page/page.js) of the task, `/task/` and the task ID on the
-   host of the MCP endpoint. The same login of the owner protects both, and the
-   link holds no key. Opening the page alone changes nothing. A start is
-   possible only while the last operation asks for a person. It is an operation
-   of its own and uses the next operation ID, so no script can run beside it.
+   host of the MCP endpoint. The same login of the owner protects both, which
+   the owner chose on 2026-12-24, and the link holds no key. Opening the page
+   alone changes nothing. A start is possible only while the last operation asks
+   for a person. It is an operation of its own and uses the next operation ID,
+   so no script can run beside it.
 3. A stopped browser starts again from its saved profile. Its tabs are gone, and
    the owner can open the kept address again. What was filled in is lost, and so
    are logins that last only until the browser closes. If another task has the
@@ -148,10 +149,11 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
    [fixed set of wishes](../../guest/README.md) and no DevTools command.
    Nothing of this is logged or stored. A new connection replaces the earlier
    one.
-7. The owner gives the browser back or ends the task. The agent then gets a new
-   operation ID from `status` and has to read the page before it acts. After an
-   end, every call is refused with `ended_by_owner`, and a named profile is
-   saved.
+7. The owner gives the browser back or ends the task, also after typing
+   something. The owner decided on 2026-12-24 to make this choice each time. The
+   agent then gets a new operation ID from `status` and has to read the page
+   before it acts. After an end, every call is refused with `ended_by_owner`,
+   and a named profile is saved.
 8. A takeover ends after ten minutes without input, five minutes without a
    connection or one hour. If the owner has done anything in the page, the task
    ends too, because the agent could read it. Otherwise the last operation asks
@@ -177,5 +179,3 @@ site.
 
 - Is there a need beyond [managed Pateat](lustret-pateat.md), which is planned
   to handle sign-in, passkeys and codes by itself?
-- May the agent go on after the owner typed something into the page? So far the
-  owner chooses at the end.
