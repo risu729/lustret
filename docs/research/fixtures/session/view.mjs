@@ -15,32 +15,33 @@ const page = (body) => `<!doctype html><meta charset="utf-8"><body style="margin
 // Goes into an attribute, so it has no double quotes.
 const send = "(text) => fetch('/seen', { method: 'POST', body: text })";
 const seen = [];
-let port;
-const pages = {
-  "/": () =>
-    page(`<title>Shop</title><h1 style="height:40px;margin:0">Shop</h1>
+const pages = new Map();
+const shop = (port) =>
+  page(`<title>Shop</title><h1 style="height:40px;margin:0">Shop</h1>
 <iframe src="http://pay.localhost:${port}/pay" style="width:400px;height:100px;border:0"></iframe>
 <p><button id="ask" style="width:100px;height:40px" onclick="(${send})(String(confirm('Sure?')))">Ask</button>
 <a target="_blank" href="/more" style="position:absolute;left:200px;top:160px;height:40px">More</a>
 <div id="box" style="width:100px;height:100px;background:red"></div>
 <script>setInterval(() => {
   if (document.title === "Moving") document.getElementById("box").style.marginLeft = (Date.now() / 5) % 400 + "px";
-}, 16);</script>`),
-  "/pay": () =>
-    page(`<form onsubmit="(${send})(card.value); return false">
+}, 16);</script>`);
+pages.set(
+  "/pay",
+  page(`<form onsubmit="(${send})(card.value); return false">
 <input id="card" style="width:200px;height:30px"><button style="width:80px;height:30px">Pay</button></form>`),
-  "/more": () => page("<title>More</title><h1>More</h1>"),
-};
+);
+pages.set("/more", page("<title>More</title><h1>More</h1>"));
 const site = createServer(async (request, response) => {
   if (request.method === "POST")
     seen.push(Buffer.concat(await Array.fromAsync(request)).toString());
   response.setHeader("content-type", "text/html");
-  response.end(pages[request.url]?.() ?? "");
+  response.end(pages.get(request.url));
 }).listen(0, "127.0.0.1");
 await new Promise((resolve) => {
   site.once("listening", resolve);
 });
-({ port } = site.address());
+const { port } = site.address();
+pages.set("/", shop(port));
 const origin = `http://shop.localhost:${port}`;
 
 let at = Date.now();
