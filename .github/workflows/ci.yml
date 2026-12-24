@@ -26,11 +26,6 @@ jobs:
         uses: jdx/mise-action@v5.6.2
         with:
           version: 2026.12.14
-      - name: Check repository
-        shell: bash
-        run: mise run ci
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       - name: Check browser image inputs
         id: image
         shell: bash
@@ -38,18 +33,15 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |-
           bash .github/scripts/image-scope.sh "${BASE}" >> "${GITHUB_OUTPUT}"
-      - name: Build and test the browser in isolation
-        if: ${{ steps.image.outputs.required != 'false' }}
+      # The image takes minutes to build, so the other checks run beside it.
+      - name: Check repository and test the browser in isolation
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.image.outputs.required }}
         run: |-
-          set -euo pipefail
-          image="${RUNNER_TEMP}/lustret-build.id"
-          docker build --platform linux/amd64 --pull --no-cache \
-            --iidfile "${image}" guest
-          id="$(cat "${image}")"
-          bash guest/check-image.sh "${id}" --hosted
-          status="$(bash guest/check-updates.sh "${id}")"
-          echo "Debian package status is ${status}"
-          test "${status}" = current
-          # Reuses the layers of the build above.
-          mise run check:runtime
+          tasks=(ci)
+          if [[ ${IMAGE} != false ]]; then
+            tasks+=(::: check:image ::: check:runtime)
+          fi
+          mise run "${tasks[@]}"
