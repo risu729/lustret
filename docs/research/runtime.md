@@ -180,9 +180,20 @@ for the link click, and the page received no request. With
 `OPENCODE_BROWSER_HUMAN_INPUT=off` all 14 runs completed. The two series
 overlapped on one machine. The setting turns off the
 [input pacing](browser-controls.md#when-a-click-outlasts-the-download), which
-moves the pointer in steps. The cause inside browse or Chrome is unknown.
-Lustret therefore turns it off. A site can tell such input from a person's more
-easily. Test it again with each browse update.
+moves the pointer in steps. Lustret therefore turns it off. A site can tell such
+input from a person's more easily.
+
+On 2026-12-24 UTC the cause turned out to be in browse 0.5.1. During `execute`
+it did not mark the tab as in use, so it never asked Chrome to treat the tab as
+the front one. A page then saw `document.visibilityState` as `hidden`, got no
+animation frames, and its timers could stall. The `tabs` list also said that the
+tab was not busy while a script ran, so Lustret's check that a cancelled script
+had stopped proved nothing.
+[Release 0.5.2](https://github.com/anomalyco/browse/blob/v0.5.2/changelog/0.5.2.md)
+keeps the tab busy from the start of the script. With the default pacing the
+`mcp` trial then completed in 16 of 16 runs. In the same period 9 of 16 runs
+with 0.5.1 completed, and the others reported the link click as timed out. The
+pacing stays off until a separate change turns it on again.
 
 ## Running a whole task
 
@@ -232,6 +243,14 @@ inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It
 did so over its MCP server, its CLI and the relay's HTTP route. A script
 therefore cannot close a tab or wait for a person. Popups and tabs stay open
 until the browser stops.
+
+With browse 0.5.2 `page.close()`, `context.pages()` and `context.newPage()` work
+inside `execute`. `handoff()` no longer fails but waits for a person, whom
+nothing can bring there yet. The script then runs until a cancel or the task's
+limit of ten minutes. The session trial also checks that a page sees itself as
+visible and gets animation frames, also behind two other tabs, that it can be
+clicked there, and that its tab is busy only while the script runs. It passed
+with 0.5.2. With 0.5.1 it failed at the page behind.
 
 Killing the client or sending `notifications/cancelled` both stopped a running
 script. Browse sent no reply to the cancelled request. Its `tabs` tool then no

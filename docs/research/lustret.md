@@ -220,8 +220,8 @@ not stored.
   to bound the cost.
 - One [browse client](../../runtime/script.mjs) runs per script. A script
   without a tab gets a new one. `personNeeded` stays false until managed Pateat
-  can report it. A script cannot
-  [close a tab or call `handoff()`](runtime.md#running-a-whole-task).
+  can report it. A script cannot get an answer from
+  [`handoff()`](runtime.md#running-a-whole-task).
 
 The [click timeouts](runtime.md#clicks-that-never-ended) seen with `execute`
 disappeared without paced input. Always include a short text result. Recheck the

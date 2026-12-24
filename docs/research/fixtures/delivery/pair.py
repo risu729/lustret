@@ -80,12 +80,8 @@ def prepare(trial):
     src = Path("/work/extension")
     shutil.copytree("/extension", src)
     manifest = json.loads((src / "manifest.json").read_text())
-    assert (
-        manifest["version"] == "0.5.1"
-        and not manifest.get("key")
-        and not manifest.get("update_url")
-    )
-    extension = trial.pack(src, "0.5.1")
+    assert not manifest.get("key") and not manifest.get("update_url")
+    extension = trial.pack(src, manifest["version"])
     os.environ["OPENCODE_BROWSER_STORE_ID"] = extension.id
     trial.select(extension)
     return extension

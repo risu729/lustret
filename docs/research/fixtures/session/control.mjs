@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ownerBrowsers } from "./browsers.mjs";
 import { containerGuest } from "./container.mjs";
+import { openTabs } from "./script.mjs";
 import { session } from "./session.mjs";
 import { accepts, container, copies, image, others, quiet, relay, until } from "./stand-in.mjs";
 import { nodeStorage } from "./test-storage.mjs";
@@ -106,6 +107,11 @@ const link = await execute(`await page.click("#next"); return await page.textCon
 assert.match(link.result.text, /^Moss 42/u);
 const shot = await execute("return await page.screenshot()", tab);
 assert.equal(shot.result.screenshots[0].mimeType, "image/png");
+// The page must behave as in front, also behind another tab.
+const front = `return await page.evaluate(() => new Promise((resolve) => {
+  requestAnimationFrame(() => resolve([document.visibilityState, document.hasFocus()].join()));
+}))`;
+assert.match((await execute(front, tab)).result.text, /^visible,true/u);
 const thrown = await execute(`throw new Error("synthetic")`, tab);
 assert.deepEqual([thrown.operation.failed, thrown.tabs.length], [true, 1]);
 
@@ -116,11 +122,17 @@ const running = execute(
   tab,
 );
 await sleep(1500);
+const busy = async () => {
+  const tabs = await openTabs({ container, lease: new AbortController().signal });
+  return tabs.map(({ busy: used }) => used);
+};
+assert.deepEqual(await busy(), [true]);
 const from = performance.now();
 const cancelled = await task.call("cancel", { operation: last });
 console.log(JSON.stringify({ cancelMs: Math.round(performance.now() - from) }));
 assert.equal(cancelled.operation.phase, "unknown");
 assert.equal((await running).result, null);
+assert.deepEqual(await busy(), [false]);
 const ticks = requests.length;
 await sleep(1000);
 assert(ticks > 5 && requests.length === ticks, "The script went on after the cancel");
@@ -165,6 +177,8 @@ const visit = async (url) => {
 await visit(shop);
 const open3 = await visit(other);
 assert.equal(open3.length, 3);
+const behind = await execute(`await page.click("h1"); ${front}`, open3[0].tab);
+assert.match(behind.result.text, /^visible,true/u);
 const clear = (args) => task.call("clear_site_data", { operation: next, ...args });
 const { confirm } = await clear({ site: "app.example.localhost" });
 assert.equal(confirm, "example.localhost");

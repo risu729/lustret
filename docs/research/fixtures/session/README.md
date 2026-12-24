@@ -27,15 +27,18 @@ per script and `PASS` at the end.
 
 1. Fill in a form and click in the first script. Follow the link in the second.
    The page accepts trusted input only.
-2. Return a screenshot. Throw an error. The tab must stay usable.
+2. Return a screenshot. Read that the page is visible and gets animation frames.
+   Throw an error. The tab must stay usable.
 3. Cancel a script that sends requests. The outcome is unknown and no further
-   request may arrive. The next script uses the same tab.
+   request may arrive. Browse must report the tab as busy before the cancel and
+   as idle after it. The next script uses the same tab.
 4. Pass three minutes without use. No process may remain and the copy must not
    contain the relay's token. An old tab handle is refused. The next script
    finds the page's marker in the restored profile, after a new pairing. The new
    relay refuses the old token.
 5. Close the task. Another task finds the marker in the same named profile.
-6. Seed two synthetic sites and clear one of them. Only its tab may close and
+6. Seed two synthetic sites. Click in the first tab, behind the two others.
+   Clear one site. Only its tab may close and
    only its data may go, although the page writes again while it closes.
 7. Kill the relay during a script. The task must end without reporting the
    operation as completed. No process and no copy of the profile may remain.
