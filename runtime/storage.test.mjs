@@ -20,12 +20,10 @@ before(async () => {
 });
 after(() => server.dispose());
 
-// The Worker refuses a large body without reading it, and the runtime then closes
-// the connection. A later request must not meet that one while it closes.
 async function send(method, path, { body, ...headers } = {}) {
   const response = await server.dispatchFetch(`http://files.test${path}`, {
     method,
-    headers: { ...headers, connection: "close" },
+    headers,
     body,
   });
   return { status: response.status, headers: response.headers, text: await response.text() };
@@ -136,6 +134,13 @@ test("parts become one file, also from a copied range", async () => {
   assert(text === `${large}synthetic end`);
 });
 
+test("a write over the budget gets an error that the mount does not repeat", async () => {
+  const headers = { "x-task": "tasks/budget/", "x-budget": "8" };
+  const refused = await send("PUT", "/files/out/a", { ...headers, body: "synthetic" });
+  assert.deepEqual([refused.status, values(refused.text, "Code")], [403, ["QuotaExceeded"]]);
+  assert.equal((await send("PUT", "/files/out/a", { ...headers, body: "8 bytes." })).status, 200);
+});
+
 test("the guest cannot break its folder or keep the Worker busy", async () => {
   const headers = { "x-task": "tasks/hostile/" };
   const bad = await send("PUT", "/files/out/a%01b", { ...headers, body: "synthetic" });
@@ -144,13 +149,8 @@ test("the guest cannot break its folder or keep the Worker busy", async () => {
   const began = performance.now();
   assert.equal((await send("POST", "/files?delete", long)).status, 400);
   assert(performance.now() - began < 5000);
+  // The Worker refuses this one without reading it, and the runtime then closes
+  // the connection. Keep it last, so that no other request meets that.
   const larger = { ...headers, body: "x".repeat(2 ** 21 + 1) };
   assert.equal((await send("POST", "/files?delete", larger)).status, 400);
-});
-
-test("a write over the budget gets an error that the mount does not repeat", async () => {
-  const headers = { "x-task": "tasks/budget/", "x-budget": "8" };
-  const refused = await send("PUT", "/files/out/a", { ...headers, body: "synthetic" });
-  assert.deepEqual([refused.status, values(refused.text, "Code")], [403, ["QuotaExceeded"]]);
-  assert.equal((await send("PUT", "/files/out/a", { ...headers, body: "8 bytes." })).status, 200);
 });
