@@ -413,8 +413,8 @@ open and keeps that embedded data, as in Chrome.
 Authorized clients, conversations and scheduled jobs can share a known
 profile of the same owner. A name does not select vault permissions,
 settings or a network. Keep tabs, files and operation receipts task-local.
-The first version permits one task at a time. See
-[concurrent use](https://github.com/risu729/lustret/issues/12) for later work.
+Only one task at a time can use it. See the
+[evaluation of concurrent use](concurrent-tasks.md).
 
 One private [Durable Object per owner](../../runtime/browsers.mjs) counts the
 running browsers and holds the saved copy of every named profile. The first

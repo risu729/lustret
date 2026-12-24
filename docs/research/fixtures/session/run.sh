@@ -2,8 +2,9 @@
 # Drive real Chrome and browse through the task session in one sandbox.
 set -euo pipefail
 umask 077
-if [[ ${EUID} == 0 || $# != 2 ]]; then
-	echo 'Usage: run.sh CHROME_DIR BROWSE_DIR' >&2
+trial=${3:-control}
+if [[ ${EUID} == 0 || $# -lt 2 || $# -gt 3 || ! ${trial} =~ ^(control|sharing)$ ]]; then
+	echo 'Usage: run.sh CHROME_DIR BROWSE_DIR [control|sharing]' >&2
 	exit 2
 fi
 script=$(realpath -e -- "$0")
@@ -33,7 +34,7 @@ timeout -k 8s 240s bwrap \
 	--ro-bind "${browse}" /checked \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
 	--tmpfs /files --tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
-	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules --ro-bind "${here}/control.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
+	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules --ro-bind "${here}/${trial}.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
 	--ro-bind "${here}/guest.sh" /trial/guest.sh --ro-bind "${root}/guest" /trial/guest --remount-ro /trial \
 	--chdir /work --setenv HOME /work --setenv PATH /opt/go/bin:/usr/bin:/bin \
 	--setenv LANG C.UTF-8 --setenv TRIAL_PARENT_NETWORK "${network}" \

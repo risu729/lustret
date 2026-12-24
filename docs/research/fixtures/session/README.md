@@ -49,3 +49,10 @@ per script and `PASS` at the end.
    operation as completed. No process and no copy of the profile may remain.
 
 See the [results and limitations](../../runtime.md#running-a-whole-task).
+
+## Two tasks and one profile
+
+Add `sharing` to the command to run [the second driver](sharing.mjs) instead. It
+shares one browser between two tasks and then copies one saved profile, which
+the task session forbids. It prints and checks each
+[observation](../../concurrent-tasks.md).
