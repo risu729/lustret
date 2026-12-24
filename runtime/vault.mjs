@@ -38,8 +38,10 @@ export function vaultLaunches(vault, wait = patience) {
     async ask(id, body) {
       const launch = current;
       if (!launch?.account || launch.id !== id) return null;
-      const { userId, keyGeneration, region } = launch.account;
-      if (body?.op === "session") return { connectionId, userId, keyGeneration, region };
+      const { userId, keyGeneration, region, server } = launch.account;
+      // Recludat names Bitwarden's cloud by its region or a Vaultwarden server by
+      // its origin. JSON leaves out the other one.
+      if (body?.op === "session") return { connectionId, userId, keyGeneration, region, server };
       const reply = await vault.request({ launchId: id, userId, keyGeneration }, body);
       if (current === launch) return reply;
       // The browser has ended in the meantime. This request may have opened a scan.
