@@ -121,7 +121,7 @@ test("The host for files only passes on links", async () => {
     FILES_LIMIT: {
       async limit({ key }) {
         counted.push(key);
-        return { success: counted.length < 4 };
+        return { success: counted.length < 6 };
       },
     },
     RUNTIME: {
@@ -155,16 +155,28 @@ test("The host for files only passes on links", async () => {
     assert.equal((await get(env.FILES_HOST, { path })).status, 404, path);
   assert.deepEqual(counted, ["192.0.2.1"]);
   // One client can use every address of an IPv6 /64.
-  for (const address of ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2::7"])
+  for (const address of [
+    "2001:db8:1:2:3:4:5:6",
+    "2001:db8:1:2::7",
+    "2001:db8::1",
+    "2001:db8::2:3:4:5",
+  ])
     // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
     assert.equal((await get(env.FILES_HOST, { address })).status, 200);
-  assert.deepEqual(counted.slice(1), ["2001:db8:1:2", "2001:db8:1:2"]);
+  assert.deepEqual(counted.slice(1), [
+    "2001:db8:1:2",
+    "2001:db8:1:2",
+    "2001:db8:0:0",
+    "2001:db8:0:0",
+  ]);
   const passed = ["GET", link];
-  assert.deepEqual(seen, [passed, passed, passed]);
-  assert.equal((await get(env.FILES_HOST)).status, 429);
+  assert.deepEqual(seen, [passed, passed, passed, passed, passed]);
+  const refused = await get(env.FILES_HOST);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.headers.get("retry-after"), "60");
   // Without the limit the host stays closed.
   assert.equal((await get(env.FILES_HOST, { FILES_LIMIT: undefined })).status, 500);
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 5);
 });
 
 test("Only the owner's Access assertion reaches the transport", async () => {

@@ -167,7 +167,8 @@ These choices are open to change:
   [rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
   and answers 429 after 60 in a minute. It counts each client's address (each
   `/64` with IPv6) in each Cloudflare location. The limit is approximate and
-  does not stop a flood from many addresses.
+  does not stop a flood from many addresses. Someone who shares the client's
+  address and location could use up its 60.
 - A link works for ten minutes. It names one version of one file. A download can
   be repeated within that time. An upload cannot replace a complete one.
 - An upload must have exactly the announced size, up to 100 MB. That is
