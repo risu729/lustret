@@ -9,7 +9,6 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:https";
@@ -280,7 +279,7 @@ try {
     database.close();
   });
   await damaged("overwritten with zeros", (path) => {
-    writeFileSync(path, Buffer.alloc(statSync(path).size));
+    writeFileSync(path, Buffer.alloc(readFileSync(path).length));
   });
 } finally {
   server.closeAllConnections();
