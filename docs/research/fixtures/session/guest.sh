@@ -16,5 +16,8 @@ install -m 0444 /work/out/browse.crx /work/out/extension.id /opt/lustret/
 install -m 0444 -t /opt/google/chrome/extensions /work/out/*.json
 export CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOCACHE=/work/cache GOFLAGS=-buildvcs=false
 cp -R /trial/guest/supervisor /work/source
+cp -R /opt/vendor /work/source/vendor
 go -C /work/source build -ldflags "-X main.product=Chrome/${deb%-*}" -o /opt/lustret/supervisor .
+go -C /work/source build -o /opt/lustret/files ./cmd/files
+mkdir /files/in
 exec /opt/node /trial/control.mjs
