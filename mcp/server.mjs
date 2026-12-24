@@ -151,10 +151,19 @@ function respond(status, base) {
   return response;
 }
 
+const fileLink = /^\/[0-9a-f]{64}$/u;
+
 // The links of create_upload and create_download. A client's shell has no
 // login, so this host has no Access application. It serves nothing else.
 async function serveFile(request, env) {
+  if (!fileLink.test(new URL(request.url).pathname)) return respond(404);
   try {
+    // One private object finds and issues every link. Keep a flood of guesses away.
+    const address = request.headers.get("cf-connecting-ip") ?? "";
+    // One IPv6 client owns the last four groups of its address.
+    const key = address.split(":").slice(0, 4).join(":");
+    const { success } = await env.FILES_LIMIT.limit({ key });
+    if (!success) return respond(429);
     const result = await env.RUNTIME.fetch(request);
     const response = respond(result.status, result);
     response.headers.set("Content-Security-Policy", "default-src 'none'; sandbox");

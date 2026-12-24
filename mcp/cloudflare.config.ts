@@ -14,6 +14,11 @@ export default defineConfig({
       MCP_HOST: bindings.secret(),
       // A host of its own for file links, without an Access application.
       FILES_HOST: bindings.secret(),
+      // Requests to that host from one address in one Cloudflare location.
+      FILES_LIMIT: bindings.rateLimit({
+        namespace: "729001",
+        simple: { limit: 60, period: 60 },
+      }),
       ACCESS_ISSUER: bindings.secret(),
       ACCESS_AUDIENCE: bindings.secret(),
       OWNER_SUBJECT: bindings.secret(),

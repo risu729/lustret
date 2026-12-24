@@ -286,6 +286,11 @@ return JSON.stringify(attached);`,
   // The host serves no tool, and the host of the tools serves no file.
   assert.equal((await send(`https://${settings.FILES_HOST}/mcp`)).status, 404);
   assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 404);
+  // Many guesses from one address stop before the private Worker.
+  const guess = `https://${settings.FILES_HOST}/${"0".repeat(64)}`;
+  const guesses = await Promise.all(Array.from({ length: 100 }, () => send(guess)));
+  const answers = new Set(guesses.map(({ status }) => status));
+  assert.deepEqual(answers, new Set([404, 429]));
 });
 
 test("Chrome reaches public sites through the network Worker", limit, async (t) => {
