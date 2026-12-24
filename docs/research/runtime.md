@@ -222,6 +222,11 @@ of the other site. For `localhost`, which Chrome splits into several sites, it
 deleted nothing. Synthetic replies covered the other failures. A larger profile
 was not measured.
 
+On 2026-12-24 the trial no longer started, because the runtime had since gained
+the mount of the task's files and the supervisor a Go module. CI does not run
+it. After the repair four of four runs passed with the same Chrome and browse.
+The mount is simulated, so only the order of its calls is checked.
+
 Browse 0.5.1 answered some functions inside `execute` with "This tool runs only
 inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It
 did so over its MCP server, its CLI and the relay's HTTP route. A script

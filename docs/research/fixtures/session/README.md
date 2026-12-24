@@ -6,7 +6,8 @@ Run the [task session](../../../../runtime/session.mjs), the
 [container adapter](../../../../runtime/container.mjs) and the
 [guest supervisor](../../../../guest/supervisor/) with real Chrome and browse.
 The clock and the Container API are [simulated](stand-in.mjs), including the
-mount of the task's files.
+mount of the task's files. The mount is an empty file system that is always
+there, so the trial checks only the order of the calls.
 
 Follow the [input setup](../delivery/README.md#prepare-the-inputs). Use an
 unprivileged user on Linux amd64 with nested user namespaces, bubblewrap,
@@ -18,11 +19,11 @@ mise exec -- bash docs/research/fixtures/session/run.sh "$chrome" "$scratch"
 ```
 
 [The launcher](run.sh) starts a new network namespace with only loopback and
-temporary writable mounts. It first downloads the supervisor's Go modules, which
-`go.sum` verifies, and gives the sandbox a read-only copy. [The setup](guest.sh)
-packs the extension with a new key and builds the guest programs offline, as the
-image does. [The driver](control.mjs) prints one line per script and `PASS` at
-the end.
+temporary writable mounts. It first copies the supervisor's Go modules, which
+`go.sum` verifies, into a temporary directory for the sandbox.
+[The setup](guest.sh) packs the extension with a new key and builds the guest
+programs offline, as the image does. [The driver](control.mjs) prints one line
+per script and `PASS` at the end.
 
 1. Fill in a form and click in the first script. Follow the link in the second.
    The page accepts trusted input only.

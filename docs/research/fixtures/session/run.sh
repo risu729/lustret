@@ -14,21 +14,22 @@ browse=$(realpath -e -- "$2")
 [[ -x "${chrome}/chrome" && -d "${chrome}/extensions" ]]
 [[ -x "${browse}/browse" && -f "${browse}/extension/manifest.json" ]]
 goroot=$(GOTOOLCHAIN=local go env GOROOT)
+modules=$(mktemp -d)
+trap 'rm -rf -- "${modules}"' EXIT
 # Verified against go.sum here, because the sandbox has no network.
-GOTOOLCHAIN=local go -C "${root}/guest/supervisor" mod download
-modules=$(go env GOMODCACHE)
+GOTOOLCHAIN=local go -C "${root}/guest/supervisor" mod vendor -o "${modules}/vendor"
 node=$(node -p 'process.execPath')
 network=$(readlink /proc/self/ns/net)
 files=()
 for name in browser-run browsers container guest mount operations refusal script session site storage temporary-task test-storage unnamed; do
 	files+=(--ro-bind "${root}/runtime/${name}.mjs" "/trial/${name}.mjs")
 done
-exec timeout -k 8s 240s bwrap \
+timeout -k 8s 240s bwrap \
 	--unshare-net --unshare-user --unshare-pid --unshare-uts --unshare-ipc \
 	--clearenv --new-session --die-with-parent --proc /proc --dev /dev \
 	--ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
 	--ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
-	--ro-bind "${chrome}" /opt/google/chrome --ro-bind "${goroot}" /opt/go --ro-bind "${modules}" /opt/modules --ro-bind "${node}" /opt/node \
+	--ro-bind "${chrome}" /opt/google/chrome --ro-bind "${goroot}" /opt/go --ro-bind "${modules}/vendor" /opt/vendor --ro-bind "${node}" /opt/node \
 	--ro-bind "${browse}" /checked \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
 	--tmpfs /files --tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
