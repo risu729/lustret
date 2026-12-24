@@ -38,7 +38,8 @@ let shown = "";
 let current = "";
 // The tab that the browser was asked for and has not shown yet.
 let wanted = "";
-let again;
+// How many wishes for a tab this connection has sent.
+let asked = 0;
 let address = null;
 // The owner asked for the page at address. Change to it once it is there.
 let opening = false;
@@ -69,6 +70,7 @@ function pause() {
   clear();
   shown = "";
   wanted = "";
+  asked = 0;
   at("acting").inert = true;
   for (const dialog of document.querySelectorAll("dialog")) dialog.close();
 }
@@ -80,78 +82,80 @@ function leave(text, start) {
   tell(text, start);
 }
 
-const states = {
-  offered({ message, running, refused, freeAt }) {
-    failures = 0;
-    at("message").textContent = message;
-    show("asked", message !== "");
-    if (refused) {
-      const free = freeAt
-        ? ` ${new Date(freeAt).toLocaleTimeString("ja")} ごろに空く見込みです。`
-        : "";
-      const why = refusals[refused] ?? "ブラウザを始められませんでした。";
-      return leave(why + free, "もう一度試す");
-    }
-    leave(
-      running
-        ? "AI が、あなたの操作を待っています。"
-        : "AI が、あなたの操作を待っています。ブラウザは止まっています。始めるとログインは戻りますが、開いていたページは閉じています。",
-      "操作を始める",
-    );
-  },
-  starting: () => tell("ブラウザを準備しています。"),
-  held() {
-    if (acting) return send({ start: true });
-    tell("このタスクは、あなたが操作している途中です。", "操作を続ける");
-  },
-  active(message) {
-    ({ address } = message);
-    typed ||= message.typed;
-    at("open").textContent = `${address} を開く`;
-    acting = true;
-    at("acting").inert = false;
-    show("about", false);
-    show("acting", true);
-  },
-  over({ reason }) {
-    over = true;
-    show("asked", false);
-    leave(reasons[reason] ?? reasons.no_task);
-  },
-};
+function offered({ message, running, refused, freeAt }) {
+  failures = 0;
+  at("message").textContent = message;
+  show("asked", message !== "");
+  if (refused) {
+    const free = freeAt
+      ? ` ${new Date(freeAt).toLocaleTimeString("ja")} ごろに空く見込みです。`
+      : "";
+    const why = refusals[refused] ?? "ブラウザを始められませんでした。";
+    return leave(why + free, "もう一度試す");
+  }
+  leave(
+    running
+      ? "AI が、あなたの操作を待っています。"
+      : "AI が、あなたの操作を待っています。ブラウザは止まっています。始めるとログインは戻りますが、開いていたページは閉じています。",
+    "操作を始める",
+  );
+}
+function begin(message) {
+  ({ address } = message);
+  typed ||= message.typed;
+  at("open").textContent = `${address} を開く`;
+  acting = true;
+  at("acting").inert = false;
+  show("about", false);
+  show("acting", true);
+}
+function change(message) {
+  switch (message.state) {
+    case "offered":
+      return offered(message);
+    case "starting":
+      return tell("ブラウザを準備しています。");
+    case "held":
+      if (acting) return send({ start: true });
+      return tell("このタスクは、あなたが操作している途中です。", "操作を続ける");
+    case "active":
+      return begin(message);
+    case "over":
+      over = true;
+      show("asked", false);
+      leave(reasons[message.reason] ?? reasons.no_task);
+  }
+}
 
-// Change to a tab. Until its first frame no input goes out, because it could
+// Change to a tab. No input goes out until its first frame, because it could
 // reach a site that the owner does not see yet.
 function look(tab) {
   wanted = tab;
+  asked += 1;
   shown = "";
   at("origin").textContent = "";
   clear();
   send({ tab });
-  // The browser ignores this while it changes to another tab.
-  clearTimeout(again);
-  again = setTimeout(() => wanted && look(wanted), 3000);
 }
 // The browser sends this before the first frame of another tab, too. tab is empty
-// while it changes.
-function list({ tab, tabs }) {
+// while it changes. heard counts the wishes for a tab that it knew.
+function list({ tab, tabs, asked: heard }) {
   const has = (one) => tabs.some(({ id }) => id === one);
   const web = tabs.find(({ origin }) => /^https?:/u.test(origin));
-  if (!has(wanted)) wanted = "";
-  if (opening && web) look(web.id);
-  // Another tab came first, or this was sent before the browser heard the wish.
-  else if (wanted && tab && tab !== wanted) look(wanted);
-  // A new connection shows no tab yet. Prefer the one that was there before, then
-  // the first one with a site.
-  else if (!wanted && !tab && tabs.length > 0) look(has(current) ? current : (web ?? tabs[0]).id);
-  if (web) opening = false;
-  const now = !wanted || tab === wanted ? tab : "";
+  // A later wish is still on its way.
+  const now = heard === asked ? tab : "";
   if (now !== shown) clear();
   shown = now;
   if (shown) {
     current = shown;
     wanted = "";
   }
+  if (!has(wanted)) wanted = "";
+  if (opening && web) look(web.id);
+  // A new connection shows no tab yet. Prefer the one that was there before, then
+  // the first one with a site.
+  else if (!shown && !wanted && tabs.length > 0) look(has(current) ? current : (web ?? tabs[0]).id);
+  if (web) opening = false;
   show("lost", address !== null && !web);
   at("tabs").replaceChildren(
     ...tabs.map(({ id, title, origin }) => {
@@ -194,7 +198,7 @@ function question({ type, message, default: value }) {
 
 function hear({ data }) {
   const message = JSON.parse(data);
-  if (message.state) states[message.state]?.(message);
+  if (message.state) change(message);
   if (message.list) list(message.list);
   if (message.frame) draw(message.frame);
   if (message.dialog) question(message.dialog);

@@ -86,6 +86,9 @@ type picture struct {
 type list struct {
 	Tab  string `json:"tab"`
 	Tabs []tab  `json:"tabs"`
+	// How many wishes for a tab came before. The page sends no input until this
+	// covers its last one.
+	Asked int `json:"asked"`
 }
 
 type tab struct {
@@ -155,6 +158,7 @@ type viewer struct {
 	target  string
 	// The last tab that the page asked for.
 	wanted string
+	asked  int
 	// An attachment that is under way must end before the view can.
 	attaching bool
 	// The newest frame, its cast, how many that one has sent so far and for how
@@ -215,8 +219,13 @@ func (v *viewer) leave() bool {
 }
 
 func (v *viewer) enter(id string) bool {
-	if v.attaching || id == v.target || !v.listed(id) {
+	if v.attaching {
+		v.wanted = id
 		return true
+	}
+	if id == v.target || !v.listed(id) {
+		// The page waits for a frame after each wish.
+		return v.start()
 	}
 	if !v.leave() {
 		return false
@@ -231,8 +240,9 @@ func (v *viewer) enter(id string) bool {
 		// The tab can have closed or changed since the last list.
 		return v.list(func() bool {
 			v.attaching = false
-			if !v.listed(id) {
-				return v.tell("", "Target.detachFromTarget", params{"sessionId": session.SessionID}, nil)
+			if v.wanted != id || !v.listed(id) {
+				return v.tell("", "Target.detachFromTarget", params{"sessionId": session.SessionID}, nil) &&
+					(v.wanted == id || v.enter(v.wanted))
 			}
 			v.b.session, v.target = session.SessionID, id
 			return v.page("Page.enable", nil) &&
@@ -266,10 +276,10 @@ func (v *viewer) listed(id string) bool {
 
 // report sends the list of tabs if it differs from the last one.
 func (v *viewer) report() {
-	if v.pages == nil || v.shown.Tab == v.target && slices.Equal(v.shown.Tabs, v.pages) {
+	if v.pages == nil || v.shown.Tab == v.target && v.shown.Asked == v.asked && slices.Equal(v.shown.Tabs, v.pages) {
 		return
 	}
-	v.shown = list{v.target, v.pages}
+	v.shown = list{v.target, v.pages, v.asked}
 	v.send(news{List: &v.shown})
 }
 
@@ -372,6 +382,8 @@ func (v *viewer) grant(w wish) bool {
 		// An answer can come after its dialog.
 		return !v.asking || v.answer(w.Dialog.Accept, w.Dialog.Text)
 	case w.Tab != "":
+		v.asked++
+		defer v.report()
 		return v.enter(w.Tab)
 	case len(v.waiting) >= backlog:
 		return true
