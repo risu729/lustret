@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -173,6 +174,42 @@ func splice(client *net.TCPConn, site *tunnel) {
 	_ = client.Close()
 }
 
+// upload tells whether the transport has read a request's body to its end.
+type upload struct {
+	io.ReadCloser
+	ended atomic.Bool
+}
+
+func (u *upload) Read(p []byte) (int, error) {
+	n, err := u.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		u.ended.Store(true)
+	}
+	return n, err
+}
+
+// announceClose tells Chrome that the server will close the connection. In full
+// duplex it does so without notice when an answer leaves an upload unread, and a
+// request sent at that moment is lost.
+func announceClose(r *http.Request, answer http.Header) {
+	if body, ok := r.Body.(*upload); ok && !body.ended.Load() {
+		answer.Set("Connection", "close")
+	}
+}
+
+func passOn(r *http.Response) error {
+	// This answer needs its own Connection header.
+	if r.StatusCode != http.StatusSwitchingProtocols {
+		announceClose(r.Request, r.Header)
+	}
+	return nil
+}
+
+func reportFailure(w http.ResponseWriter, r *http.Request, _ error) {
+	announceClose(r, w.Header())
+	w.WriteHeader(http.StatusBadGateway)
+}
+
 // network is the HTTP proxy between Chrome and the runtime. The runtime
 // decides which destinations it accepts and by which route it connects.
 type network struct {
@@ -185,9 +222,11 @@ type network struct {
 func newNetwork(address string, client *http.Client) *network {
 	n := &network{address: address, client: client}
 	n.vault = &httputil.ReverseProxy{
-		Rewrite:   func(r *httputil.ProxyRequest) {},
-		Transport: client.Transport,
-		ErrorLog:  silent,
+		Rewrite:        func(r *httputil.ProxyRequest) {},
+		Transport:      client.Transport,
+		ModifyResponse: passOn,
+		ErrorHandler:   reportFailure,
+		ErrorLog:       silent,
 	}
 	n.forward = &httputil.ReverseProxy{
 		// Rewrite adds no header that tells the site about a proxy. Undo what the
@@ -212,8 +251,10 @@ func newNetwork(address string, client *http.Client) *network {
 				return site, nil
 			},
 		},
-		FlushInterval: -1,
-		ErrorLog:      silent,
+		FlushInterval:  -1,
+		ModifyResponse: passOn,
+		ErrorHandler:   reportFailure,
+		ErrorLog:       silent,
 	}
 	return n
 }
@@ -242,6 +283,9 @@ func (n *network) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// The transport may still read that body for its end, and the failure would
 		// cut off the answer.
 		_ = http.NewResponseController(w).EnableFullDuplex()
+		if r.ContentLength != 0 {
+			r.Body = &upload{ReadCloser: r.Body}
+		}
 		if r.URL.Host == vaultHost {
 			n.vault.ServeHTTP(w, r)
 			return

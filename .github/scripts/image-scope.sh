@@ -6,7 +6,7 @@ if [[ ${base} =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${base}^{tree}" 2>/dev/nu
 	git diff --quiet --no-ext-diff "${base}" HEAD -- \
 		guest runtime mcp bun.lock mise.toml ':(exclude)*.test.mjs' \
 		docs/research/fixtures/delivery .github/workflows/ci.yml \
-		.github/scripts/image-scope.sh ':(exclude)guest/README.md' ':(exclude)docs/research/fixtures/delivery/README.md'; then
+		.github/scripts/image-scope.sh .github/scripts/check-image.sh ':(exclude)guest/README.md' ':(exclude)docs/research/fixtures/delivery/README.md'; then
 	echo required=false
 else
 	echo required=true

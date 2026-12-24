@@ -76,9 +76,15 @@ vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-mcp --dry-run
 """
 
+[tasks."check:image"]
+description = "Build the browser image without a cache and test it on a hosted runner."
+run = "bash .github/scripts/check-image.sh"
+
 [tasks."check:runtime"]
 description = "Build the private Worker and its image, and run a whole task locally."
 depends = ["check:mcp"]
+# Reuses the layers of the clean build.
+wait_for = ["check:image"]
 dir = "runtime"
 run = """
 vite build --mode production
