@@ -238,6 +238,10 @@ func (n *network) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		// Otherwise the server closes the request's body when the answer starts.
+		// The transport may still read that body for its end, and the failure would
+		// cut off the answer.
+		_ = http.NewResponseController(w).EnableFullDuplex()
 		if r.URL.Host == vaultHost {
 			n.vault.ServeHTTP(w, r)
 			return
