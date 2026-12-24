@@ -1168,6 +1168,40 @@ test("captures that never end give the browser up", async (t) => {
   assert.deepEqual(screen.got.at(-1), { state: "over", reason: "no_task" });
 });
 
+test("captures that end late leave the owner the usual time", async (t) => {
+  const captures = gate();
+  const state = setup(t, { run: asking, quiet: () => captures.promise });
+  await state.execute(state.first);
+  const screen = visit(state);
+  screen.ask({ start: true });
+  await state.reached("quiet");
+  await state.until(state.at + 2.5 * minute);
+  captures.resolve();
+  await screen.heard(inState("active"));
+  await state.until(state.at + 5 * minute);
+  assert.equal(screen.acting(), true);
+});
+
+test("closing during the start of the owner's browser ends the takeover", async (t) => {
+  const starts = gate();
+  const state = setup(t, { run: asking, profile: "shop" });
+  await state.execute(state.first);
+  await state.until(state.at + 12 * minute);
+  state.faults.start = () => starts.promise;
+  const screen = visit(state);
+  state.log.length = 0;
+  screen.ask({ start: true });
+  await state.reached("start");
+  const closed = state.call("close_session");
+  await turn();
+  starts.resolve();
+  await closed;
+  await turn();
+  assert.deepEqual(screen.got.at(-1), { state: "over", reason: "closed" });
+  assert.deepEqual([screen.closed, screen.acting()], ["over", false]);
+  assert.deepEqual(visit(state).got, [{ state: "over", reason: "no_task" }]);
+});
+
 test("a second page joins a takeover that still waits for its browser", async (t) => {
   const starts = gate();
   const state = setup(t, { run: asking });

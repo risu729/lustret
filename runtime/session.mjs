@@ -557,6 +557,8 @@ export function session({
           return owner.run(browser, stopping);
         },
       });
+      // Closing the task before the browser was ready never reached the line above.
+      owner.finish("closed");
     } catch (error) {
       if (pending === owner) pending = null;
       const state = describe();
@@ -651,6 +653,8 @@ export function session({
         const age = now - operation.startedAt;
         if (operation.owner) {
           if (operation.owner.check(now)) operation.stoppedAt ??= now;
+          // The preparation was only slow.
+          else if (!operation.stopping.signal.aborted) operation.stoppedAt = null;
         } else if (age >= operationLimit) requestStop(operation);
         // Each call is new pending work with its own time limit.
         waitUntil(operation.work);
