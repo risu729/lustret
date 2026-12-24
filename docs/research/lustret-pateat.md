@@ -241,17 +241,16 @@ cannot establish the managed extension's signed ID or its update path.
 The
 [Pateat packer](https://github.com/risu729/pateat/blob/b8eaeedb467585664f2e7c77fb84ec733ee83170/docs/delivery.md#managed-extension-packaging)
 and [Lustret verifier](../../managed/README.md#evidence-and-release-checks) have
-since been tested together with synthetic releases. The packer is separate from
-the release workflow. The offline checks do not establish publisher identity or
-activate a browser session.
+since been tested together with synthetic releases, and the verifier accepts the
+first real one, v0.1.0 of 2026-12-24. The offline checks do not establish
+publisher identity or activate a browser session.
 
 Build both flavors at the same commit, version and tag. The ordinary ZIP
 retains its ID. For the managed CRX, generate a fresh key once per release
 and discard it after signing. Publish the CRX with the ZIP and SHA256SUMS,
 corresponding sources, license notices and build instructions in one immutable
 release. An agent can merge the release PR after both builds and their tests
-pass. The first v0.1.0 waits for a working managed extension. The signing
-experiment alone cannot satisfy that gate.
+pass.
 
 Lustret reads releases without write access to Pateat. Pin a real tag and the
 SHA-256 of its exact managed CRX. Renovate can update both together, including
@@ -259,14 +258,19 @@ major versions. Limit the zero-day release age exception to this dependency.
 Automatic adoption requires enforced CI on the exact PR. The owner accepted
 automatic updates and a new signing key for each release on 2026-12-23. The
 [Renovate configuration](../../.github/renovate.json) reads the pin from
-`managed/pateat.lock` and merges updates after CI. The rule stays inactive while
-that file is absent. After the first managed release, add the file in a Lustret
-PR together with a required CI step that fetches the pinned release and runs the
-[verifier](../../managed/README.md). Never add the file without that step. A
-change to the source or permissions requires separate review. Check the tested
-commit, publisher, tag, actual asset bytes, signature, signed ID, version,
-permissions and compatibility. A valid signature from a new key alone cannot
-identify the publisher. The
+[`managed/pateat.lock`](../../managed/pateat.lock) and merges updates after CI.
+The required CI check [downloads the pinned release](../../managed/fetch.mjs)
+and runs the [verifier](../../managed/README.md). Never keep the file without
+that step. The deployed Lustret does not use the release yet.
+
+CI checks the tag, that GitHub reports the release as immutable, the actual
+bytes, signature, signed ID, version and permissions. It does not check the
+tested commit, the publisher or the compatibility. Before the deployment uses
+the pin, decide which of these CI must check as well, because updates merge
+without a person, and let a change of the pin
+[deploy](../../.github/scripts/image-scope.sh). A change to the source or
+permissions requires separate review. A valid signature from a new key alone
+cannot identify the publisher. The
 [updater tests](delivery-controls.md#update-discovery) include an unchanged
 digest after a version change.
 

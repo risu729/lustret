@@ -58,6 +58,7 @@ depends = [
   "test-mcp",
   "test-release",
   "test-runtime",
+  "check:managed",
   "check:mcp",
 ]
 
@@ -78,6 +79,14 @@ description = "Build both Workers and the browser image for a release."
 run = """
 cd mcp && vite build --mode production
 cd ../runtime && vite build --mode production
+"""
+
+[tasks."check:managed"]
+description = "Download the pinned Pateat release from GitHub and verify its files."
+run = """
+directory="$(mktemp -d)"
+trap 'rm -r "${directory}"' EXIT
+node managed/fetch.mjs "${directory}/release"
 """
 
 [tasks."check:mcp"]
