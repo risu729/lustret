@@ -226,7 +226,8 @@ not stored.
 - One [browse client](../../runtime/script.mjs) runs per script. A script
   without a tab gets a new one. A script that calls
   [`handoff()`](runtime.md#running-a-whole-task) ends there within about a
-  second, and `personNeeded` is true. Nothing else sets it until managed Pateat
+  second, and `personNeeded` is true. The reply has its message but no console
+  output. Nothing else sets it until managed Pateat
   can report it.
 
 The [click timeouts](runtime.md#clicks-that-never-ended) seen with `execute`

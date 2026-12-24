@@ -161,13 +161,15 @@ async function idleTabs(client) {
 }
 
 // A script that calls handoff() or demonstrate() would wait ten minutes for a
-// person, who cannot come while it runs. Resolves to its message, or never.
-async function askedForPerson(client, ended) {
+// person, who cannot come while it runs. Resolves to its message, or never. An
+// earlier script can have left a request that nobody waits for.
+const requestOf = (tab) => tab?.handoff?.startedAt;
+async function askedForPerson(client, earlier, ended) {
   await later(handoffInterval);
   if (ended.aborted) return new Promise(ignore);
   const tabs = await readTabs(client).catch(() => []);
-  const message = tabs.find((tab) => tab?.handoff)?.handoff.message;
-  return message === undefined ? askedForPerson(client, ended) : String(message);
+  const asking = tabs.find((tab) => requestOf(tab) && !earlier.has(requestOf(tab)));
+  return asking ? String(asking.handoff.message) : askedForPerson(client, earlier, ended);
 }
 const askedOutcome = (message) => ({
   failed: false,
@@ -200,12 +202,15 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     const target = tab ?? (await openTab(client));
     // Nothing was sent to a site yet.
     if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
+    const earlier = new Set((await readTabs(client)).map(requestOf));
     const running = client.call("execute", { tab: target, code: script, timeoutMs: scriptLimit });
     const stopped = Promise.withResolvers();
     const request = () => stopped.resolve(null);
     stop.addEventListener("abort", request, { once: true });
     const ended = new AbortController();
-    const asked = askedForPerson(client, ended.signal).then((message) => ({ asked: message }));
+    const asked = askedForPerson(client, earlier, ended.signal).then((message) => ({
+      asked: message,
+    }));
     const result = await Promise.race([running.result, stopped.promise, asked]).finally(() => {
       stop.removeEventListener("abort", request);
       ended.abort();
