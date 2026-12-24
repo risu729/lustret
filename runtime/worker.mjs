@@ -21,8 +21,8 @@ const prefixOf = (task) => `tasks/${task}/`;
 export class Browsers extends DurableObject {
   #browsers = ownerBrowsers(this.ctx.storage);
 
-  take(run, profile) {
-    return this.#browsers.take(run, profile);
+  take(run, profile, task) {
+    return this.#browsers.take(run, profile, task);
   }
   release(run, state) {
     this.#browsers.release(run, state);
@@ -70,6 +70,7 @@ export class Task extends DurableObject {
     browsers: {
       take: (...args) => this.#owned().take(...args),
       release: (...args) => this.#owned().release(...args),
+      usage: (task) => this.ctx.exports.Task.getByName(task).usage(),
     },
     // Storage holds back every reply until this write is safe.
     setAlarm: (at) => this.ctx.waitUntil(this.ctx.storage.setAlarm(at)),
@@ -116,6 +117,9 @@ export class Task extends DurableObject {
   }
   call(name, args) {
     return this.#session.call(name, args);
+  }
+  usage() {
+    return this.#session.usage();
   }
   alarm() {
     return this.#session.alarm();

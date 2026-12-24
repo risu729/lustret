@@ -17,6 +17,9 @@ function requireRun(ok) {
 export function ownerBrowsers(storage, clock = Date.now) {
   const { sql } = storage;
   sql.exec("CREATE TABLE IF NOT EXISTS runs (run TEXT PRIMARY KEY, profile TEXT UNIQUE)");
+  // Objects from before this column keep their rows.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'task'").toArray().length)
+    sql.exec("ALTER TABLE runs ADD COLUMN task TEXT");
   sql.exec("CREATE TABLE IF NOT EXISTS ended_runs (run TEXT PRIMARY KEY, at INTEGER NOT NULL)");
   sql.exec(`CREATE TABLE IF NOT EXISTS profiles (
     name TEXT PRIMARY KEY, last_used INTEGER NOT NULL, snapshot TEXT, saved_at INTEGER,
@@ -25,18 +28,18 @@ export function ownerBrowsers(storage, clock = Date.now) {
 
   return {
     // run is a new random ID for each start. profile is null for an unnamed
-    // one. An exception loses its properties between Workers, so return the
-    // refusal.
-    take(run, profile) {
+    // one. task is told to a later task that wants the same profile. An
+    // exception loses its properties between Workers, so return the refusal.
+    take(run, profile, task = null) {
       return storage.transactionSync(() => {
-        const held = sql.exec("SELECT run, profile FROM runs").toArray();
+        const held = sql.exec("SELECT run, profile, task FROM runs").toArray();
         const ended = sql.exec("SELECT run FROM ended_runs WHERE run = ?", run).toArray();
         // A call that arrives after the release of its run must hold nothing.
         requireRun(!ended.length && held.every((row) => row.run !== run));
-        if (profile !== null && held.some((row) => row.profile === profile))
-          return { refused: "profile_in_use" };
+        const other = profile !== null && held.find((row) => row.profile === profile);
+        if (other) return { refused: "profile_in_use", holder: other.task };
         if (held.length >= browsers) return { refused: "too_many_browsers" };
-        sql.exec("INSERT INTO runs VALUES (?, ?)", run, profile);
+        sql.exec("INSERT INTO runs (run, profile, task) VALUES (?, ?, ?)", run, profile, task);
         if (profile === null) return { snapshot: null };
         const now = clock();
         sql.exec(

@@ -65,11 +65,13 @@ which account it uses before it changes anything, also in its own profile.
 ## Recommendation
 
 Keep the exclusive lease and the refusal `profile_in_use`. `list_profiles`
-already tells which profiles are busy. `close_session` returns a profile after
-its save, and an idle task does so after three minutes, or after up to 30 if a
-call asked for that. Give a scheduled job that must not wait its own named
-profile. A queue would need an order, a limit and a way to tell a caller that
-its turn has come. Consider it only when real refusals show a need.
+already tells which profiles are busy. The refusal also says how the other task
+uses the profile and, if it is idle, when it will begin to return it.
+`close_session` returns a profile after its save, and an idle task does so after
+three minutes, or after up to 30 if a call asked for that. Give a scheduled job
+that must not wait its own named profile. A queue would need an order, a limit
+and a way to tell a caller that its turn has come. Consider it only when real
+refusals show a need.
 
 One authority already decides which copy is the saved one. The existing tests
 cover these races:

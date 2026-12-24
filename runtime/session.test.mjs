@@ -33,6 +33,8 @@ const link = { url: "https://files.example.test/a", expires: "2026-12-23T10:00:0
 function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {}) {
   const db = sqlite(t);
   const shared = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
+  shared.tasks ??= new Map();
+  const id = crypto.randomUUID();
   const log = [];
   const pending = [];
   const state = { at: 100, alarm: null, files: [], log, pending, pool: shared, faults, db };
@@ -107,6 +109,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       browsers: {
         take: async (...args) => shared.take(...args),
         release: async (...args) => shared.release(...args),
+        usage: async (task) => faults.usage?.() ?? shared.tasks.get(task).task.usage(),
       },
       setAlarm: (at) => {
         state.alarm = at;
@@ -140,7 +143,8 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
     await state.reached(name);
   };
   state.reopen();
-  const opened = state.task.open({ ...scope, profile });
+  shared.tasks.set(id, state);
+  const opened = state.task.open({ ...scope, task: id, profile });
   v.parse(outputs.open_session, opened);
   state.first = opened.next;
   return state;
@@ -724,7 +728,11 @@ test("closing saves a named profile for the next task", async (t) => {
   const one = setup(t, work());
   await one.execute(one.first);
   const two = setup(t, work({ pool: one.pool }));
-  assert.deepEqual(await two.execute(two.first), { refused: "profile_in_use" });
+  assert.deepEqual(await two.execute(two.first), {
+    refused: "profile_in_use",
+    use: "idle",
+    freeAt: new Date(100 + 3 * minute).toISOString(),
+  });
   assert.deepEqual(await one.call("close_session"), { closed: true });
   assert.deepEqual(await one.call("status"), { refused: "no_task" });
   assert.deepEqual(one.names().slice(-4), ["close", "snapshot", "stop", "stop"]);
@@ -739,10 +747,50 @@ test("an idle task lends its named profile and gets the newest copy back", async
   await one.until(100 + 3 * minute);
   const two = setup(t, work({ pool: one.pool, snapshot: () => "newer" }));
   await two.execute(two.first);
-  assert.deepEqual(await one.execute(next), { refused: "profile_in_use" });
+  assert.equal((await one.execute(next)).refused, "profile_in_use");
   await two.call("close_session");
   assert.equal((await one.execute(next)).operation.phase, "completed");
   assert.deepEqual(started(one), [{ kind: "fresh" }, { kind: "restore", snapshot: "newer" }]);
+});
+
+test("a refused task learns how the profile is used", async (t) => {
+  const { promise, resolve } = gate();
+  const saving = gate();
+  const snapshot = () => saving.promise;
+  const one = setup(t, work({ run: () => promise, snapshot }));
+  const two = setup(t, work({ pool: one.pool }));
+  const refused = async (use, freeAt = null) =>
+    assert.deepEqual(await two.execute(two.first), { refused: "profile_in_use", use, freeAt });
+  const running = one.execute(one.first, { keepOpenMinutes: 10 });
+  await one.reached("run");
+  await refused("running");
+  resolve(outcome());
+  await running;
+  await refused("idle", new Date(100 + 10 * minute).toISOString());
+  await one.until(100 + 10 * minute);
+  await one.reached("snapshot");
+  await refused("ending");
+  // An instance that lost its browser has not given the profile back yet.
+  one.reopen();
+  await refused("ending");
+  two.faults.usage = failed;
+  await refused("unknown");
+});
+
+test("a task that gives no answer delays the refusal by five seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const one = setup(t, work());
+  await one.execute(one.first);
+  const asked = gate();
+  const usage = () => {
+    asked.resolve();
+    return never();
+  };
+  const two = setup(t, work({ pool: one.pool, usage }));
+  const waiting = two.execute(two.first);
+  await asked.promise;
+  t.mock.timers.tick(5000);
+  assert.deepEqual(await waiting, { refused: "profile_in_use", use: "unknown", freeAt: null });
 });
 
 test("a refused operation gives a named copy back unused", async (t) => {
@@ -887,7 +935,7 @@ test("a copy reaches the named profile even if the first try fails", async (t) =
   const { release } = state.pool;
   state.pool.release = failed;
   await state.until(100 + 3 * minute);
-  assert.deepEqual(state.pool.take("1", "work"), { refused: "profile_in_use" });
+  assert.equal(state.pool.take("1", "work").refused, "profile_in_use");
   state.pool.release = release;
   state.reopen();
   await state.until(state.at + minute);

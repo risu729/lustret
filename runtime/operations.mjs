@@ -135,7 +135,7 @@ export function operations(storage) {
         );
         // Tell the agent which operation to name. Status shows only the oldest.
         if (unresolved && repeats !== unresolved.id)
-          throw new Refusal("unknown_outcome", unresolved.id);
+          throw new Refusal("unknown_outcome", { operation: unresolved.id });
         admitIf(unresolved || repeats === null, "nothing_to_repeat");
         sql.exec(
           "INSERT INTO operations (id, digest, repeats, phase) VALUES (?, ?, ?, 'accepted')",

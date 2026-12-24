@@ -34,8 +34,8 @@ test("five browsers run at once and each ID counts once", (t) => {
 test("one run holds a named profile and gets its last copy once", (t) => {
   const state = setup(t);
   const { browsers } = state;
-  assert.deepEqual(browsers.take("1", "work"), { snapshot: null });
-  assert.deepEqual(browsers.take("2", "work"), { refused: "profile_in_use" });
+  assert.deepEqual(browsers.take("1", "work", "one"), { snapshot: null });
+  assert.deepEqual(browsers.take("2", "work", "two"), { refused: "profile_in_use", holder: "one" });
   assert.deepEqual(browsers.take("2", "other"), { snapshot: null });
   state.at = 200;
   browsers.release("1", saved("copy"));
@@ -49,10 +49,22 @@ test("one run holds a named profile and gets its last copy once", (t) => {
   assert.deepEqual(fresh.take("3", "work"), { snapshot: "copy" });
   // A late release of the earlier run neither frees nor restores it.
   fresh.release("1", saved("copy"));
-  assert.deepEqual(fresh.take("4", "work"), { refused: "profile_in_use" });
+  assert.deepEqual(fresh.take("4", "work"), { refused: "profile_in_use", holder: null });
   // Without a clean save the earlier copy stays unused.
   fresh.release("3", saved(null));
   assert.deepEqual(fresh.take("4", "work"), { snapshot: null });
+});
+
+test("a run from before tasks were recorded keeps its profile", (t) => {
+  const db = sqlite(t);
+  const { sql } = db.open();
+  sql.exec("CREATE TABLE runs (run TEXT PRIMARY KEY, profile TEXT UNIQUE)");
+  sql.exec("INSERT INTO runs VALUES ('1', 'work')");
+  ownerBrowsers(db.open());
+  const browsers = ownerBrowsers(db.open());
+  assert.deepEqual(browsers.take("2", "work", "two"), { refused: "profile_in_use", holder: null });
+  browsers.release("1", unused);
+  assert.deepEqual(browsers.take("2", "work", "two"), { snapshot: null });
 });
 
 test("a copy that Cloudflare may have deleted is not used", (t) => {

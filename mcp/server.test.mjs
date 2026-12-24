@@ -400,7 +400,7 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
   };
   await Promise.all(
     Object.entries(refusals).map(async ([refused, sentence]) => {
-      if (refused === "unknown_outcome") return;
+      if (refused === "unknown_outcome" || refused === "profile_in_use") return;
       const { isError, content } = await answered({ refused });
       assert.equal(isError, true);
       assert.deepEqual(content, [{ type: "text", text: sentence }]);
@@ -408,10 +408,25 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
   );
   const unknown = await answered({ refused: "unknown_outcome", operation });
   assert.ok(unknown.content[0].text.endsWith(`Operation: ${operation}`));
+  const inUse = { refused: "profile_in_use", use: "running", freeAt: null };
+  const said = async (reply) => (await answered({ ...inUse, ...reply })).content[0].text;
+  assert.match(await said({}), /same operation ID.+running an operation.+few minutes\.$/u);
+  assert.match(await said({ use: "ending" }), /30 seconds\.$/u);
+  assert.match(await said({ use: "unknown" }), /few minutes\.$/u);
+  const freeAt = new Date(Date.now() + 90_000).toISOString();
+  const idle = await said({ use: "idle", freeAt });
+  assert.match(idle, /in (?:89|90) seconds, at /u);
+  assert(idle.endsWith(`${freeAt}.`));
+  // The other task can be about to give the profile back.
+  assert.match(await said({ use: "idle", freeAt: "2026-12-23T10:00:00.000Z" }), /in 0 seconds/u);
   const withheld = [
     null,
     undefined,
     {},
+    { refused: "profile_in_use" },
+    { ...inUse, use: "sentinel" },
+    { ...inUse, holder: "sentinel" },
+    { refused: "busy", use: "idle", freeAt: null },
     { refused: "sentinel" },
     { refused: "unknown_outcome" },
     { refused: "busy", operation },
