@@ -58,7 +58,8 @@ header {
 }
 
 #asked,
-#lost {
+#lost,
+#others {
   margin: 0;
   padding: 0 0.4rem 0.4rem;
 }
@@ -67,6 +68,10 @@ header {
   border: 0;
   flex: 1;
   min-height: 0;
+}
+
+#list {
+  padding: 0 0.75rem;
 }
 
 #open {

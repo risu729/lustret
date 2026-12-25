@@ -200,6 +200,18 @@ The owner's page shows the browser whenever it runs, also while a script of the
 agent does. Watching keeps no browser running: without use it still stops after
 three minutes, or ten after a request.
 
+The page of a named profile, `/profile/` and its name, stays open across tasks.
+It shows the task that runs with this profile, or the last one that asked for a
+person. The page of one task goes on to the next task of its profile once its
+own has ended. `/` lists the profiles and the tasks without one. The
+[object of all browsers](../../runtime/browsers.mjs) keeps this list. Each task
+tells it only its profile, whether its browser runs, and whether a script, the
+owner or nobody acts or a person is needed. Every open page gets each change
+over a WebSocket that
+[hibernates](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+between changes. So a request appears at once also on a page that shows no task,
+and the title of the page says so while another tab is in front.
+
 Selkies has a second password for a connection that only watches, and gives its
 input to nobody. The runtime uses it for every page that does not act. It also
 passes on only the few types of messages that such a page needs for the picture.

@@ -198,6 +198,12 @@ async function serveFile(request, env) {
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const takeoverPath = new RegExp(`^/task/(${uuid})(?:/(live|look|act)(?:/(${uuid}))?(/.*)?)?$`, "u");
 
+// The list of all tasks, and the page of one profile.
+const listPath = "/live";
+const profilePath = /^\/profile\/[a-z0-9-]{1,64}$/u;
+const isPage = (path) =>
+  path === "/" || path === listPath || path.startsWith("/task/") || profilePath.test(path);
+
 // The page is the same for every task. Its script asks for the task.
 function pageFiles(host, { html, script, style }) {
   const policy = [
@@ -228,7 +234,7 @@ async function serveTakeover(request, env, page, until) {
   // comes back to that, has a hand.
   if (kind && (kind === "live") === Boolean(path)) return respond(404);
   if ((kind === "look" && hand) || (kind === "act" && !hand)) return respond(404);
-  const live = kind === "live" || path === socket;
+  const live = kind === "live" || path === socket || pathname === listPath;
   const runtime = (headers) =>
     env.RUNTIME.fetch(`https://runtime.internal${pathname}?until=${until}`, { headers });
   if (path && !live) {
@@ -249,7 +255,8 @@ async function serveTakeover(request, env, page, until) {
       return respond(500);
     }
   }
-  const found = pageFiles(env.MCP_HOST, page)[task ? "page" : pathname];
+  const file = pathname.startsWith("/task/") && !task ? pathname : "page";
+  const found = pageFiles(env.MCP_HOST, page)[file];
   if (!found) return respond(404);
   const [body, type, policy] = found;
   const headers = {
@@ -272,7 +279,7 @@ export async function serve(request, env, { page, resolveKeys }) {
   if (
     !env.MCP_HOST ||
     url.origin !== "https://" + env.MCP_HOST ||
-    (url.pathname !== "/mcp" && !url.pathname.startsWith("/task/")) ||
+    (url.pathname !== "/mcp" && !isPage(url.pathname)) ||
     // A chat client can add something to the link that the owner opens.
     (url.pathname === "/mcp" && url.search)
   )

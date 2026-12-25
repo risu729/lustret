@@ -276,7 +276,13 @@ test("The owner's page is served without anything about the task", async () => {
   assert.equal(await (await get("/task/page.js")).text(), script);
   assert.equal(await (await get("/task/page.css")).text(), style);
   // The page names only these two files.
-  assert.deepEqual(html.match(/"\/[^"]*"/gu), ['"/task/page.css"', '"/task/page.js"']);
+  assert.deepEqual(html.match(/"\/[^"]+"/gu), ['"/task/page.css"', '"/task/page.js"']);
+  for (const path of ["/", "/profile/shopping"])
+    // oxlint-disable-next-line no-await-in-loop -- Two local requests.
+    assert.equal(await (await get(path)).text(), html);
+  for (const path of ["/profile/", "/profile/a/b", "/profile/A", "/profile", "/other"])
+    // oxlint-disable-next-line no-await-in-loop -- A few local requests.
+    assert.equal((await get(path)).status, 404, path);
 });
 
 test("Only the owner's page can open a connection to a task", async () => {
@@ -292,9 +298,10 @@ test("Only the owner's page can open a connection to a task", async () => {
       },
     },
   };
+  const base = new URL(`/task/${task}/`, endpoint);
   const open = async (headers, path = "live") =>
     serve(
-      request(await token(), new URL(`/task/${task}/${path}`, endpoint), {
+      request(await token(), new URL(path, base), {
         method: "GET",
         headers,
       }),
@@ -313,11 +320,15 @@ test("Only the owner's page can open a connection to a task", async () => {
   assert.equal((await open({ upgrade }, screen)).status, 403);
   assert.equal(await open({ upgrade, origin }, screen), switched);
   assert.equal(await open({ upgrade, origin }, `live/${hand}`), switched);
+  const list = "/live";
+  assert.equal((await open({ upgrade }, list)).status, 403);
+  assert.equal(await open({ upgrade, origin }, list), switched);
   const until = `?until=${(now + 600) * 1000}`;
   assert.deepEqual(seen, [
     [`https://runtime.internal/task/${task}/live${until}`, { Upgrade: "websocket" }],
     [`https://runtime.internal/task/${task}/${screen}${until}`, { Upgrade: "websocket" }],
     [`https://runtime.internal/task/${task}/live/${hand}${until}`, { Upgrade: "websocket" }],
+    [`https://runtime.internal/live${until}`, { Upgrade: "websocket" }],
   ]);
 });
 
