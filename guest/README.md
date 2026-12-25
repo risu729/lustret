@@ -4,9 +4,9 @@ The [Dockerfile](Dockerfile) builds the Linux x64 browser component. It includes
 Google Chrome Stable, Xvfb, a D-Bus daemon, CJK fonts, the native browse CLI and
 relay, the matching local Chrome extension, the TigrisFS binary and
 [Selkies](https://github.com/selkies-project/selkies). The
-[process supervisor](supervisor/main.go) can start and close one browser with
-its relay. The image has no automatic session entrypoint. Managed sign-in and
-deployment still require integration. The managed CRX is supplied at launch.
+[process supervisor](supervisor/src/main.rs) can start and close one browser
+with its relay. The image has no automatic session entrypoint. Managed sign-in
+and deployment still require integration. The managed CRX is supplied at launch.
 
 ## Running a guest command
 
@@ -25,12 +25,12 @@ gives them only to root. Each exec therefore starts
 as root, which switches to the role's UID and GID, clears supplementary groups,
 removes bounding, inheritable and ambient capabilities and forbids new
 privileges before it starts the command.
-The [role check](supervisor/cmd/role/main.go) reads its own Linux status
+The [role check](supervisor/src/bin/role.rs) reads its own Linux status
 and requires all four UID and GID values to match the selected role,
 empty supplementary groups, five empty capability sets and
 `NoNewPrivs=1`. It then replaces itself with the fixed program. Both
 it and the installer validate the
-[installer arguments](supervisor/internal/receipt/receipt.go).
+[installer arguments](supervisor/src/receipt.rs).
 
 Exit 2 from the role check or a failure in setpriv blocks launch. Never
 retry without restrictions or as root. The image build changes users and
@@ -47,7 +47,7 @@ While Chrome is stopped, call
 [`prepareManaged`](../runtime/managed-package.mjs). Its
 [`openInstaller`](../runtime/guest.mjs) call always goes through
 `setpriv` and `role pateat` to start the
-[installer](supervisor/cmd/pateat/main.go) as UID and GID 10002.
+[installer](supervisor/src/bin/pateat/main.rs) as UID and GID 10002.
 Under an exclusive launch lease the controller passes
 `check` or `install`, the version, extension ID, SHA-256 and byte count
 from the [verified release](../managed/README.md). These arguments
@@ -81,7 +81,7 @@ rejects a symlink, an unexpected owner, group or other permissions, Chrome locks
 and a debugging port file. It never removes such files. The controller must
 ensure exclusive ownership before launch.
 
-The supervisor first starts Xvfb with one [screen](supervisor/display.go) of
+The supervisor first starts Xvfb with one [screen](supervisor/src/helper.rs) of
 1920 by 1080 and a D-Bus [session bus](bus.conf). It then writes `screen` on a
 line and waits for the line `open`. Chrome starts after that with a window of
 the size of the screen. A headless Chrome calls itself HeadlessChrome to every
@@ -100,27 +100,27 @@ a close. Chrome with a window ends when its last tab closes, so the first, blank
 tab stays open.
 
 1. Expect `started` on the second line after Chrome reports its pinned version
-   and the [relay](supervisor/relay.go) has paired the packaged extension. Each
-   run gets a new relay token in `/tmp/lustret-browse`. The supervisor refuses
-   to start if that directory exists and deletes it before it confirms a close.
-   The extension keeps its own old pairing in the profile. A new relay does not
-   know it. The private pipe carries fixed commands for the version, the
-   extension's own pages, a site reset and the close. No caller can supply
+   and the [relay](supervisor/src/relay.rs) has paired the packaged extension.
+   Each run gets a new relay token in `/tmp/lustret-browse`. The supervisor
+   refuses to start if that directory exists and deletes it before it confirms a
+   close. The extension keeps its own old pairing in the profile. A new relay
+   does not know it. The private pipe carries fixed commands for the version,
+   the extension's own pages, a site reset and the close. No caller can supply
    flags, URLs or debugging commands. Losing the relay ends the run. Chrome
-   sends site traffic to the supervisor's [HTTP proxy](supervisor/network.go),
-   which works only with the controller's
-   [site relay](../docs/research/lustret-files.md#the-site-relay).
+   sends site traffic to the supervisor's
+   [HTTP proxy](supervisor/src/network.rs), which works only with the
+   controller's [site relay](../docs/research/lustret-files.md#the-site-relay).
 2. Run one [`openBrowse`](../runtime/guest.mjs) client per script through
    `role browse`. It speaks MCP on its standard streams and offers `execute`,
    `status` and `tabs`. The role refuses to start it without a running relay.
 3. Between scripts, `clear <id> <domain>` followed by LF
-   [deletes one site's data](supervisor/reset.go). The supervisor closes the
+   [deletes one site's data](supervisor/src/reset.rs). The supervisor closes the
    site's tabs, opens Chrome's own site settings page in a tab of its own and
-   makes the [same calls](supervisor/reset.js) as its delete button. It answers
-   `cleared <id>` once that page would show no data of the site any more. It
-   answers `failed <id>` if a tab stays open, if Chrome splits the domain into
-   several sites or if data remains after 20 seconds. Any other result ends the
-   run.
+   makes the [same calls](supervisor/src/reset.js) as its delete button. It
+   answers `cleared <id>` once that page would show no data of the site any
+   more. It answers `failed <id>` if a tab stays open, if Chrome splits the
+   domain into several sites or if data remains after 20 seconds. Any other
+   result ends the run.
 4. Beside Chrome, `role desk <password> <password>` runs
    [Selkies](../docs/research/takeover.md#the-whole-screen-with-selkies) on port
    8082. The first password is for the owner who acts, the second one for a page
@@ -142,15 +142,16 @@ tab stays open.
    shutdown is confirmed. Successful Chrome exit alone says nothing about
    remaining guest processes, mounts or the contents of a snapshot.
 
-The [Go tests](supervisor/main_test.go) use synthetic children. In a
+The [tests](supervisor/src/supervise.rs) use synthetic children. In a
 loopback-only Linux trial on 2026-12-21 UTC, Chrome Stable 159.0.8154.112
 started five times on one disposable profile. All three requested closes
 returned both lines and status zero. EOF and invalid input returned status
 one without a close acknowledgment. All five runs rejected a competing
 start and left a normal exit preference and no singleton links. This trial
-used the local Chrome package and Go 1.27.5. It did not create a Cloudflare
-guest or test a live account. Both the [installed image test](installed.py)
-and the [idle fixture](../docs/research/fixtures/idle/control.mjs)
+used the local Chrome package and an earlier supervisor written in Go. It did
+not create a Cloudflare guest or test a live account. Both the
+[installed image test](installed.py) and the
+[session fixture](../docs/research/fixtures/session/README.md)
 exercise browser behavior directly. They do not verify the privileges
 of a real Container exec.
 
@@ -163,7 +164,7 @@ use a normal user with Python 3.11 or later, bubblewrap, unprivileged
 user namespaces, and Xvfb and the shared libraries needed by Chrome on the host.
 
 ```sh
-go -C guest/supervisor test ./...
+cargo test --locked --manifest-path guest/supervisor/Cargo.toml
 node --test guest/*.test.mjs
 python3 -B -m unittest discover -s guest -p 'test_*.py'
 docker build --platform linux/amd64 --pull --no-cache -t lustret-browser:test guest
@@ -380,3 +381,4 @@ TigrisFS and the upstream change use the
 `/usr/share/doc/tigrisfs` records the change, the TigrisFS and GeeseFS
 notices, the Go license and the licenses of the selected dependency
 modules, including replacements.
+`/usr/share/doc/lustret/licenses` has those of the supervisor's crates.

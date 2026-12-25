@@ -11,7 +11,6 @@ local picked =
       "oxfmt"
       "github-actions"
       "shell"
-      "golangci-lint-config"
       "hadolint"
       "tombi"
       "rumdl"
@@ -28,15 +27,12 @@ local picked =
   )
 
 steps = (picked) {
-  // Only the supervisor belongs to a local module. TigrisFS tests compile upstream.
-  ["golangci-lint"] = (helpers.builtins().golangci_lint) {
-    glob = List("**/*.go", "**/go.mod", "**/go.sum")
-  }
-  ["golangci-lint-format"] = (helpers.builtins().golangci_lint_fmt) {
-    glob = "guest/supervisor/**/*.go"
-  }
-  ["gofmt"] = (helpers.builtins().go_fmt) {
-    exclude = List("guest/supervisor/**")
+  // TigrisFS tests compile only with their upstream module.
+  ["gofmt"] = helpers.builtins().go_fmt
+  ["cargo-clippy"] = (helpers.builtins().cargo_clippy) {
+    glob = List("guest/supervisor/**/*.rs", "guest/supervisor/Cargo.*", "guest/chrome.lock")
+    check =
+      "cargo clippy --locked --manifest-path guest/supervisor/Cargo.toml --all-targets -- --deny warnings"
   }
   // Rust fixtures compile only in their upstream test modules.
   ["rustfmt"] = helpers.builtins().rustfmt

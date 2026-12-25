@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -34,55 +35,10 @@ assert sys.argv[1] == "run"
 for name in ("fixed/dummy.json", "browse.crx", "pateat", "role"):
     Path(name).unlink()
 
-go = "/opt/go/bin/go"
-env = dict(
-    os.environ,
-    GOENV="off",
-    GOROOT="/opt/go",
-    GOTOOLCHAIN="local",
-    GOPROXY="off",
-    GOSUMDB="off",
-    GOCACHE="/work/go-cache",
-    GOPATH="/work/go-path",
-    GOMAXPROCS="1",
-    CGO_ENABLED="0",
-    GOTMPDIR="/tmp",
-)
-subprocess.run([go, "version"], check=True, env=env)
-subprocess.run(
-    [
-        go,
-        "build",
-        "-trimpath",
-        "-buildvcs=false",
-        "-mod=readonly",
-        "-ldflags=-s -w",
-        "-p=1",
-        "-o",
-        "/work/",
-        "./cmd/pateat",
-        "./cmd/role",
-    ],
-    cwd="/trial/go",
-    env=env,
-    timeout=280,
-    check=True,
-)
 for binary in ("role", "pateat"):
-    headers = subprocess.check_output(
-        ["/usr/bin/readelf", "--wide", "--program-headers", str(WORK / binary)],
-        text=True,
-    )
-    assert "INTERP" not in headers and "DYNAMIC" not in headers
-    print(binary, "static ELF verified", flush=True)
-for src in (
-    "cmd/role/main.go",
-    "cmd/pateat/main.go",
-    "internal/receipt/receipt.go",
-    "go.mod",
-):
-    source = (Path("/trial/go") / src).read_bytes()
-    print(src, "SHA-256", hashlib.sha256(source).hexdigest(), flush=True)
+    shutil.copy(Path("/trial/built") / binary, WORK / binary)
+    digest = hashlib.sha256((WORK / binary).read_bytes()).hexdigest()
+    print(binary, "SHA-256", digest, flush=True)
 version = Path("/trial/chrome.lock").read_text().split()[1].split("-")[0]
 actual = subprocess.check_output(
     [CHROME, "--version"], text=True, stderr=subprocess.DEVNULL

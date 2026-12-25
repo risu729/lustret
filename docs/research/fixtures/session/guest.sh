@@ -1,11 +1,10 @@
 #!/bin/bash
-# Build and install the guest's own files as its image does. Runs in the sandbox.
+# Install the guest's own files as its image does. Runs in the sandbox.
 set -euo pipefail
 umask 022
 network=$(readlink /proc/self/ns/net)
 [[ ${network} != "${TRIAL_PARENT_NETWORK:?}" ]]
 read -r _ release </trial/guest/browse.lock
-read -r _ deb </trial/guest/chrome.lock
 mkdir -p /work/input /work/out
 cp -R /checked/extension /work/input/
 version="${release%% *}"
@@ -20,9 +19,5 @@ install -m 0444 /work/out/browse.crx /work/out/extension.id /opt/lustret/
 install -m 0444 -t /opt/google/chrome/extensions /work/out/*.json
 install -D -m 0444 /trial/guest/policies.json /etc/opt/chrome/policies/managed/lustret.json
 install -m 0444 /trial/guest/bus.conf /opt/lustret/
-export CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOCACHE=/work/cache GOFLAGS=-buildvcs=false
-cp -R /trial/guest/supervisor /work/source
-cp -R /opt/vendor /work/source/vendor
-go -C /work/source build -ldflags "-X main.product=Chrome/${deb%-*}" -o /opt/lustret/supervisor .
-go -C /work/source build -o /opt/lustret/files ./cmd/files
+install -m 0555 -t /opt/lustret /built/supervisor /built/files
 exec /opt/node /trial/control.mjs

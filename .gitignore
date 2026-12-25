@@ -1,4 +1,5 @@
 /.build/
+/guest/supervisor/target/
 /mcp/.cloudflare/
 /mcp/.wrangler/
 /runtime/.cloudflare/
