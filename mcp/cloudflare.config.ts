@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
 import { bindings, defineConfig } from "cf/config";
 import * as entrypoint from "./index.mjs" with { type: "cf-worker" };
+
+// Written by desk-files.mjs, together with the files of Selkies' page.
+const desk = JSON.parse(readFileSync(new URL("release/desk.json", import.meta.url), "utf8"));
 
 export default defineConfig({
   worker: {
@@ -12,6 +16,8 @@ export default defineConfig({
     previewUrls: false,
     // Logs would record the links to files, which need no login.
     observability: { enabled: false },
+    // Every request goes through the check of the login first.
+    assets: { htmlHandling: "none", notFoundHandling: "none", runWorkerFirst: true },
     env: {
       MCP_HOST: bindings.secret(),
       // A host of its own for file links, without an Access application.
@@ -21,6 +27,8 @@ export default defineConfig({
         namespace: "729001",
         simple: { limit: 60, period: 60 },
       }),
+      ASSETS: bindings.assets(),
+      DESK: bindings.json(desk),
       ACCESS_ISSUER: bindings.secret(),
       ACCESS_AUDIENCE: bindings.secret(),
       OWNER_SUBJECT: bindings.secret(),

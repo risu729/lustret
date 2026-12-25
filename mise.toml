@@ -76,9 +76,10 @@ run = "node --test .github/scripts/*.test.mjs"
 [tasks.build]
 description = "Build both Workers and the browser image for a release."
 run = """
-rm -rf runtime/release
+rm -rf runtime/release mcp/release
 node managed/fetch.mjs runtime/release
 unset GITHUB_TOKEN
+node mcp/desk-files.mjs mcp/release
 cd mcp && vite build --mode production
 cd ../runtime && vite build --mode production
 """
@@ -95,6 +96,8 @@ node managed/fetch.mjs "${directory}/release"
 description = "Build the public Worker and validate its upload without credentials."
 dir = "mcp"
 run = """
+rm -rf release
+node desk-files.mjs release
 vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-mcp --dry-run
 """

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
@@ -49,6 +50,11 @@ async function built(directory, handler = assert.fail) {
   return {
     config: {
       ...config,
+      assets: {
+        ...config.assets,
+        directory: fileURLToPath(new URL("assets", output)),
+        hasUserWorker: true,
+      },
       env: Object.fromEntries(env),
       manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents } } },
     },
@@ -490,12 +496,13 @@ test("the owner sees and uses the screen of Chrome in the image", limit, async (
 });
 await handoff("Type something");`;
   const { use, visit, task, path, state, picture, act, goOn } = await helped(t, script);
-  // The files in the image are the recorded ones.
-  const { files } = JSON.parse(
-    await readFile(new URL("../mcp/desk.json", import.meta.url), "utf8"),
-  );
-  const served = await Promise.all(Object.keys(files).map((file) => visit(`${path}/look${file}`)));
+  // Selkies' page and the files that it loads are of the release in the image.
+  const frame = await (await visit(`${path}/look/`)).text();
+  const files = [...frame.matchAll(/"(\/desk\/[^"]+)"/gu)].map(([, file]) => file);
+  assert(files.length > 5);
+  const served = await Promise.all(files.map((file) => visit(file)));
   assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
+  assert.equal((await visit(`${path}/look/api/status`)).status, 200);
 
   // Somebody who only looks types nothing.
   const looking = await picture("look");
@@ -509,7 +516,7 @@ await handoff("Type something");`;
   await sleep(1000);
   const value = await goOn(`return page.evaluate(() => document.querySelector("textarea").value);`);
   assert.equal(value, "hi");
-  assert.equal((await visit(`${path}/act/${hand}/`)).status, 404);
+  assert.equal((await visit(`${path}/act/${hand}/api/status`)).status, 404);
   await use("close_session", { task });
 });
 

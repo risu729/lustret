@@ -3,6 +3,7 @@
 // Everything that comes from the agent or a site is shown as text only. What the
 // owner types goes to that browser and is kept nowhere.
 import { movable } from "./panel.js";
+import { screens } from "./screen.js";
 import { address, asking, choose, entitle, lasted, pause, watch } from "./tasks.js";
 
 const lossLimit = 5;
@@ -137,13 +138,12 @@ export function page(window, place, name) {
   const ended = new Set();
   // Only loading the page again can help, for example to log in.
   let stuck = false;
-  // The screen in the frame. Another one needs a new connection of the frame.
-  let shown = null;
   // Connections that failed since the last one that worked.
   let failures = 0;
   // The owner has clicked on the screen, which this page only shows.
   let hinted = false;
   let expanded = false;
+  const desk = screens(window, at("desk"), () => draw());
 
   const over = () => Boolean(last?.over);
   const send = (message) => {
@@ -151,15 +151,13 @@ export function page(window, place, name) {
   };
 
   function frame() {
-    const { screen = null, control, hands } = last ?? {};
-    const path = control === "you" && hands.ready ? `act/${hand}` : "look";
-    const next = screen === null ? null : `${path} ${screen}`;
-    if (next === shown) return;
-    shown = next;
-    // Selkies reads the clipboard when it gets the focus.
-    at("desk").allow = `${path === "look" ? "" : "clipboard-read; clipboard-write; "}fullscreen`;
-    if (next === null) at("desk").removeAttribute("src");
-    else at("desk").src = `/task/${task}/${path}/`;
+    const { browser, screen = null, control, hands } = last ?? {};
+    if (browser !== "running") {
+      desk.clear();
+      return;
+    }
+    const acts = control === "you" && hands.ready;
+    desk.show(`/task/${task}/${acts ? `act/${hand}` : "look"}/`, screen, acts);
   }
 
   function what() {
@@ -167,7 +165,9 @@ export function page(window, place, name) {
       return card("No connection", "Check the network, then try again.", { button: "Reload" });
     if (task === null) return byProfile && !name ? unused("") : unused(profile);
     if (last) {
-      const view = describe(last, profile);
+      // The owner can act once the screen for that is there.
+      const state = desk.pending() ? { ...last, hands: { ...last.hands, ready: false } } : last;
+      const view = describe(state, profile);
       if (current || (over() && !view.status)) return view;
       if (view.status)
         return {
@@ -185,14 +185,14 @@ export function page(window, place, name) {
     at("owner").textContent = since ? `${owner()}, ${lasted(Date.now() - since)}` : owner();
   }
   function draw() {
+    frame();
     const view = what();
     const { status, who, note, hint } = view;
     const panel = status !== undefined;
     const acts = Boolean(view.finish);
     const message = last?.request?.message ?? "";
     const lost = acts ? last.hands.lost : null;
-    frame();
-    show("desk", panel && shown !== null);
+    show("desk", panel && desk.visible());
     at("desk").inert = !acts;
     at("stage").classList.toggle("lost", who === "nobody");
     show("cover", panel && !acts);
