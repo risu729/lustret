@@ -85,13 +85,22 @@ let hand = null;
 // What the list said of the task when the runtime closed the connection, because
 // its browser had stopped for long. The page still shows the last state then.
 let asleep = null;
-// The owner pressed the start button of such a page.
-let wish = false;
+// Until when the start button that the owner pressed on such a page counts. Nothing
+// may start long after that.
+let wish = 0;
+const wishLimit = 10_000;
+// Tasks that are over. The list can still have them for a while.
+const ended = new Set();
+// The last state of the task in this page.
+let last = null;
+// The start button loads the page again, for example to log in.
+let stuck = false;
 let typed = false;
 // The screen in the frame. Another one needs a new connection of the frame.
 let shown = null;
 // Connections that failed since the last one that worked.
 let failures = 0;
+const lossLimit = 5;
 let over = false;
 
 const send = (message) => {
@@ -129,23 +138,47 @@ function render(state) {
 
 const address = (path) => `${location.origin.replace("http", "ws")}${path}`;
 
-const listed = () => JSON.stringify(all.tasks.find((one) => one.task === task) ?? null);
+// What can give a page with a closed connection a reason to ask again.
+const listed = () => {
+  const own = all.tasks.filter((one) => one.profile === profile && profile !== null);
+  const ids = own.map((one) => one.task).toSorted();
+  return JSON.stringify([all.tasks.find((one) => one.task === task), ids]);
+};
+
+// No input may go to a browser whose state this page does not know.
+function lock() {
+  at("desk").inert = true;
+  at("ending").close();
+  for (const id of ["start", "before", "finish", "lost"]) show(id, false);
+}
+function give(up) {
+  stuck = up;
+  if (!up) return;
+  lock();
+  at("status").textContent = "接続できません。";
+  at("start").textContent = "接続し直す";
+  show("start", true);
+}
 
 function connect() {
   asleep = null;
+  give(false);
+  lock();
   const next = new WebSocket(address(`/task/${task}/live${hand ? `/${hand}` : ""}`));
   socket = next;
   next.addEventListener("message", ({ data }) => {
     if (next !== socket) return;
     const state = JSON.parse(data);
+    last = state;
     failures = 0;
     over = Boolean(state.over);
     hand = state.hands?.hand ?? null;
     profile ??= state.profile ?? null;
     at("desk").inert = false;
     render(state);
-    if (wish && state.startable) send({ start: true });
-    wish = false;
+    if (Date.now() < wish && state.startable) send({ start: true });
+    wish = 0;
+    if (over) ended.add(task);
     if (over && profile !== null && place === "task") {
       // From now on this is the page of the profile, also after a reload.
       place = "profile";
@@ -163,17 +196,10 @@ function connect() {
       asleep = listed();
       return;
     }
-    // No input may go to a browser whose state this page does not know.
-    at("desk").inert = true;
-    at("ending").close();
-    for (const id of ["start", "before", "finish", "lost"]) show(id, false);
+    lock();
+    wish = 0;
     failures += 1;
-    if (failures > 5) {
-      at("status").textContent = "接続できません。";
-      at("start").textContent = "接続し直す";
-      show("start", true);
-      return;
-    }
+    if (failures > lossLimit) return give(true);
     at("status").textContent = "接続し直しています。";
     setTimeout(() => next === socket && connect(), 500 * 2 ** failures);
   });
@@ -184,10 +210,11 @@ function enter(id) {
   task = id;
   hand = null;
   over = false;
-  wish = false;
+  wish = 0;
+  last = null;
   failures = 0;
   frame("look", null);
-  for (const part of ["asked", "start", "before", "finish", "lost"]) show(part, false);
+  show("asked", false);
   at("status").textContent = "接続しています。";
   connect();
   old?.close();
@@ -197,12 +224,10 @@ function enter(id) {
 function follow() {
   // The owner acts, or can still go on with that.
   if (hand) return;
-  // The list can still have a task that is over.
-  const tasks = all.tasks.filter((one) => !over || one.task !== task);
+  const tasks = all.tasks.filter((one) => !ended.has(one.task));
   const chosen =
     place === "task" ? tasks.find((one) => one.task === name) : choose({ tasks }, profile, task);
-  if (!chosen) return;
-  if (chosen.task !== task) enter(chosen.task);
+  if (chosen && chosen.task !== task) enter(chosen.task);
   else if (asleep !== null && asleep !== listed()) connect();
 }
 
@@ -240,20 +265,34 @@ function list() {
   document.title = asking.length > 0 ? "操作待ち – Lustret" : "Lustret";
 }
 
+// What the page says while it has no connection to a task.
+function rest() {
+  if (last) return render(last);
+  show("start", false);
+  if (task !== null) at("status").textContent = "接続しています。";
+  else
+    at("status").textContent =
+      place === "profile"
+        ? "このプロファイルを使っているタスクはありません。AI が使い始めると、ここに映ります。"
+        : "";
+}
+
 // The list of all tasks. It stays connected for as long as the page is open.
 let losses = 0;
 function watch() {
   const next = new WebSocket(address("/live"));
   let answered = true;
-  let ended = false;
+  let closed = false;
   let timer;
   const end = (reason) => {
-    if (ended) return;
-    ended = true;
+    if (closed) return;
+    closed = true;
     clearInterval(timer);
     if (reason === "login") return location.reload();
     losses += 1;
-    if (!place) at("status").textContent = "接続し直しています。";
+    // The login can have ended, which a refused connection does not tell.
+    if (losses > lossLimit && socket?.readyState !== WebSocket.OPEN) give(true);
+    else if (!place) at("status").textContent = "接続し直しています。";
     setTimeout(watch, Math.min(60_000, 500 * 2 ** losses));
   };
   // A connection can be lost without a word, for example while a phone sleeps.
@@ -270,16 +309,20 @@ function watch() {
     answered = true;
     if (data === "pong") return;
     all = JSON.parse(data);
-    // The connection to the task can have been lost without a word, too.
-    if (losses > 0 && task !== null && !over && asleep === null) {
-      const old = socket;
-      failures = 0;
-      connect();
-      old.close();
+    if (losses > 0) {
+      losses = 0;
+      give(false);
+      rest();
+      // The connection to the task can have been lost without a word, too.
+      if (task !== null && !over) {
+        const old = socket;
+        failures = 0;
+        connect();
+        old.close();
+      }
     }
-    losses = 0;
-    if (!place) at("status").textContent = "";
-    else follow();
+    if (place) follow();
+    else rest();
     list();
   });
   next.addEventListener("close", ({ reason }) => end(reason));
@@ -287,12 +330,11 @@ function watch() {
 
 at("start").addEventListener("click", () => {
   // The login can have ended, too.
-  if (asleep !== null) {
-    wish = true;
-    return connect();
-  }
-  if (socket.readyState !== WebSocket.OPEN) return location.reload();
-  send({ start: true });
+  if (stuck) return location.reload();
+  if (asleep === null) return send({ start: true });
+  wish = Date.now() + wishLimit;
+  at("status").textContent = "接続しています。";
+  connect();
 });
 at("open").addEventListener("click", () => send({ open: true }));
 at("finish").addEventListener("click", () => {
@@ -309,8 +351,6 @@ at("return").addEventListener("click", () => send({ return: true }));
 
 show("list", !place);
 show("all", Boolean(place));
-if (place === "profile")
-  at("status").textContent =
-    "このプロファイルを使っているタスクはありません。AI が使い始めると、ここに映ります。";
+if (place === "profile") rest();
 if (place === "task") enter(name);
 watch();

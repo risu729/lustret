@@ -238,10 +238,51 @@ test("the page of a profile follows whichever task uses it", () => {
   assert.deepEqual(page.tasks()[2].sent, ['{"start":true}']);
   page.say(stopped);
   assert.equal(page.tasks()[2].sent.length, 1);
-  // Or until something changes there.
+  // A press counts only for a moment, and a second one changes nothing.
   page.tasks()[2].close("idle");
+  page.at("start").click();
+  assert.equal(page.at("start").hidden, true);
+  page.tasks()[3].close();
+  page.later.shift()();
+  page.say(stopped);
+  assert.deepEqual(page.tasks()[4].sent, []);
+  // Or until something changes there.
+  page.tasks()[4].close("idle");
   page.list({ ...own, task: "2" });
-  assert.equal(page.tasks().length, 4);
+  assert.equal(page.tasks().length, 6);
+});
+
+test("a page left alone learns that its task has ended", () => {
+  const page = open();
+  const waiting = { ...own, running: false, state: "asking" };
+  page.list(waiting);
+  page.say({ ...idle, profile: "shop", screen: null, request });
+  page.tasks()[0].close("idle");
+  page.list(waiting);
+  assert.equal(page.tasks().length, 1);
+  page.list({ ...own, task: "2" });
+  page.say({ over: "no_task", note: null });
+  assert.equal(page.tasks()[2].url, "wss://lustret.example/task/2/live");
+  // Neither task comes back, whatever the list still has.
+  page.list({ ...own, task: "2" }, waiting);
+  page.say({ over: "no_task", note: null });
+  page.list({ ...own, task: "2" }, waiting);
+  assert.equal(page.tasks().length, 3);
+});
+
+test("a page without any connection offers to load it again", () => {
+  for (const path of ["/", "/profile/shop"]) {
+    const page = open(path);
+    page.list();
+    for (let left = 6; left > 0; left -= 1) {
+      page.lists().at(-1).close();
+      page.later.shift()();
+    }
+    assert.deepEqual([page.at("start").hidden, page.status()], [false, "接続できません。"]);
+    page.list();
+    assert.equal(page.at("start").hidden, true);
+    assert.doesNotMatch(page.status(), /接続/u);
+  }
 });
 
 test("a page finds its task again after a long loss", () => {
