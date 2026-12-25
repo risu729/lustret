@@ -1,36 +1,42 @@
 import { startBrowser } from "./browser-run.mjs";
 import { mountFiles } from "./mount.mjs";
+import { moveProfile, profileLoan } from "./move.mjs";
 import { openPage, openTabs, quietTabs, runScript } from "./script.mjs";
 
 // Every program starts through exec. This one only keeps the container up.
 const entrypoint = ["/usr/bin/sleep", "infinity"];
 const ignore = () => {};
 
+// The other side of moveProfile: lend the profile of an old copy and never
+// start Chrome.
+export const lendProfile = (container, instance) =>
+  profileLoan(container, { instance, entrypoint, enableInternet: false });
+export async function stopContainer(container) {
+  if (container.running) await container.destroy();
+  if (container.running) throw new Error("Unconfirmed guest shutdown");
+}
+
 // The guest of one Durable Object, on the container that belongs to it. See
 // session for what start, snapshot and stop must guarantee.
 //
 // prepare registers the network and installs managed Pateat before Chrome
 // starts. Without it nothing in the container reaches a network. record gets the
-// complete files of the task after each script. No inactivity timeout is set. An object that leaves memory has lost its browser, so its
-// container should stop early.
-export function containerGuest({ container, image, instance, prepare, record }) {
+// complete files of the task after each script. lender gives an object that can
+// lend a profile once. No inactivity timeout is set. An object that
+// leaves memory has lost its browser, so its container should stop early.
+export function containerGuest({ container, image, instance, prepare, record, lender }) {
   // A copy contains the image it was made from. Remember which one, so that no
   // restore brings an outdated Chrome back after an update.
   const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
-  const accepts = (snapshot) => snapshot.split(" ")[1] === digest;
-  function source({ kind, snapshot }) {
-    if (kind !== "restore") return { image };
-    if (!accepts(snapshot)) throw new Error("Outdated copy");
-    return { containerSnapshot: { id: snapshot.split(" ")[0] } };
-  }
   return {
-    accepts,
     async start({ launch, lease, waitUntil, begin }) {
       lease.throwIfAborted();
+      const [id, from] = launch.kind === "restore" ? launch.snapshot.split(" ") : [];
+      const outdated = id !== undefined && from !== digest;
       // This throws if an earlier container still runs. Nothing waits before it,
       // so a stop during a slow start cannot come first.
       container.start({
-        ...source(launch),
+        ...(id === undefined || outdated ? { image } : { containerSnapshot: { id } }),
         instance,
         entrypoint,
         enableInternet: false,
@@ -46,10 +52,19 @@ export function containerGuest({ container, image, instance, prepare, record }) 
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
       let files;
+      let emptied = false;
       async function ready() {
+        if (outdated)
+          emptied = !(await moveProfile({
+            container,
+            signal,
+            lender,
+            snapshot: id,
+            waitUntil,
+          }));
         await prepare({ container, signal });
         files = await mountFiles({ container, signal, record });
-        await begin();
+        await begin(emptied);
       }
       await Promise.race([lost.promise, ready()]).finally(() =>
         signal.removeEventListener("abort", lose),
@@ -81,9 +96,6 @@ export function containerGuest({ container, image, instance, prepare, record }) 
       const { id } = await container.snapshotContainer();
       return `${id} ${digest}`;
     },
-    async stop() {
-      if (container.running) await container.destroy();
-      if (container.running) throw new Error("Unconfirmed guest shutdown");
-    },
+    stop: () => stopContainer(container),
   };
 }

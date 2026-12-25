@@ -134,3 +134,33 @@ export function openReport(container, signal) {
   signal.throwIfAborted();
   return container.exec([...guest, "files"], { ...quiet, stdout: "pipe", signal });
 }
+
+// Chrome's profile, on its way from one image to another. The older image may
+// lack a program of this one, so use only what every Debian has. A lock means
+// that Chrome did not close the profile.
+const profile = "/home/guest/profile";
+const lists = (directory) =>
+  `cd ${directory}; export LC_ALL=C; find . ! -type s ` +
+  String.raw`\( -type d -printf '%P %y %m\0' -o -printf '%P %y %m %s %l\0' \) | sort -z | sha256sum`;
+const steps = {
+  pack: `cd ${profile}; [ ! -L SingletonLock ]; exec tar --format=posix --numeric-owner -cf - .`,
+  list: lists(profile),
+  unpack: `mkdir -m 700 ${profile}.new; exec tar -C ${profile}.new --numeric-owner -xpf -`,
+  "list-new": lists(`${profile}.new`),
+  // Nothing is there in a fresh Container. mv must not move into it.
+  keep: `exec mv -T ${profile}.new ${profile}`,
+  discard: `exec rm -rf ${profile}.new`,
+};
+
+export function openProfile(container, step, signal) {
+  signal.throwIfAborted();
+  const script = `set -euo pipefail; ${steps[step]}`;
+  return container.exec([...launch(10001).slice(0, -1), "/bin/bash", "-c", script], {
+    user: "0:0",
+    cwd: "/",
+    signal,
+    stdin: step === "unpack" ? "pipe" : undefined,
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+}

@@ -1,8 +1,9 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { ownerBrowsers } from "./browsers.mjs";
-import { containerGuest } from "./container.mjs";
+import { containerGuest, lendProfile, stopContainer } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
 import { prepareManaged } from "./managed-package.mjs";
+import { loanLimit } from "./move.mjs";
 import { connectSite } from "./network.mjs";
 import { answerService, isService } from "./service.mjs";
 import { session } from "./session.mjs";
@@ -16,6 +17,9 @@ const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
 const prefixOf = (task) => `tasks/${task}/`;
+const instance = "standard-1";
+// The object that lends an old profile once. No task has such a name.
+const lending = "lend/";
 // The owner's page of one task, and how long it may stay open without acting.
 const takeoverPath = /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u;
 const lookLimit = 10 * 60_000;
@@ -50,7 +54,8 @@ export class Transfers extends DurableObject {
   }
 }
 
-// One object per task, on its own Container.
+// One object per task, on its own Container. After an image update another object
+// of this class starts the old copy and lends the profile in it. It has no task.
 export class Task extends DurableObject {
   #files = taskFiles({
     sql: this.ctx.storage.sql,
@@ -95,7 +100,8 @@ export class Task extends DurableObject {
     const guest = containerGuest({
       container,
       image: container.images.browser,
-      instance: "standard-1",
+      instance,
+      lender: () => exports.Task.getByName(lending + crypto.randomUUID()),
       prepare: async ({ container: started, signal }) => {
         const { Files, Network, Pateat } = exports;
         const own = Files({ props: { task } });
@@ -172,7 +178,25 @@ export class Task extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
   alarm() {
-    return this.#session.alarm();
+    if (!this.ctx.id.name.startsWith(lending)) return this.#session.alarm();
+    // Come back if the Container does not stop. Its end deletes this alarm.
+    this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + 60_000));
+    return this.endLoan();
+  }
+  #loan;
+  // Start the old copy and return its profile as an archive. The alarm stops the
+  // Container if the task that asked is lost.
+  lend(snapshot) {
+    this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + loanLimit));
+    this.#loan = lendProfile(this.ctx.container, instance);
+    return this.#loan.open(snapshot);
+  }
+  checkLoan() {
+    return this.#loan.check();
+  }
+  async endLoan() {
+    await stopContainer(this.ctx.container);
+    await this.ctx.storage.deleteAll();
   }
   allow(bytes) {
     return this.#files.allow(bytes);
