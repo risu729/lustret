@@ -371,7 +371,6 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
   const { result } = await use("execute", {
     task,
     operation,
-    // Chrome warns before it opens a page over HTTP, so ask from the blank one.
     script: `await network.start();
 const pages = await page.evaluate(() => {
   const read = (address) => fetch(address).then((site) => site.text());
@@ -393,9 +392,12 @@ const pages = await page.evaluate(() => {
 });
 const { exchanges } = await network.stop();
 const statuses = exchanges.map(({ request, response }) => [request.url, response?.status]);
-return JSON.stringify({ pages, statuses });`,
+await page.goto("http://shop.example.com/");
+const opened = await page.locator("h1").textContent();
+return JSON.stringify({ opened, pages, statuses });`,
   });
-  const { pages, statuses } = JSON.parse(result.text);
+  const { opened, pages, statuses } = JSON.parse(result.text);
+  assert.equal(opened, "1.2.3.1:80");
   assert.deepEqual(pages.slice(0, 3), [true, "<h1>1.2.3.1:80</h1>", "1.2.3.2:80"]);
   const refused = ["http://www.own.example.com/", "http://192.0.2.1/", "http://home.example.com/"];
   assert.deepEqual(

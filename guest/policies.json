@@ -1,4 +1,5 @@
 {
+  "HttpsOnlyMode": "disallowed",
   "PasswordManagerEnabled": false,
   "PrintingEnabled": false,
   "TranslateEnabled": false
