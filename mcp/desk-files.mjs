@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { createInterface } from "node:readline";
 
 function requireValid(condition, message) {
   if (!condition) throw new Error(message);
@@ -46,7 +46,7 @@ export async function collect(version, load) {
   for (const name of files.keys())
     requireValid(/^[\w-]+(?:[./][\w-]+)+$/u.test(name), `Unexpected file ${name}`);
   // The policy of the page names the scripts within it.
-  const inline = [...page.matchAll(/<script>(.*?)<\/script>/gsu)].map(
+  const inline = [...page.matchAll(/<script>(.*?)<\/script>/gisu)].map(
     ([, script]) => `sha256-${createHash("sha256").update(script).digest("base64")}`,
   );
   return { files, desk: { version, inline } };
@@ -57,18 +57,18 @@ async function download(pin, program) {
     /^selkies-project\/selkies (\d+\.\d+\.\d+) ([a-f0-9]{64})\n$/u.exec(pin) ?? [];
   requireValid(version, "guest/selkies.lock must pin one release");
   const wheel = `selkies-${version}-py3-none-manylinux_2_17_x86_64.whl`;
-  const response = await fetch(
-    `https://github.com/selkies-project/selkies/releases/download/${version}/${wheel}`,
-    { signal: AbortSignal.timeout(90_000) },
-  );
-  requireValid(response.status === 200, `GitHub answered ${response.status} for ${wheel}`);
-  const body = Buffer.from(await response.arrayBuffer());
-  const found = createHash("sha256").update(body).digest("hex");
+  const file = `${program}.whl`;
+  const source = `https://github.com/selkies-project/selkies/releases/download/${version}/${wheel}`;
+  const limits = ["--proto", "=https", "--retry", "3", "--max-time", "90"];
+  const got = spawnSync("curl", ["-fsSL", ...limits, "-o", file, source], { stdio: "inherit" });
+  requireValid(got.status === 0, `${wheel} did not come`);
+  const found = createHash("sha256")
+    .update(await readFile(file))
+    .digest("hex");
   requireValid(found === digest, `${wheel} has another SHA-256`);
-  await writeFile(`${program}.whl`, body);
   const { status, stdout } = spawnSync(
     "unzip",
-    ["-p", `${program}.whl`, `selkies-${version}.data/scripts/selkies`],
+    ["-p", file, `selkies-${version}.data/scripts/selkies`],
     { maxBuffer: 2 ** 28 },
   );
   requireValid(status === 0, `${wheel} does not open`);
@@ -91,14 +91,15 @@ async function read(port, path) {
   return Buffer.from(await answer.arrayBuffer());
 }
 
-async function ready(ask, tries = 50) {
-  try {
-    await ask("/");
-  } catch (error) {
-    if (tries === 0) throw error;
-    await sleep(200);
-    await ready(ask, tries - 1);
-  }
+// Until this program has the port, another one could answer there.
+async function listening(child, port) {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const lines = createInterface({ input: child.stderr });
+  lines.on("line", (line) => {
+    if (line.endsWith(` running on http://127.0.0.1:${port}`)) resolve();
+  });
+  lines.on("close", () => reject(new Error("Selkies did not start")));
+  await promise;
 }
 
 async function main(directory) {
@@ -111,18 +112,13 @@ async function main(directory) {
     const port = await freePort();
     const child = spawn(program, ["--port", String(port), "--enable-basic-auth=false"], {
       env: { PATH: "/usr/bin:/bin", HOME: temporary },
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
+      timeout: 60_000,
     });
     const ended = once(child, "exit");
     try {
-      // Whatever else might listen there is not Selkies.
-      const ask = async (path) => {
-        const body = await read(port, path);
-        requireValid(child.exitCode === null && child.signalCode === null, "Selkies has ended");
-        return body;
-      };
-      await ready(ask);
-      const { files, desk } = await collect(version, ask);
+      await listening(child, port);
+      const { files, desk } = await collect(version, (path) => read(port, path));
       // Vite uploads what is in assets/. The rest goes into the configuration.
       const assets = join(directory, "assets", "desk", version);
       await Promise.all(
