@@ -128,6 +128,13 @@ test("a short failure is tried once more", async (t) => {
   assert.deepEqual(await read(target), await read(old));
 });
 
+test("a new Container that never answers is no place to go on in", async (t) => {
+  const old = await filled(t);
+  const target = await guest(t);
+  target.container.exec = () => Promise.reject(new Error("synthetic"));
+  await assert.rejects(move(target, lending(old)), { message: "synthetic" });
+});
+
 const code = (wanted, step) => (found, process) =>
   found === step ? { ...process, exitCode: process.exitCode.then(() => wanted) } : process;
 const broken = (step, process) => {

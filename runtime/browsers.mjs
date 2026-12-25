@@ -7,6 +7,10 @@ const browsers = 5;
 const kept = 29 * 24 * 60 * 60 * 1000;
 const listed = 100;
 
+// When a browser may start without the saved copy of its profile.
+const triesLimit = 3;
+const triesTime = 60 * 60 * 1000;
+
 // A task has ended two days after its last use, and told so if it could.
 const told = 3 * 24 * 60 * 60 * 1000;
 
@@ -27,6 +31,11 @@ export function ownerBrowsers(storage, clock = Date.now) {
   sql.exec(`CREATE TABLE IF NOT EXISTS profiles (
     name TEXT PRIMARY KEY, last_used INTEGER NOT NULL, snapshot TEXT, saved_at INTEGER,
     CHECK ((snapshot IS NULL) = (saved_at IS NULL))
+  )`);
+  // How often this saved copy could not be used, and when for the first time.
+  sql.exec(`CREATE TABLE IF NOT EXISTS missed_copies (
+    profile TEXT PRIMARY KEY, snapshot TEXT NOT NULL, number INTEGER NOT NULL,
+    first INTEGER NOT NULL
   )`);
   // What the owner can see of each task. state is empty once that is nothing.
   sql.exec(`CREATE TABLE IF NOT EXISTS shown_tasks (
@@ -57,20 +66,39 @@ export function ownerBrowsers(storage, clock = Date.now) {
           now,
         );
         const [saved] = sql.exec("SELECT * FROM profiles WHERE name = ?", profile).toArray();
-        return { snapshot: now - saved.saved_at < kept ? saved.snapshot : null };
+        if (!(now - saved.saved_at < kept)) return { snapshot: null };
+        const { snapshot } = saved;
+        const [missed] = sql
+          .exec("SELECT * FROM missed_copies WHERE profile = ? AND snapshot = ?", profile, snapshot)
+          .toArray();
+        const optional = missed?.number >= triesLimit && now - missed.first >= triesTime;
+        return { snapshot, ...(optional && { optional }) };
       });
     },
     // Only after the guest of this run has stopped. A run that was used replaces
     // the saved copy, also with null if there was no clean save. A crash after a
     // logout can therefore never bring the earlier login back. Repeating this is
     // safe and cannot affect a later run.
-    release(run, { used, snapshot }) {
+    // missed is whether the browser could not start with the saved copy.
+    release(run, { used, snapshot, missed = false }) {
       storage.transactionSync(() => {
         const now = clock();
         sql.exec("DELETE FROM ended_runs WHERE at < ?", now - remembered);
         sql.exec("INSERT OR IGNORE INTO ended_runs VALUES (?, ?)", run, now);
         const [held] = sql.exec("DELETE FROM runs WHERE run = ? RETURNING profile", run).toArray();
+        if (missed && held?.profile)
+          sql.exec(
+            `INSERT INTO missed_copies
+             SELECT name, snapshot, 1, ? FROM profiles WHERE name = ? AND snapshot IS NOT NULL
+             ON CONFLICT (profile) DO UPDATE SET
+               number = CASE WHEN snapshot = excluded.snapshot THEN number + 1 ELSE 1 END,
+               first = CASE WHEN snapshot = excluded.snapshot THEN first ELSE excluded.first END,
+               snapshot = excluded.snapshot`,
+            now,
+            held.profile,
+          );
         if (!used || !held?.profile) return;
+        sql.exec("DELETE FROM missed_copies WHERE profile = ?", held.profile);
         sql.exec(
           "UPDATE profiles SET last_used = ?, snapshot = ?, saved_at = ? WHERE name = ?",
           now,

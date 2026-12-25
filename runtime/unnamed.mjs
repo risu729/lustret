@@ -151,6 +151,21 @@ export function unnamedProfile(storage, clock = Date.now) {
     restored(scope, revision) {
       return transition(scope, revision, "restoring", (row) => next(row, "active", row.last_used));
     },
+    // The restore has failed before anything ran, so its copy waits again, until
+    // the same time as before.
+    postponed(scope, revision, { snapshot, expiresAt }) {
+      requireState(valid(snapshot));
+      return transition(scope, revision, "restoring", (row) =>
+        next(row, "idle", expiresAt - lifetime, snapshot),
+      );
+    },
+    // The same for the first start of a browser.
+    forget(scope, revision) {
+      return transition(scope, revision, "active", () => {
+        requireState(revision === 1);
+        sql.exec("DELETE FROM unnamed_profile");
+      });
+    },
     // An authoritative task end always wins over a stale timer or save.
     // Keep the tombstone so an old task cannot call start() a second time.
     end(scope) {

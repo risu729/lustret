@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runScript } from "./script.mjs";
 
+const front = "await page.bringToFront()";
 const unavailable = /Unavailable browser client/u;
 const text = (value) => ({ type: "text", text: value });
 const tab = (id, busy = false) => ({
@@ -43,7 +44,9 @@ function setup(answer, { raw = (line) => [line] } = {}) {
             if (result)
               print(
                 { jsonrpc: "2.0", id, result: { resultType: "complete", ...result } },
-                params.name === "execute" ? raw : (line) => [line],
+                params.name === "execute" && params.arguments.code !== front
+                  ? raw
+                  : (line) => [line],
               );
           },
           close() {
@@ -65,7 +68,7 @@ function setup(answer, { raw = (line) => [line] } = {}) {
 
 function browse(execute, tabs = [tab(7)]) {
   return (name, args) => {
-    if (name === "execute") return execute(args);
+    if (name === "execute") return args.code === front ? { content: [] } : execute(args);
     if (name !== "tabs") return undefined;
     return args.action === "new"
       ? { content: [], structuredContent: { tab: 7 } }
@@ -89,6 +92,7 @@ test("one client sends one script and lists the tabs", async () => {
   assert.deepEqual(fixture.calls, [
     ["tabs", { action: "new", keepVisible: true, keepOpen: true }],
     ["tabs", { action: "list" }],
+    ["execute", { tab: 7, code: front, timeoutMs: 5000 }],
     ["execute", { tab: 7, code: "return 1", timeoutMs: 900_000 }],
     ["tabs", { action: "list" }],
     ["closed"],
@@ -101,7 +105,7 @@ test("an open tab is used again and an error is an ordinary outcome", async () =
   assert.deepEqual([outcome.failed, outcome.text], [true, "Tab 9 is gone"]);
   assert.deepEqual(
     fixture.calls.map(([name]) => name),
-    ["tabs", "execute", "tabs", "closed"],
+    ["tabs", "execute", "execute", "tabs", "closed"],
   );
 });
 
@@ -153,9 +157,9 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
   setTimeout(() => fixture.stop.abort(), 10);
   const { stopped, tabs } = await ended;
   assert.deepEqual([stopped, tabs[0].busy, polls], [true, false, 4]);
-  assert.deepEqual(fixture.calls[2], [
+  assert.deepEqual(fixture.calls[3], [
     "notifications/cancelled",
-    { ...fixture.calls[2][1], requestId: 2 },
+    { ...fixture.calls[3][1], requestId: 3 },
   ]);
   // A capture would keep its tab busy after the script.
   assert.deepEqual(
@@ -179,10 +183,9 @@ test("a script that asks for a person ends there", async () => {
   let cancelled = false;
   const shown = [];
   const fixture = setup((name, args) => {
-    if (name === "notifications/cancelled") cancelled = args.requestId === 2;
-    // The tab that asked comes to the front, for the owner's screen.
-    if (name === "execute" && cancelled) {
-      shown.push([args.tab, args.code]);
+    if (name === "notifications/cancelled") cancelled = args.requestId === 3;
+    if (args.code === front) {
+      shown.push([args.tab, cancelled]);
       return { content: [] };
     }
     if (name !== "tabs") return undefined;
@@ -211,7 +214,37 @@ test("a script that asks for a person ends there", async () => {
     ],
   });
   assert.equal(polls, 5);
-  assert.deepEqual(shown, [[7, "await page.bringToFront()"]]);
+  // The tab that asked comes to the front once more, for the owner's screen.
+  assert.deepEqual(shown, [
+    [7, false],
+    [7, true],
+  ]);
+});
+
+const at = (id, second, busy = true) => ({
+  ...tab(id, busy),
+  lastUsed: `2026-12-25T00:00:0${second}.000Z`,
+});
+test("the owner sees the tab that the script uses", async () => {
+  // A script works in 7, opens 8, goes back to 7 and opens 9. The owner's own
+  // tab 5 was used later than all, and an earlier script still records tab 6.
+  const others = [at(5, 9, false), at(6, 8)];
+  const both = [at(7, 4), at(8, 3)];
+  const lists = [[], [at(7, 1), at(8, 2)], both, [...both, at(9, 5)]];
+  const shown = [];
+  let last;
+  const fixture = setup((name, args) => {
+    if (args.code === front) {
+      shown.push(args.tab);
+      return { content: [] };
+    }
+    if (name === "tabs") last = lists.length > 0 ? others.concat(lists.shift()) : last;
+    if (name === "tabs" && lists.length === 0) setTimeout(() => fixture.stop.abort(), 20);
+    if (fixture.stop.signal.aborted) last = [others[0]];
+    return name === "tabs" ? { content: [], structuredContent: { tabs: last } } : undefined;
+  });
+  assert.equal((await fixture.run({ script: "1", tab: 7 })).stopped, true);
+  assert.deepEqual(shown, [7, 8, 9]);
 });
 
 test("a stop before the script sends nothing", async () => {
@@ -244,7 +277,7 @@ for (const [what, answer, options] of [
   test(`${what} leaves the outcome open`, async () => {
     const fixture = setup(browse(answer), options);
     await assert.rejects(fixture.run({ script: "1", tab: 7 }));
-    assert.equal(fixture.calls.filter(([name]) => name === "execute").length, 1);
+    assert.equal(fixture.calls.filter(([, args]) => args?.code === "1").length, 1);
   });
 
 test("a client that ends without a reply leaves the outcome open", async () => {

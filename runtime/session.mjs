@@ -16,6 +16,8 @@ const personMinutes = 10;
 // The alarm checks these. A step that never ends would keep a paid browser
 // open.
 const startLimit = 2 * minute;
+// A saved copy can have to move to another image first.
+const restoreLimit = 4 * minute;
 const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
 // How long a script may take to stop when asked.
@@ -115,6 +117,10 @@ export function session({
   // The result of the last script, for a caller that no longer got the reply. It
   // is stored nowhere, and the next operation replaces it.
   let kept = null;
+  // The last call that the saved copy could not serve yet, and whether the
+  // browsers object still has to hear of that.
+  let postponed = null;
+  let missed = false;
   const keptFor = (id) => (kept?.id === id ? kept.result : null);
   // The records are gone, and their tables with them.
   let cleaned = false;
@@ -199,7 +205,9 @@ export function session({
     await stop();
     // Stop it again when the start has settled, or at the next alarm.
     if (late) return;
-    await limited(() => browsers.release(row.held, { used: row.used === 1, snapshot: row.copy }));
+    const { used, copy } = row;
+    await limited(() => browsers.release(row.held, { used: used === 1, snapshot: copy, missed }));
+    missed = false;
     sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
     rest();
     announce();
@@ -254,7 +262,7 @@ export function session({
   // something else than a script acts in the empty browser.
   const use = () => sql.exec("UPDATE session SET used = 1");
 
-  async function perform(owned, scope, { launch, profile }, send, idleLimit) {
+  async function perform(owned, scope, { launch, copy, profile }, send, idleLimit) {
     const { id, stopping } = owned.operation;
     const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
@@ -277,7 +285,13 @@ export function session({
     if (launch) {
       starting = true;
       try {
-        owned.browser = await guest.start({ launch, lease, waitUntil, begin, changed });
+        owned.browser = await guest.start({
+          launch: copy ?? launch,
+          lease,
+          waitUntil,
+          begin,
+          changed,
+        });
       } finally {
         starting = false;
       }
@@ -325,10 +339,29 @@ export function session({
     return finish(ended, result, idle);
   }
 
+  // The saved copy could not be used this time. Nothing ran, so both the copy and
+  // the task are as before the call.
+  async function postpone(owned, scope, admitted) {
+    const { id } = owned.operation;
+    coordinator.postpone(scope, id, admitted);
+    postponed = id;
+    missed = true;
+    sql.exec("UPDATE session SET clean = ?", clock() + 2 * day);
+    run = null;
+    owned.lease.abort();
+    announce();
+    await exclusive(stopGuest).catch(ignore);
+    return true;
+  }
+
   async function own(owned, scope, admitted, send, idleLimit) {
     try {
       return await perform(owned, scope, admitted, send, idleLimit);
-    } catch {
+    } catch (error) {
+      if (error.reason === "logins_unavailable" && run === owned && !owned.closing) {
+        const waits = await postpone(owned, scope, admitted).catch(() => false);
+        if (waits) throw error;
+      }
       await abandon(owned);
       throw new Refusal("no_task");
     }
@@ -357,7 +390,7 @@ export function session({
       // The agent still has the ID that the takeover used.
       admitIf(!run?.operation?.owner || run.operation.id !== operation, "owner_in_control");
       // Everything else is a replay or a refusal and needs no browser.
-      let snapshot = null;
+      let taken = null;
       const wanted = coordinator.status(scope).next === operation;
       if (wanted) admitIf(tab === undefined || run?.tabs.has(tab), "no_tab");
       if (wanted && !run) {
@@ -368,12 +401,11 @@ export function session({
         setAlarm(clock() + minute);
         const held = crypto.randomUUID();
         sql.exec("UPDATE session SET held = ?", held);
-        const taken = await limited(() => browsers.take(held, scope.profile, scope.task));
+        taken = await limited(() => browsers.take(held, scope.profile, scope.task));
         if (taken.refused) {
           sql.exec("UPDATE session SET held = NULL");
           throw new Refusal(taken.refused, taken);
         }
-        ({ snapshot } = taken);
       }
       let admitted;
       try {
@@ -394,6 +426,7 @@ export function session({
         };
       // No wait between admission and these lines.
       kept = null;
+      postponed = null;
       // What the pages say of an earlier takeover is out of date.
       for (const shown of pages.values()) shown.note = null;
       if (accounts) named.name(accounts);
@@ -410,7 +443,10 @@ export function session({
         sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
         if (scope.profile !== null)
-          admitted.launch = snapshot === null ? { kind: "fresh" } : { kind: "restore", snapshot };
+          admitted.copy =
+            taken.snapshot === null ? { kind: "fresh" } : { kind: "restore", ...taken };
+        const { kind } = admitted.copy ?? admitted.launch;
+        run.startLimit = kind === "restore" ? restoreLimit : startLimit;
       }
       run.operation = {
         id: operation,
@@ -830,6 +866,8 @@ export function session({
         const { operation, holder } = error;
         const reason =
           error.reason === "no_task" && endedByOwner() ? "ended_by_owner" : error.reason;
+        if (reason === "no_operation" && args.operation === postponed)
+          return { refused: "logins_unavailable" };
         if (reason === "profile_in_use") return { refused: reason, ...(await usageOf(holder)) };
         return operation ? { refused: reason, operation } : { refused: reason };
       }
@@ -865,7 +903,7 @@ export function session({
         const { stoppedAt } = operation;
         const late = browser
           ? stoppedAt !== null && now - stoppedAt >= operation.stopLimit
-          : age >= startLimit;
+          : age >= run.startLimit;
         if (late) return abandon(run);
       } else if (run.savingAt !== null) {
         waitUntil(run.save);
