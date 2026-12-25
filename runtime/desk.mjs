@@ -87,7 +87,11 @@ export async function openDesk({ container, signal, limit = startLimit }) {
     const headers = { "Content-Type": "application/json" };
     const paths = [...dialogs].map((id) => `/api/file-dialog/${id}/answer`);
     const patience = AbortSignal.timeout(1000);
-    await Promise.allSettled(paths.map((path) => request(path, patience, { ...answer, headers })));
+    const answers = paths.map(async (path) => {
+      const { body } = await request(path, patience, { ...answer, headers });
+      await body?.cancel();
+    });
+    await Promise.allSettled(answers);
     // Selkies tells Chrome right after its answer.
     await sleep(poll);
   }

@@ -1414,6 +1414,10 @@ test("only the owner who acts moves files, and that is use of the browser", asyn
     [true, "GET", "/api/files/a"],
     [true, "POST", "/api/upload"],
   ]);
+  state.faults.move = async () => {
+    throw new Error("Synthetic");
+  };
+  await assert.rejects(move(hand, "POST"));
   assert.equal(state.moving.aborted, false);
   screen.ask({ return: true });
   assert.equal(state.moving.aborted, true);

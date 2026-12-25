@@ -178,10 +178,11 @@ end first.
    agent then gets a new operation ID from `status` and has to read the page
    before it acts. After an end, every call is refused with `ended_by_owner`,
    and a named profile is saved.
-8. A takeover ends after ten minutes without input, five minutes without a
-   connection or one hour. If the owner has done anything in the page, the task
-   ends too, because the agent could read it. Otherwise the last operation asks
-   for a person again if it did before. These limits are proposals.
+8. A takeover ends after ten minutes without input or a file being sent, five
+   minutes without a connection or one hour. If the owner has done anything in
+   the page, the task ends too, because the agent could read it. Otherwise the
+   last operation asks for a person again if it did before. These limits are
+   proposals.
 
 A lost connection leaves the browser as it is. If Selkies does not start, or
 ends more than four times, the takeover ends as after ten minutes without input.
@@ -261,7 +262,10 @@ which was removed once Selkies had worked on Cloudflare.
   event. Chrome looks for the portal only when it starts, so Selkies starts
   first, which took 0.1 seconds in a local container. If Selkies does not come
   back after a crash, Chrome opens a dialog of its own, which the owner can
-  close but no script. The panel "Files" of Selkies shows `/files/out`, where
+  close but no script. The end of a takeover cancels the dialogs that are still
+  open. Otherwise they and every later dialog of the page would wait for ever.
+  After a crash of Selkies nothing cancels them.
+  The panel "Files" of Selkies shows `/files/out`, where
   the downloads of the task are. The owner can take them from there or add
   files.
 - **Requests for files.** The public Worker passes on
