@@ -117,6 +117,15 @@ Use Chrome's screencast. It needs no larger image, no open port and no desktop,
 and Lustret decides what the owner can do. Consider Selkies only if sites need
 more than Lustret can show around one tab.
 
+Since 2026-12-25 Chrome is no longer headless. Its window is on a virtual screen
+that nobody sees, and the owner still gets the screencast of one tab. The frames
+are now up to 1919 × 992 pixels. Chrome and the screen limited to half a CPU
+sent 7 frames per second of a scrolling page of text and about 5 MiB per second,
+against 15 frames and 2 MiB for a headless window of 780 pixels. That page is an
+extreme case. Of a still page a screenshot took 0.3 to 0.4 seconds instead of
+0.1. Both together used about 560 MiB instead of 390. These are single local
+runs.
+
 ## How a takeover works
 
 The [runtime](../../runtime/takeover.mjs) owns the change of control. The

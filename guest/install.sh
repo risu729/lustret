@@ -21,6 +21,8 @@ install -m 0444 out/browse.crx out/extension.id /opt/lustret/
 install -d -m 0755 /opt/google/chrome/extensions
 install -m 0444 -t /opt/google/chrome/extensions out/*.json
 
+install -D -m 0444 /scripts/policies.json /etc/opt/chrome/policies/managed/lustret.json
+
 # Keep the image's browse descriptor read-only. Chrome also scans this
 # separate system directory, writable only to the package installer.
 descriptors=/usr/share/google-chrome/extensions
@@ -49,6 +51,11 @@ printf x | "${helper[@]}" install "${pin[@]}"
 "${as_guest[@]}" test -r "${descriptors}/${id}.json"
 "${as_guest[@]}" test -r "${packages}/${digest}.crx"
 rm -- "${descriptors}/${id}.json" "${packages}/${digest}.crx"
+
+# The display of the browser works for the guest and names itself.
+display="$("${as_guest[@]}" timeout 5 /usr/bin/Xvfb -displayfd 1 -screen 0 1920x1080x24 \
+	-nolisten tcp -noreset)" || test "$?" = 124
+test "${display}" = 0
 
 # The role gate returns 2. The real supervisor returns 1 for a blocked
 # profile. Make sure a guest reaches that refusal through the fixed path.

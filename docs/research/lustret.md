@@ -159,7 +159,10 @@ incomplete. Choices made there, all open to change:
 - For a call that names a task, any other error or malformed reply is withheld
   and reported as an operation that may have run.
 - The Worker answers after 45 seconds at the latest. The agent then calls
-  `status` or `cancel`.
+  `status` or `cancel`. If `status` names the last operation, it also returns
+  the result of its script. The task's object keeps that in memory only, until
+  the next operation or takeover. The object can lose it once the browser has
+  stopped, and loses it in a restart.
 
 On the private side a Durable Object must own an admitted operation
 independently of the call, because Cloudflare can stop the work of a call whose
@@ -214,9 +217,10 @@ address of its page without the query.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
-  After an image update a task with an unnamed profile ends at its next script,
-  so that no task keeps an outdated Chrome. A
-  [named profile](#named-profiles) starts fresh.
+  After an image update the next start uses the new image and
+  [moves the profile into it](profile-updates.md), so that no task keeps an
+  outdated Chrome. If that fails, the browser starts without its logins and the
+  first result says so with `loginsLost`.
 - A confirmed shutdown means that Cloudflare no longer reports the Container as
   running. A trial must check how that behaves when the connection to the
   Container fails.
@@ -267,12 +271,13 @@ Identical input with a new ID stays blocked until the coordinator verifies the
 outcome independently or the agent names the latest matching unknown operation
 in `repeats`. Naming it says that the agent checked the page and repeats it on
 purpose. A refusal reports the ID to name. The earlier operation stays unknown,
-even if the repeat succeeds. A previous ID only returns status, even after
-reconciliation. The [restart trial](runtime.md#streamable-http-on-loopback) uses
-a fixed button and a synthetic task. A real coordinator must supply the
-authenticated scope, check the current lease, bind normalized inputs, stop the
-old guest from acting and restrict who can report reconciliation. Neither the
-storage API nor the trial publishes a tool.
+even if the repeat succeeds. A previous ID only returns status and a result that
+is still kept, even after reconciliation. The
+[restart trial](runtime.md#streamable-http-on-loopback) uses a fixed button and
+a synthetic task. A real coordinator must supply the authenticated scope, check
+the current lease, bind normalized inputs, stop the old guest from acting and
+restrict who can report reconciliation. Neither the storage API nor the trial
+publishes a tool.
 
 Compare the
 [cancellation results](https://github.com/risu729/handbook/blob/main/research/mcp/cancellation.md)
@@ -433,9 +438,9 @@ script of a task borrows the profile under a new random ID. The profile returns
 only after the guest is confirmed stopped. If a browser had started, its new
 copy replaces the earlier one, also if there is none. A crash after a logout
 therefore cannot bring the earlier login back. A timeout alone never returns a
-profile. A repeated or late message cannot affect a later run. A copy from
-another image, or one that Cloudflare may already have deleted, starts a fresh
-profile under the same name.
+profile. A repeated or late message cannot affect a later run. A copy
+that Cloudflare may already have deleted starts a fresh profile under the same
+name.
 
 An idle save returns the profile as well. The task keeps its ID and borrows the
 newest copy again for its next script. Another task can use the profile in
@@ -445,9 +450,8 @@ the task. Without a confirmed stop within 30 seconds nothing is saved.
 The owner accepted two consequences on 2026-12-23. After a crash the
 previous saved copy stays unused, so sites may need a new login. After an
 unconfirmed shutdown the profile stays unavailable until the controller
-verifies that the guest stopped. The owner also accepted a new login after
-each image update for the first version.
-[Keeping logins across image updates](profile-updates.md) is later work.
+verifies that the guest stopped. After an image update the runtime
+[moves the profile](profile-updates.md) into the new image.
 
 A snapshot contains the whole file system. Outside Chrome's profile, another
 task must not find what a script left there. browse lets a script write below

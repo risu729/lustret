@@ -16,14 +16,18 @@ import (
 )
 
 func TestChromeCommand(t *testing.T) {
-	cmd := chrome(t.Context()) // Inspect only. Never start the installed browser in a test.
+	cmd := chrome(t.Context(), ":7") // Inspect only. Never start the installed browser in a test.
 	args := []string{
-		"/opt/google/chrome/chrome", "--headless", "--no-first-run",
-		"--no-default-browser-check", "--remote-debugging-pipe",
+		"/opt/google/chrome/chrome", "--no-first-run",
+		"--no-default-browser-check", "--accept-lang=en-US,en,ja-JP,ja",
+		"--deny-permission-prompts", "--silent-debugger-extension-api",
+		"--remote-debugging-pipe",
 		"--user-data-dir=/home/guest/profile",
 		"--proxy-server=http://127.0.0.1:19989", "about:blank",
 	}
-	env := []string{"HOME=/home/guest", "LANG=C.UTF-8", "PATH=/usr/bin:/bin"}
+	env := []string{
+		"DISPLAY=:7", "HOME=/home/guest", "LANG=C.UTF-8", "PATH=/usr/bin:/bin", "TZ=Asia/Tokyo",
+	}
 	if cmd.Path != args[0] || !slices.Equal(cmd.Args, args) || cmd.Dir != "/home/guest" ||
 		!slices.Equal(cmd.Env, env) || cmd.Stdin != nil || cmd.Stdout != nil || cmd.Stderr != nil {
 		t.Fatal("unexpected Chrome command, environment or standard streams")

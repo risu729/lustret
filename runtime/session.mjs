@@ -58,7 +58,8 @@ async function limited(call, limit = callLimit) {
 // browsers object lends it to one of them from the first script until the next
 // save.
 //
-// guest.start calls begin right before Chrome starts. It resolves to a browser
+// guest.start calls begin right before Chrome starts, with whether the saved copy
+// could not be used. It resolves to a browser
 // once Chrome and the relay are ready, and gives it to nobody else. browser.run sends one script exactly once and
 // resolves to an outcome within the limits of the public contract. A script
 // whose tab has closed is an outcome with failed set. After signal it can
@@ -67,8 +68,7 @@ async function limited(call, limit = callLimit) {
 // tabs of one site, deletes its data and resolves to whether Chrome confirmed
 // that as cleared. It cannot be stopped. Every one of them lists the open tabs.
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
-// running. guest.accepts tells whether it can still use a saved copy of a named
-// profile. browser.report looks for files that were completed after a script.
+// running. browser.report looks for files that were completed after a script.
 // browsers.usage asks another task how it uses its profile.
 // browser.view, browser.open and browser.quiet serve the owner's takeover.
 // files lists the complete files of the task and deletes them all. setAlarm
@@ -104,6 +104,10 @@ export function session({
   let run = null;
   // A start that has not settled can still bring a container up.
   let starting = false;
+  // The result of the last script, for a caller that no longer got the reply. It
+  // is stored nowhere, and the next operation replaces it.
+  let kept = null;
+  const keptFor = (id) => (kept?.id === id ? kept.result : null);
   // The records are gone, and their tables with them.
   let cleaned = false;
 
@@ -177,6 +181,7 @@ export function session({
   // Nothing is known about this browser any more, so the task ends with it.
   async function abandon(lost) {
     if (run === lost) run = null;
+    kept = null;
     lost.lease.abort();
     coordinator.end(read());
     // On failure the alarm tries again.
@@ -207,10 +212,14 @@ export function session({
       schedule();
       return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
     }
-    // If Chrome never starts, the named profile keeps its saved copy.
-    function begin() {
+    // If Chrome never starts, the named profile keeps its saved copy. It also
+    // does until the agent knows that the copy could not be used, or until
+    // something else than a script acts in the empty browser.
+    const use = () => sql.exec("UPDATE session SET used = 1");
+    function begin(emptied = false) {
       lease.throwIfAborted();
-      sql.exec("UPDATE session SET used = 1");
+      owned.emptied = emptied;
+      if (!emptied) use();
       return storage.sync();
     }
     if (launch) {
@@ -227,6 +236,7 @@ export function session({
     // not ready before its first operation, so there it also ends the task.
     if (stopping.signal.aborted)
       return finish(coordinator.interrupted(scope, id, profile.revision), null);
+    if (owned.emptied && !owned.operation.script) use();
     const { revision } = coordinator.dispatch(scope, id, profile.revision).profile;
     const gone = Promise.withResolvers();
     const leave = () => gone.reject(new Error("Lost browser"));
@@ -247,7 +257,16 @@ export function session({
     if (message !== undefined)
       sql.exec("INSERT OR REPLACE INTO takeover VALUES (1, ?, ?, 0)", message, address);
     const idle = personNeeded ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
-    return finish(ended, { text, truncated, screenshots }, idle);
+    const result = { text, truncated, screenshots };
+    if (text !== undefined) {
+      if (owned.emptied) {
+        use();
+        result.loginsLost = true;
+        owned.emptied = false;
+      }
+      kept = { id, result };
+    }
+    return finish(ended, result, idle);
   }
 
   async function own(owned, scope, admitted, send, idleLimit) {
@@ -314,10 +333,11 @@ export function session({
             ...receipt(admitted),
             tabs: openTabs(),
             files: files.list(),
-            result: null,
+            result: keptFor(operation),
           },
         };
       // No wait between admission and these lines.
+      kept = null;
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
@@ -325,13 +345,11 @@ export function session({
         sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
         if (scope.profile !== null)
-          admitted.launch =
-            snapshot !== null && guest.accepts(snapshot)
-              ? { kind: "restore", snapshot }
-              : { kind: "fresh" };
+          admitted.launch = snapshot === null ? { kind: "fresh" } : { kind: "restore", snapshot };
       }
       run.operation = {
         id: operation,
+        script: input[0] === "execute",
         stopping: new AbortController(),
         startedAt: clock(),
         stoppedAt: null,
@@ -448,6 +466,7 @@ export function session({
         browser,
         tabs: browser === "running" ? openTabs() : [],
         files: files.list(),
+        ...(operation && { result: keptFor(operation) }),
       };
     },
     async cancel({ operation }) {
@@ -488,6 +507,7 @@ export function session({
       coordinator.end(scope);
       const closed = run;
       run = null;
+      kept = null;
       closed?.lease.abort();
       sql.exec("UPDATE session SET clean = NULL");
       await exclusive(stopGuest);

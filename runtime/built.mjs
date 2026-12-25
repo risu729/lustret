@@ -162,11 +162,15 @@ async function connected(t, { pateat = false } = {}) {
       tag,
     })),
   );
-  Task.container = { images: images.map(({ name, image }) => ({ name, image })) };
+  // The same image under another digest stands for the one of a later release.
+  const later = images.map((given) => ({ ...given, image: `lustret@sha256:${"0".repeat(64)}` }));
 
   const directory = await mkdtemp(join(tmpdir(), "lustret-built-"));
   const socket = join(directory, "docker.sock");
-  const relay = await engine(socket, new Map(images.map(({ image, tag }) => [image, tag])));
+  const relay = await engine(
+    socket,
+    new Map([...images, ...later].map(({ image, tag }) => [image, tag])),
+  );
   let server;
   t.after(async () => {
     try {
@@ -175,11 +179,18 @@ async function connected(t, { pateat = false } = {}) {
       await relay.close().finally(() => rm(directory, { recursive: true }));
     }
   });
-  server = new Miniflare({
-    cf: false,
-    containerEngine: `unix://${socket}`,
-    workers: [front, back, network, ...(pateat ? [await managed(back)] : [])],
-  });
+  const vaults = pateat ? [await managed(back)] : [];
+  async function serve(list) {
+    await server?.dispose();
+    Task.container = { images: list.map(({ name, image }) => ({ name, image })) };
+    server = new Miniflare({
+      cf: false,
+      containerEngine: `unix://${socket}`,
+      resourcePersistencePath: join(directory, "storage"),
+      workers: [front, back, network, ...vaults],
+    });
+  }
+  await serve(images);
 
   const jwt = await new SignJWT({ type: "app" })
     .setProtectedHeader({ alg: "RS256", kid: "test" })
@@ -213,7 +224,7 @@ async function connected(t, { pateat = false } = {}) {
     const vault = await server.getWorker("recludat-vault");
     return (await vault.fetch("https://vault.example.test/")).json();
   };
-  return { use, guests, send, asked };
+  return { use, guests, send, asked, update: () => serve(later) };
 }
 
 const limit = { timeout: 90_000 };
@@ -259,6 +270,27 @@ return [await page.textContent("h1"), await page.screenshot(), left];`,
   const [[, first], [, second]] = guests();
   assert.match(first, /^lustret@sha256:/u);
   assert.match(second, /^workerd-container-snap-/u);
+});
+
+test("a profile moves into the image of a later release", limit, async (t) => {
+  const { use, guests, update } = await connected(t);
+  async function visit() {
+    const { task, next: operation } = await use("open_session", { profile: "shop" });
+    const { result } = await use("execute", { task, operation, script: "return page.url();" });
+    await use("close_session", { task });
+    return result;
+  }
+  await visit();
+  await update();
+  // The move compares both sides, so this means that it was complete.
+  assert.equal((await visit()).loginsLost, undefined);
+  const [[, old], ...others] = guests();
+  assert.match(old, /^lustret@sha256:/u);
+  const kinds = others.map(([, image]) => image.replace(/-[0-9a-f-]+(?::latest)?$/u, ""));
+  assert.deepEqual(kinds.toSorted(), [
+    `lustret@sha256:${"0".repeat(64)}`,
+    "workerd-container-snap",
+  ]);
 });
 
 test("a client's files reach Chrome and its downloads reach the client", limit, async (t) => {

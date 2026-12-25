@@ -2,11 +2,10 @@
 
 A Container snapshot
 [restores only onto its own image](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot).
-Today a [named profile](lustret.md#named-profiles) therefore starts fresh after
-every image update. The owner accepted this for the first version. This record
-evaluates the alternatives for
-[issue 22](https://github.com/risu729/lustret/issues/22). Nothing here is
-implemented or approved.
+The runtime therefore [moves the profile](#what-the-runtime-does) of an earlier
+image into the current one. This record compares the choices for
+[issue 22](https://github.com/risu729/lustret/issues/22) and says what
+Cloudflare [still has to show](#what-cloudflare-must-show).
 
 ## Can a newer Chrome use the profile?
 
@@ -75,61 +74,66 @@ Never use what a failed copy wrote.
 
 | Choice | Benefit | Cost |
 | --- | --- | --- |
-| Start fresh (today) | Nothing to maintain | A new login on every site after each update |
-| Move the profile once after an update | No stored archive, no bucket, no key | Two Containers for a short time. The old image must stay in the registry. Depends on whether an old snapshot still starts |
+| Start fresh | Nothing to maintain | A new login on every site after each update |
+| Move the profile once after an update (chosen) | No stored archive, no bucket, no key | Two Containers for a short time. The old image must stay in the registry. Depends on whether an old snapshot still starts |
 | Archive in R2 at every save | Independent of snapshots and images | A bucket, encryption, retention and deletion for live logins. Every save takes longer. An [earlier trial](storage.md#larger-synthetic-profiles) needed 57 s for 512 MiB |
 
 The local types also contain `directorySnapshots`, which would mount one saved
 directory in another image. Cloudflare's documentation does not mention it, so
 do not build on it. Check again when Cloudflare documents it.
 
-## Recommendation
+## What the runtime does
 
-Move the full profile directory once, on the first use after an update. A
-smaller list of files saves little work and can miss what a later Chrome adds.
-Keep the current rules:
+The first use after an update moves the full profile directory once. A smaller
+list of files saves little work and can miss what a later Chrome adds. The code
+is in [move.mjs](../../runtime/move.mjs).
 
-1. The task holds the profile before either Container starts. Neither gets
-   internet access during the copy. Both count as browsers of the owner. The
-   profile is free again only after both are confirmed stopped, also when the
-   object of the task was lost during the copy.
-2. The old Container only reads. Chrome never starts in it.
+1. The task holds the profile and has started its Container from the current
+   image. Neither Container gets internet access during the copy.
+2. A second object of the same class starts the old copy. Chrome never starts
+   there. That Container is needed for seconds and does not count as one of the
+   owner's five browsers.
 3. The copy is complete only if the stream did not break, both `tar` processes
-   ended with 0 and both sides list the same files and sizes. Refuse a copy that
-   contains a lock of Chrome, because it was not closed cleanly.
-4. Mark the old copy as used only when Chrome is about to start with the
-   complete new directory. Until then a failure leaves the old copy as it was.
-   The next clean save belongs to the new image.
-5. If the old snapshot does not start or the copy fails, tell the caller.
-   Starting fresh would replace the saved login, so it needs a decision whether
-   that happens at once or after another try.
+   ended with 0 and both sides have the same names, kinds, modes, sizes and
+   links. A copy with Chrome's lock is refused, because Chrome did not close it.
+   Only then the directory gets the name that Chrome uses.
+4. The old copy stays recorded until Chrome is about to start with the new
+   directory. If the task is lost before that, its next start tries again.
+5. A failed or late move leaves nothing behind. It is tried once more, with
+   another object. Both tries together may take one minute, because a start has
+   two in total. After that the browser starts without the saved logins, as it
+   did after every update before, and the first result of a script has
+   `loginsLost`. The old copy stays until that result, a site reset or the
+   owner's takeover. The next save then replaces it.
 
-Managed Pateat has a
+An alarm stops the second Container after 90 seconds, also if the object of the
+task was lost. It holds a copy of its own, so it cannot change the profile.
+
+Every image has its own ID for the browse extension. On 2026-12-25 UTC a trial
+with Chrome 159.0.8154.112 opened one profile with three such IDs in turn. Each
+time Chrome removed the old extension and its files and installed the new one,
+scripts worked at once, and a cookie and localStorage were still there. Managed
+Pateat has a
 [new extension ID](delivery-controls.md#installing-and-replacing-extensions) in
-every release. Its own data does not move to the new ID, and an old copy of it
-stays in the profile. Decide what to delete before building this.
+every release too. Its own data does not move to the new ID. Check that Chrome
+removes the old one before Pateat is deployed.
 
 **Retention.** Starting the old snapshot
 [renews its 30 days](https://developers.cloudflare.com/containers/guides/snapshots/).
-Delete it after the first save with the new image, so that the logins are not
-kept twice. Snapshots that it was built on hold older logins. Cloudflare deletes
-only those without children, so delete the newest first. The runtime cannot do
-this today: deleting needs Cloudflare's API and a token that may write
-Containers, which is a decision of its own. Without it the old logins remain for
-up to 30 days. Keep an old image until every profile has moved. After 30 days
-without use there is nothing left to move.
+The runtime cannot delete it: that needs Cloudflare's API and a token that may
+write Containers, which is a decision of its own. The old logins therefore
+remain for up to 30 days. Keep an old image until 30 days after a later release
+replaced it. Then every copy that needs it has moved or expired.
 
-**Rollouts.** During a gradual deployment or after a rollback a profile could
-move back. The probe found no loss when going back, but only for these versions.
+**Rollouts.** During a gradual deployment or after a rollback a profile can move
+back. The probe found no loss when going back, but only for these versions.
 
-## What Cloudflare must show first
+## What Cloudflare must show
 
 - An old snapshot must still start after the Worker was deployed with another
   image, and also some days later. The documentation does not say so. If it does
-  not, only the archive remains.
-- A lost Container must show in the exit code, because its output can end
-  cleanly.
-- Two Containers must fit in the account's limits while five browsers run.
+  not, every update costs the logins and only the archive remains.
+- A lost Container must show in the exit code or in the lists.
 - Measure the copy for a real profile size.
 
 Use synthetic data for these checks.

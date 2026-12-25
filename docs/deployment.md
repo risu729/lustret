@@ -15,7 +15,9 @@ commit and both hosts answer. A run of the workflow by hand deploys again, for
 example after a setting changed, unless a newer commit is already out. Each
 release stores another browser image in the account's registry and ends the open
 tasks. Delete old images by hand before they fill the
-[storage limit](https://developers.cloudflare.com/containers/platform/limits/).
+[storage limit](https://developers.cloudflare.com/containers/platform/limits/),
+but not until 30 days after a later release replaced them: a saved profile still
+[needs its image](research/profile-updates.md).
 
 ## Order
 

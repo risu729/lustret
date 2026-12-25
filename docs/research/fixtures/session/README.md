@@ -14,8 +14,8 @@ browse release that [browse.lock](../../../../guest/browse.lock) names. The lock
 has the digest of the extension, and
 [the image's setup](../../../../guest/browse.mjs) shows how to verify the native
 package. Use an unprivileged user on Linux amd64 with nested user namespaces,
-bubblewrap, OpenSSL and Chrome's shared libraries, the repository's Go and Node
-versions and its installed packages.
+bubblewrap, OpenSSL, Xvfb and Chrome's shared libraries, the repository's Go and
+Node versions and its installed packages.
 
 ```sh
 mise exec -- bash docs/research/fixtures/session/run.sh "$chrome" "$scratch"
@@ -63,7 +63,8 @@ Add `view` to run [this driver](view.mjs). It acts in the tabs through the
 supervisor's own view, without a debugging port: text, a composition, keys and
 clicks in a frame of another site, a dialog, a new tab and a moving page. The
 agent then goes on and the profile is saved. Last, the owner comes only after
-the browser has stopped, and opens the page again.
+the browser has stopped, and opens the page again. In between, a page takes the
+shape of a phone and keeps it in the owner's view.
 
 ## The owner in the agent's tab
 

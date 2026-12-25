@@ -51,6 +51,9 @@ func chromePipe(t *testing.T, id string, seen *[]string) *browser {
 					`/background.js"},{"targetId":"P","type":"page","url":"chrome-extension://` + id +
 					`/welcome.html"},{"targetId":"B","type":"page","url":"about:blank"}]}`
 			}
+			if strings.Contains(command, "getWindowForTarget") {
+				result = `{"windowId":7,"bounds":{}}`
+			}
 			if _, err := replyWrite.WriteString(`{"id":` + number + `,"result":` + result + "}\x00"); err != nil {
 				return
 			}
@@ -114,6 +117,9 @@ func TestRelay(t *testing.T) {
 					`{"id":2,"method":"Target.createTarget","params":{"url":"chrome-extension://` + id + `/welcome.html#code=AB12"}}`,
 					`{"id":3,"method":"Target.getTargets"}`,
 					`{"id":4,"method":"Target.closeTarget","params":{"targetId":"P"}}`,
+					`{"id":5,"method":"Target.getTargets"}`,
+					`{"id":6,"method":"Browser.getWindowForTarget","params":{"targetId":"B"}}`,
+					`{"id":7,"method":"Browser.setWindowBounds","params":{"bounds":{"height":1080,"left":0,"top":0,"width":1920},"windowId":7}}`,
 				}
 				if strings.Join(seen[1:], "\n") != strings.Join(want, "\n") {
 					t.Fatalf("unexpected commands %q", seen)

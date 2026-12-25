@@ -36,13 +36,19 @@ const (
 // Set from the verified Chrome package at build time.
 var product string
 
-func chrome(ctx context.Context) *exec.Cmd {
+// Nobody sees or answers a prompt outside the page. This denies permissions, and
+// the image's policies switch off file dialogs, printing and the translation.
+func chrome(ctx context.Context, screen string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, binary,
-		"--headless", "--no-first-run", "--no-default-browser-check",
+		"--no-first-run", "--no-default-browser-check",
+		"--accept-lang=en-US,en,ja-JP,ja",
+		"--deny-permission-prompts", "--silent-debugger-extension-api",
 		"--remote-debugging-pipe", "--user-data-dir="+profile,
 		"--proxy-server=http://"+proxyAddress, "about:blank")
 	cmd.Dir = home
-	cmd.Env = []string{"HOME=" + home, "LANG=C.UTF-8", "PATH=/usr/bin:/bin"}
+	cmd.Env = []string{
+		"DISPLAY=" + screen, "HOME=" + home, "LANG=C.UTF-8", "PATH=/usr/bin:/bin", "TZ=Asia/Tokyo",
+	}
 	return cmd
 }
 
@@ -369,6 +375,18 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 	}
 }
 
+func run(ctx context.Context) bool {
+	const limit = 15 * time.Second
+	screen, name := openDisplay(xvfb(ctx), limit)
+	if screen == nil {
+		return false
+	}
+	defer screen.stop()
+	driver := newRelay()
+	driver.screen = screen
+	return supervise(chrome(ctx, name), profile, driver, os.Stdin, os.Stdout, limit)
+}
+
 func main() {
 	if os.Geteuid() == 0 || len(os.Args) != 1 {
 		os.Exit(2)
@@ -377,7 +395,7 @@ func main() {
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	ok := serveNetwork(ctx) && supervise(chrome(ctx), profile, newRelay(), os.Stdin, os.Stdout, 15*time.Second)
+	ok := serveNetwork(ctx) && run(ctx)
 	interrupted := ctx.Err() != nil
 	stop()
 	if !ok || interrupted {
