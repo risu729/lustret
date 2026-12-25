@@ -306,6 +306,16 @@ which was removed once Selkies had worked on Cloudflare.
   of up to 64 MiB, and sending needs the page's own origin. The guest could
   answer with a page that runs with the owner's login. So a file always arrives
   as a download in a sandbox and everything else as JSON.
+- **Large files.** On 2026-12-25 a file of 100 MiB was not there eight minutes
+  after the owner had sent it. Its first part of 64 MiB had taken 202 seconds.
+  Selkies
+  [slows an upload down](https://github.com/selkies-project/selkies/blob/2.3.1/crates/selkies/src/files/upload.rs)
+  when the round trip to the page grows, to protect the picture, and through
+  Cloudflare it always varies. It leaves an upload alone that comes through a
+  proxy without a length, so the [runtime](../../runtime/desk.mjs) passes on
+  every file like that. A broken upload without a length ends like a complete
+  one. So the [public Worker](../../mcp/desk.mjs) sends a small file as the only
+  part of a larger one, with its size in a header, and Selkies refuses less.
 - **Closing Chrome.** The owner can now close the last tab, and Chrome then
   ends. That counts as a lost browser: the task ends, and a named profile keeps
   its last copy, without the logins of this takeover.
