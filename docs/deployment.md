@@ -11,11 +11,10 @@ data. Do not sign in to a real site with it.
 
 With each call `lustret-mcp` sends an
 [OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
-that Cloudflare signed for it. `lustret-runtime`
-[checks](../runtime/caller.mjs) the Worker ID in it. In this release it still
-answers a call without a token, because the public Worker is deployed after it.
-The next release refuses such a call. The Durable Objects already answer only
-their own Worker, by the same check.
+that Cloudflare signed for it. `lustret-runtime` [checks](../runtime/caller.mjs)
+the Worker ID in it. Its Durable Objects answer only itself, by the same check.
+The entry points for a Container ask for a random key, which only the
+Container's own task knows.
 
 A push deploys only if the image, a Worker or a tool version differs from the
 last complete release. A release is complete when both Workers name the same

@@ -3,7 +3,7 @@ import { keepScreen } from "./screen.mjs";
 import { ask, header, makeGuest } from "./caller.mjs";
 import * as worker from "./worker.mjs";
 
-export { Runtime, Transfers } from "./worker.mjs";
+export { Files, Network, Runtime, Transfers } from "./worker.mjs";
 
 export class Browsers extends worker.Browsers {
   reset() {
@@ -110,6 +110,8 @@ export default {
           .reset()
           .catch(() => null),
       );
+    // The entry points of a Container, with props that another Worker could choose.
+    if (binding === "container") return exports[name]({ props: args }).fetch("http://files/out/a");
     try {
       // Another Worker can bind to a class of objects and guess the name of one.
       if (binding === "object") {
