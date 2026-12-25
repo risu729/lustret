@@ -33,6 +33,11 @@ async function guest(t, { change = (_step, process) => process } = {}) {
       const [step] = /\b(?:tar -C|tar|find|mv|rm)\b/u.exec(script);
       steps.push(step);
       const child = spawn("/bin/bash", ["-c", script], { stdio: ["pipe", "pipe", "ignore"] });
+      // Nobody reads the rest of a refused archive, so tar would wait for ever.
+      t.after(() => {
+        child.stdout.destroy();
+        child.kill(9);
+      });
       const process = {
         exitCode: new Promise((resolve) => {
           child.on("close", (code) => resolve(code ?? 137));

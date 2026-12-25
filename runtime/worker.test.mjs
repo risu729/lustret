@@ -296,10 +296,10 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
-  const replies = await Promise.all(
-    ["OTHER", "WIDER", "UNKNOWN"].map((name) => send(server, name, "list_profiles", {})),
+  const replies = ["OTHER", "WIDER", "UNKNOWN"].map(async (name) =>
+    (await send(server, name, "list_profiles", {})).text(),
   );
-  assert.deepEqual(await Promise.all(replies.map((reply) => reply.text())), [
+  assert.deepEqual(await Promise.all(replies), [
     "Unknown consumer",
     "Unknown consumer",
     "Unknown consumer",
@@ -311,32 +311,38 @@ test("only the public Worker's binding is served", { timeout: 60_000 }, async (t
   assert.equal(webSocket, null);
 });
 
+// Each with the reason in the answer.
 const refused = {
-  "another Worker": () => issue(audience, "d".repeat(32)),
-  "this Worker itself": () => issue(audience, ids.RUNTIME_WORKER_ID),
-  "another audience": () => issue(objects, ids.MCP_WORKER_ID),
-  "a further audience": () => issue([audience, objects], ids.MCP_WORKER_ID),
-  "a preview": () => issue(audience, ids.MCP_WORKER_ID, { execution: "preview" }),
-  "an ended token": () => issue(audience, ids.MCP_WORKER_ID, { exp: 1 }),
-  "another key": async () =>
-    issue(audience, ids.MCP_WORKER_ID, { key: (await generateKeyPair("ES256")).privateKey }),
-  "no JWT": () => "synthetic",
+  "another Worker": ["sub", () => issue(audience, "d".repeat(32))],
+  "this Worker itself": ["sub", () => issue(audience, ids.RUNTIME_WORKER_ID)],
+  "another audience": ["aud", () => issue(objects, ids.MCP_WORKER_ID)],
+  "a further audience": ["aud", () => issue([audience, objects], ids.MCP_WORKER_ID)],
+  "a preview": ["execution", () => issue(audience, ids.MCP_WORKER_ID, { execution: "preview" })],
+  "an ended token": ["exp", () => issue(audience, ids.MCP_WORKER_ID, { exp: 1 })],
+  "another key": [
+    "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+    async () =>
+      issue(audience, ids.MCP_WORKER_ID, { key: (await generateKeyPair("ES256")).privateKey }),
+  ],
+  "no JWT": ["ERR_JWS_INVALID", () => "synthetic"],
 };
 test("a token must name the public Worker", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
   const as = async (token) => {
     const headers = { "lustret-caller": token };
-    const reply = await sendAs(server, headers, "OWNER", "list_profiles", {});
+    const reply = await (await sendAs(server, headers, "OWNER", "list_profiles", {})).text();
     const file = await server
       .dispatchFetch(`http://local/OWNER/${"a".repeat(64)}`, { headers })
       .catch(() => ({ status: 500 }));
-    return [await reply.text(), file.status];
+    return [reply, file.status];
   };
   assert.deepEqual(await as(await issue(audience, ids.MCP_WORKER_ID)), ['{"profiles":[]}', 404]);
-  const answers = await Promise.all(Object.values(refused).map(async (make) => as(await make())));
-  for (const [index, name] of Object.keys(refused).entries())
-    assert.deepEqual(answers[index], ["Unknown caller", 500], name);
+  const answers = await Promise.all(
+    Object.entries(refused).map(async ([name, [, make]]) => [name, await as(await make())]),
+  );
+  for (const [name, answer] of answers)
+    assert.deepEqual(answer, [`Unknown caller (${refused[name][0]})`, 500], name);
   // Until the next release. The binding still has to name its consumer.
   assert.deepEqual(await as("none"), ['{"profiles":[]}', 404]);
 });
@@ -356,9 +362,11 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
     ["Transfers", "owner", "find", "a".repeat(64)],
   ];
   const callers = [undefined, await issue(objects, ids.MCP_WORKER_ID)];
-  const answers = called.flatMap((one) => callers.map((token) => ask(token, ...one)));
-  for (const answer of await Promise.all(answers))
-    assert.deepEqual(answer, [500, "Unknown caller"]);
+  const answers = called.flatMap((one) =>
+    callers.map(async (token) => [token ? "sub" : "no token", await ask(token, ...one)]),
+  );
+  for (const [reason, answer] of await Promise.all(answers))
+    assert.deepEqual(answer, [500, `Unknown caller (${reason})`]);
   assert.deepEqual(await ask("own", "Browsers", "owner", "constructor"), [
     500,
     "Unknown operation",
@@ -369,5 +377,5 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
     assert.match(text, /does not implement/u);
   for (const kind of ["Browsers", "Task"])
     // oxlint-disable-next-line no-await-in-loop -- Two requests.
-    assert.deepEqual(await ask("fetch", kind, "owner"), [500, "Unknown caller"]);
+    assert.deepEqual(await ask("fetch", kind, "owner"), [500, "Unknown caller (no token)"]);
 });

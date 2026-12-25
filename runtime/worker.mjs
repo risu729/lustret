@@ -21,8 +21,8 @@ import { storage } from "./storage.mjs";
 import { transfer, transferLinks } from "./transfers.mjs";
 import { answerVault, vaultLaunches } from "./vault.mjs";
 
-// The only caller is the public Worker, which has checked the owner. Its token
-// says who it is, and its binding carries these values.
+// The public Worker, which has checked the owner, is the caller. Its token says who
+// it is, and its binding carries these values.
 const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
@@ -286,14 +286,17 @@ export class Task extends OwnObject {
     return this.#endLoan();
   }
   #loan;
+  #loanEnded = false;
   // Start the old copy and return its profile as an archive. The alarm stops the
   // Container if the task that asked is lost.
   #lend(snapshot) {
+    if (this.#loanEnded) throw new Error("Ended loan");
     this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + loanLimit));
     this.#loan = lendProfile(this.ctx.container, instance);
     return this.#loan.open(snapshot);
   }
   async #endLoan() {
+    this.#loanEnded = true;
     await stopContainer(this.ctx.container);
     await this.ctx.storage.deleteAll();
   }

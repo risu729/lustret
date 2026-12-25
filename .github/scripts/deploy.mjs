@@ -86,6 +86,9 @@ export function deploy(worker, env, run = cf) {
 function cf(worker, file, commit) {
   const args = ["deploy", "--prebuilt", "--mode", "production", "--worker", `lustret-${worker}`];
   args.push("--no-provision", "--message", commit, "--secrets-file", file);
+  // Objects of two versions cannot always talk to each other. By default an active
+  // one keeps the old code for up to five minutes.
+  if (worker === "runtime") args.push("--durable-objects-code-update-mode", "immediate");
   const { status } = spawnSync("cf", args, {
     cwd: fileURLToPath(new URL(`../../${worker}`, import.meta.url)),
     stdio: ["ignore", "inherit", "inherit"],
@@ -96,7 +99,10 @@ function cf(worker, file, commit) {
 if (import.meta.main) {
   const [, , worker] = process.argv;
   if (worker === "released") console.log((await released(process.env)) ?? "");
-  else if (worker === "runtime")
-    deploy(worker, { ...process.env, ...(await workerIds(process.env)) });
-  else deploy(worker, process.env);
+  else {
+    const ids = await workerIds(process.env);
+    // cf prints the ID of a Worker that has a token binding.
+    for (const id of Object.values(ids)) console.log(`::add-mask::${id}`);
+    deploy(worker, { ...process.env, ...ids });
+  }
 }

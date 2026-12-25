@@ -12,8 +12,10 @@ data. Do not sign in to a real site with it.
 With each call `lustret-mcp` sends an
 [OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
 that Cloudflare signed for it. `lustret-runtime`
-[checks](../runtime/caller.mjs) the Worker ID in it. Its Durable Objects answer
-only itself, by the same check.
+[checks](../runtime/caller.mjs) the Worker ID in it. In this release it still
+answers a call without a token, because the public Worker is deployed after it.
+The next release refuses such a call. The Durable Objects already answer only
+their own Worker, by the same check.
 
 A push deploys only if the image, a Worker or a tool version differs from the
 last complete release. A release is complete when both Workers name the same
@@ -44,6 +46,11 @@ leaves the attached ones as they are.
 `MCP_HOST` and `FILES_HOST` must equal the attached hosts. The public Worker
 answers 404 on any other host, and a release does not notice the difference.
 After a change of a host, change the setting and run the workflow by hand.
+
+A new version of the private Worker resets its Durable Objects at once
+(`--durable-objects-code-update-mode immediate`). By default an active object
+would keep the old code for up to five minutes, while the others have the new
+one.
 
 ## Settings
 

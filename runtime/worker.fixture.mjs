@@ -30,6 +30,7 @@ export class Task extends worker.Task {
           changed,
           open: async () => ({
             async ask(path, { act, method, headers, body } = {}) {
+              if (headers && header in headers) throw new Error("The token reached the guest");
               if (method)
                 return new Response(
                   `${method} ${path} ${headers["x-upload-path"]} ${await new Response(body).text()}`,

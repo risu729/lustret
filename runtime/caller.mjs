@@ -19,8 +19,8 @@ function signingKeys(issuer) {
   if (cached?.issuer !== issuer) {
     const remote = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), {
       timeoutDuration: 5000,
-      // Bridges a short failure of the address. A key that is not known yet is
-      // fetched, at most every 30 seconds.
+      // Bridges a failure of the address within this hour. A key that is not known
+      // yet is fetched, at most every 30 seconds.
       cacheMaxAge: 60 * 60_000,
     });
     const keys = async (...args) => {
@@ -36,31 +36,31 @@ function signingKeys(issuer) {
   return cached.keys;
 }
 
+const refuse = (reason) => new Error(`Unknown caller (${reason})`);
 // Throws unless the token names the deployed Worker whose ID is in this setting.
+// The reason in the message helps to find a wrong setting after a release.
 export async function checkCaller(env, setting, token) {
   const { CLOUDFLARE_ACCOUNT_ID: account, [setting]: worker } = env;
-  let claims = null;
-  if (hex.test(account) && hex.test(worker) && typeof token === "string" && token.length <= 8192) {
-    const issuer = `https://oidc.cloudflare.com/accounts/${account}`;
-    try {
-      ({ payload: claims } = await jwtVerify(token, signingKeys(issuer), {
-        issuer,
-        audience: audiences[setting],
-        algorithms: ["ES256"],
-        requiredClaims: ["exp", "iat", "sub"],
-        // A token is valid from the second in which it is issued.
-        clockTolerance: 10,
-      }));
-    } catch (error) {
-      if (error instanceof Unavailable) throw error;
-    }
+  if (!hex.test(account) || !hex.test(worker)) throw new Error("Invalid caller settings");
+  if (typeof token !== "string" || token.length > 8192) throw refuse("no token");
+  const issuer = `https://oidc.cloudflare.com/accounts/${account}`;
+  let claims;
+  try {
+    ({ payload: claims } = await jwtVerify(token, signingKeys(issuer), {
+      issuer,
+      audience: audiences[setting],
+      algorithms: ["ES256"],
+      requiredClaims: ["exp", "iat", "sub"],
+      // A token is valid from the second in which it is issued.
+      clockTolerance: 10,
+    }));
+  } catch (error) {
+    if (error instanceof Unavailable) throw error;
+    throw refuse(error.claim ?? error.code);
   }
-  if (
-    claims?.sub !== `worker:${worker}` ||
-    claims.execution !== "deployed" ||
-    [claims.aud].flat().length !== 1
-  )
-    throw new Error("Unknown caller");
+  if ([claims.aud].flat().length !== 1) throw refuse("aud");
+  if (claims.execution !== "deployed") throw refuse("execution");
+  if (claims.sub !== `worker:${worker}`) throw refuse("sub");
 }
 
 let own;

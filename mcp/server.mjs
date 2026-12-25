@@ -9,8 +9,8 @@ import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 // became of the operation.
 const replyLimitMs = 45_000;
 
-// The private Worker answers only a token that Cloudflare signed for this one.
-// It is valid for five minutes, so ask for a new one with each call.
+// The private Worker knows this one by a token that Cloudflare signed for it. The
+// token is valid for five minutes, so ask for a new one with each call.
 const privateWorker = ({ RUNTIME: runtime, RUNTIME_TOKEN: binding }) => ({
   call: async (name, args) => runtime.call(name, args, await binding.getToken()),
   async fetch(input, init) {
