@@ -108,7 +108,7 @@ func TestFixedCommands(t *testing.T) {
 		{[]string{"files"}, "/opt/lustret/files", "10001"},
 		{[]string{"pateat", "check", "0.0.1", id, sum, "1"}, "/opt/lustret/pateat", "10002"},
 		{[]string{"pateat", "install", "65535.65535.65535", id, sum, "26214400"}, "/opt/lustret/pateat", "10002"},
-		{[]string{"desk", sum}, "/opt/lustret/selkies", "10001"},
+		{[]string{"desk", sum, sum}, "/opt/lustret/selkies", "10001"},
 	} {
 		path, role := command(tc.args)
 		if path != tc.path || role != tc.role {
@@ -133,10 +133,11 @@ func TestRejectedCommands(t *testing.T) {
 		{"pateat"},
 		{"files", "/files/in"},
 		{"desk"},
-		{"desk", base[4][:63]},
-		{"desk", base[4][:63] + "F"},
-		{"desk", base[4] + "\n"},
-		{"desk", base[4], "--port"},
+		{"desk", base[4]},
+		{"desk", base[4], base[4][:63]},
+		{"desk", base[4][:63] + "F", base[4]},
+		{"desk", base[4], base[4] + "\n"},
+		{"desk", base[4], base[4], "--port"},
 		base[:5], append(slices.Clone(base), "extra"),
 	} {
 		reject(args)

@@ -308,13 +308,16 @@ test("Only the owner's page can open a connection to a task", async () => {
   assert.equal((await open({ upgrade, origin: "https://other.example.test" })).status, 403);
   assert.equal(seen.length, 0);
   assert.equal(await open({ upgrade, origin }), switched);
-  const screen = "desk/api/websockets";
+  const hand = crypto.randomUUID();
+  const screen = `act/${hand}/api/websockets`;
   assert.equal((await open({ upgrade }, screen)).status, 403);
   assert.equal(await open({ upgrade, origin }, screen), switched);
+  assert.equal(await open({ upgrade, origin }, `live/${hand}`), switched);
   const until = `?until=${(now + 600) * 1000}`;
   assert.deepEqual(seen, [
-    [`https://runtime.internal/task/${task}${until}`, { Upgrade: "websocket" }],
+    [`https://runtime.internal/task/${task}/live${until}`, { Upgrade: "websocket" }],
     [`https://runtime.internal/task/${task}/${screen}${until}`, { Upgrade: "websocket" }],
+    [`https://runtime.internal/task/${task}/live/${hand}${until}`, { Upgrade: "websocket" }],
   ]);
 });
 
@@ -322,16 +325,20 @@ test("The screen's files come from the guest only as recorded", async () => {
   const env = { ...conf, RUNTIME: { fetch: async () => new Response("alert(1)") } };
   const get = async (path) =>
     serve(
-      request(await token(), new URL(`/task/${task}/desk${path}`, endpoint), { method: "GET" }),
+      request(await token(), new URL(`/task/${task}/${path}`, endpoint), { method: "GET" }),
       env,
       {
         page,
         resolveKeys: keys,
       },
     );
-  assert.equal((await get("/")).status, 502);
-  assert.equal((await get("/other.js")).status, 404);
-  assert.equal((await get("/constructor")).status, 404);
+  assert.equal((await get("look/")).status, 502);
+  const hand = crypto.randomUUID();
+  assert.equal((await get(`act/${hand}/`)).status, 502);
+  const files = ["look/other.js", "look/constructor"];
+  for (const path of [...files, "look", "live/", "other/", "act/", `act/${hand}`, `look/${hand}/`])
+    // oxlint-disable-next-line no-await-in-loop -- A few local requests.
+    assert.equal((await get(path)).status, 404, path);
 });
 
 test("A task that needs a person comes with the link to its page", async (t) => {

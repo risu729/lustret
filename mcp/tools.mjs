@@ -170,7 +170,7 @@ export const refusals = {
   saving: "The profile is being saved. Try again in a few seconds with the same operation ID.",
   not_running: "That operation is not running. Call status to see how it ended.",
   stale_operation:
-    "This is not the next operation ID, or it was used with other arguments. Call status to get the next one.",
+    "This is not the next operation ID, or it was used with other arguments. Call status to get the next one. The user may have used the browser since then, so look at the page again.",
   unknown_outcome:
     "The same operation ran before and its outcome is unknown. Check the page first. To repeat it on purpose, name that operation in repeats.",
   nothing_to_repeat:

@@ -5,21 +5,14 @@
 }
 
 body {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
   margin: 0;
 }
 
 [hidden] {
   display: none !important;
-}
-
-main {
-  margin: 0 auto;
-  max-width: 40rem;
-  padding: 1rem;
-}
-
-h1 {
-  font-size: 1.4rem;
 }
 
 h2 {
@@ -29,6 +22,8 @@ h2 {
 blockquote {
   border-inline-start: 0.25rem solid gray;
   margin: 0;
+  max-height: 20dvh;
+  overflow: auto;
   overflow-wrap: anywhere;
   padding-inline-start: 0.75rem;
   white-space: pre-wrap;
@@ -54,29 +49,24 @@ button {
   margin-block-start: 1rem;
 }
 
-#acting {
-  display: flex;
-  flex-direction: column;
-  height: 100dvh;
-}
-
 header {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
+  gap: 0.4rem 1rem;
   padding: 0.4rem;
+}
+
+#asked,
+#lost {
+  margin: 0;
+  padding: 0 0.4rem 0.4rem;
 }
 
 #desk {
   border: 0;
   flex: 1;
   min-height: 0;
-}
-
-#lost {
-  margin: 0;
-  padding: 0.4rem;
 }
 
 #open {

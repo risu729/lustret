@@ -136,7 +136,7 @@ test("a reset of the shared object strands no profile", { timeout: 60_000 }, asy
 
 // A page of the owner, or its connection to Selkies, as the public Worker
 // connects it.
-async function visit(server, task, until, path = "") {
+async function visit(server, task, until, path = "/live") {
   const { webSocket } = await server.dispatchFetch(
     `http://local/OWNER/task/${task}${path}?until=${until}`,
     { headers: { Upgrade: "websocket" } },
@@ -144,7 +144,7 @@ async function visit(server, task, until, path = "") {
   const got = [];
   const waiting = [];
   webSocket.addEventListener("message", ({ data }) => {
-    got.push(path ? data : JSON.parse(data));
+    got.push(path === "/live" ? JSON.parse(data) : data);
     waiting.shift()?.();
   });
   const closed = new Promise((resolve) => {
@@ -158,8 +158,11 @@ async function visit(server, task, until, path = "") {
       });
     return got.shift();
   }
-  async function reach(state) {
-    if ((await next()).state !== state) await reach(state);
+  // The next state that has all of this.
+  async function reach(wanted) {
+    const state = await next();
+    const fits = Object.entries(wanted).every(([name, value]) => state[name] === value);
+    return fits ? state : reach(wanted);
   }
   const type = (text) => webSocket.send(text);
   return { next, reach, closed, type, say: (message) => type(JSON.stringify(message)) };
@@ -172,76 +175,72 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
   const asked = await call(server, "execute", { task, operation: next, script: "ask" });
   assert.equal(asked.operation.personNeeded, true);
   const page = await visit(server, task, Date.now() + 60_000);
-  assert.deepEqual(await page.next(), {
-    state: "offered",
-    message: "Solve it",
-    address: null,
-    running: true,
-  });
+  const offered = await page.reach({ screen: 1 });
+  assert.deepEqual(offered.request, { message: "Solve it", address: null });
   page.say({ start: true });
-  assert.deepEqual(await page.next(), { state: "starting" });
-  assert.deepEqual(await page.next(), {
-    state: "active",
-    address: null,
-    typed: false,
-    screen: 1,
-  });
+  await page.reach({ control: "you" });
   assert.deepEqual(await call(server, "execute", { task, operation: asked.next, script: "1" }), {
     refused: "owner_in_control",
   });
-  const screen = await visit(server, task, Date.now() + 60_000, "/desk/socket");
-  screen.type("kd,97");
-  assert.deepEqual(await page.next(), { typed: true });
 
   // A login that ends in the middle. Nothing that arrives later counts.
-  const short = await visit(server, task, Date.now() + 300);
-  assert.deepEqual(await short.next(), { state: "held" });
+  const short = await visit(server, task, Date.now() + 500);
+  assert.equal((await short.next()).control, "other");
   short.say({ start: true });
-  assert.equal((await short.next()).typed, true);
-  assert.equal(await page.closed, "replaced");
+  await short.reach({ control: "you" });
+  await page.reach({ control: "other" });
   assert.equal(await short.closed, "login");
+  await page.reach({ control: "away" });
 
-  const last = await visit(server, task, Date.now() + 60_000);
-  last.say({ start: true });
-  last.say({ end: true });
-  assert.equal(await last.closed, "over");
+  page.say({ start: true });
+  await page.reach({ control: "you" });
+  page.say({ end: true });
+  await page.reach({ over: "ended" });
   assert.deepEqual(await call(server, "status", { task }), { refused: "ended_by_owner" });
 
   const late = await visit(server, crypto.randomUUID(), Date.now() + 50);
-  assert.deepEqual(await late.next(), { state: "over", reason: "no_task" });
+  assert.equal((await late.next()).over, "no_task");
   assert.equal(await late.closed, "login");
 });
 
-test("the owner sees the screen during a takeover only", { timeout: 60_000 }, async (t) => {
+test("the owner looks at any time and acts in a takeover only", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
   const { task, next } = await call(server, "open_session");
-  await call(server, "execute", { task, operation: next, script: "ask" });
   const look = (path, headers = {}) =>
-    server.dispatchFetch(
-      `http://local/OWNER/task/${task}/desk${path}?until=${Date.now() + 60_000}`,
-      {
-        headers,
-      },
-    );
-  assert.equal((await look("/")).status, 404);
+    server.dispatchFetch(`http://local/OWNER/task/${task}${path}?until=${Date.now() + 60_000}`, {
+      headers,
+    });
+  assert.equal((await look("/look/")).status, 404);
   const page = await visit(server, task, Date.now() + 60_000);
-  page.say({ start: true });
-  await page.reach("active");
-  assert.equal(await (await look("/a.js")).text(), "Screen /a.js");
-  assert.equal((await look("/other", { Upgrade: "websocket" })).status, 400);
+  await call(server, "execute", { task, operation: next, script: "1" });
+  await page.reach({ screen: 1 });
+  assert.equal(await (await look("/look/a.js")).text(), "Screen /a.js");
+  assert.equal((await look("/look/other", { Upgrade: "websocket" })).status, 400);
+  const nobody = crypto.randomUUID();
+  assert.equal((await look(`/act/${nobody}/`)).status, 404);
+  const seen = await visit(server, task, Date.now() + 60_000, "/look/socket");
+  seen.type("kd,97");
+  seen.type("START_VIDEO");
+  assert.equal(await seen.next(), "false START_VIDEO");
 
-  const screen = await visit(server, task, Date.now() + 60_000, "/desk/socket");
+  page.say({ start: true });
+  const { hand } = (await page.reach({ control: "you" })).hands;
+  const own = `/act/${hand}/socket`;
+  const screen = await visit(server, task, Date.now() + 60_000, own);
+  assert.equal((await look(`/act/${nobody}/`)).status, 404);
   // Selkies would then get compressed messages.
   screen.type("_gz,1");
   screen.type("kd,97");
-  assert.equal(await screen.next(), "kd,97");
-  assert.deepEqual(await page.next(), { typed: true });
-  const short = await visit(server, task, Date.now() + 300, "/desk/socket");
+  assert.equal(await screen.next(), "true kd,97");
+  // oxlint-disable-next-line no-await-in-loop -- Other states can come first.
+  while (!(await page.next()).hands?.typed);
+  const short = await visit(server, task, Date.now() + 300, own);
   assert.equal(await short.closed, "");
   page.say({ return: true });
-  await page.reach("over");
-  assert.equal((await look("/")).status, 404);
+  await screen.closed;
+  await page.reach({ screen: 2, working: false });
+  assert.equal((await look(`/act/${hand}/`)).status, 404);
 });
 
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {

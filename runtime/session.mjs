@@ -1,5 +1,6 @@
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
+import { joinDesk, passes, watches } from "./desk.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
 import { mountable } from "./storage.mjs";
@@ -70,7 +71,9 @@ async function limited(call, limit = callLimit) {
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
 // running. browser.report looks for files that were completed after a script.
 // browsers.usage asks another task how it uses its profile.
-// browser.desk, browser.open and browser.quiet serve the owner's takeover.
+// browser.screen is what the owner sees. guest.start gets changed, which it calls
+// when the screen comes or goes. browser.open and browser.quiet serve the owner's
+// takeover.
 // files lists the complete files of the task and deletes them all. setAlarm
 // replaces the one alarm of the object, which calls alarm.
 export function session({
@@ -110,6 +113,18 @@ export function session({
   const keptFor = (id) => (kept?.id === id ? kept.result : null);
   // The records are gone, and their tables with them.
   let cleaned = false;
+  // The open pages of the owner, with what each one shows.
+  const pages = new Map();
+  let announced = false;
+  // Tell every page, after the change that is being made.
+  function announce() {
+    if (announced || pages.size === 0) return;
+    announced = true;
+    queueMicrotask(() => {
+      announced = false;
+      for (const page of pages.keys()) show(page);
+    });
+  }
 
   function read() {
     admitIf(!cleaned, "no_task");
@@ -127,6 +142,7 @@ export function session({
     return scope;
   }
   function schedule() {
+    announce();
     if (!run) return;
     const next = clock() + minute;
     let due = run.idleAt;
@@ -184,6 +200,7 @@ export function session({
     kept = null;
     lost.lease.abort();
     coordinator.end(read());
+    announce();
     // On failure the alarm tries again.
     await exclusive(stopGuest).catch(ignore);
   }
@@ -223,13 +240,18 @@ export function session({
       if (!emptied) use();
       return storage.sync();
     }
+    function changed() {
+      if (owned.browser?.screen.failed()) owned.operation?.owner?.fail();
+      announce();
+    }
     if (launch) {
       starting = true;
       try {
-        owned.browser = await guest.start({ launch, lease, waitUntil, begin });
+        owned.browser = await guest.start({ launch, lease, waitUntil, begin, changed });
       } finally {
         starting = false;
       }
+      announce();
       const lost = () => run === owned && owned.savingAt === null && abandon(owned);
       waitUntil(owned.browser.ended.then(lost));
     }
@@ -342,6 +364,8 @@ export function session({
         };
       // No wait between admission and these lines.
       kept = null;
+      // What the pages say of an earlier takeover is out of date.
+      for (const shown of pages.values()) shown.note = null;
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
@@ -408,6 +432,7 @@ export function session({
       coordinator.end(scope);
     }
     if (run === owned) run = null;
+    announce();
     // On failure the alarm tries again.
     await exclusive(stopGuest).catch(ignore);
   }
@@ -417,6 +442,7 @@ export function session({
   }
   function save(owned) {
     owned.savingAt = clock();
+    announce();
     owned.save = stopIdle(owned, read());
     waitUntil(owned.save);
   }
@@ -519,6 +545,7 @@ export function session({
       const closed = run;
       run = null;
       kept = null;
+      announce();
       closed?.lease.abort();
       sql.exec("UPDATE session SET clean = NULL");
       await exclusive(stopGuest);
@@ -548,10 +575,6 @@ export function session({
     control()?.finish("ended");
     waitUntil(tools.close_session().catch(ignore));
   }
-  // Only while the last operation asks for a person.
-  function offered({ operation }) {
-    return !run?.closing && !run?.operation && operation?.personNeeded === true;
-  }
   const endedByOwner = () =>
     !cleaned && sql.exec("SELECT 1 FROM takeover WHERE ended = 1").toArray().length > 0;
 
@@ -560,18 +583,6 @@ export function session({
     return { message: row?.message ?? "", address: row?.address ?? null };
   }
 
-  // What the owner's page shows before and after a takeover.
-  function describe() {
-    try {
-      if (control()) return { state: "held" };
-      if (!offered(coordinator.status(current()))) return { state: "over", reason: "unneeded" };
-      const running = Boolean(run) && run.savingAt === null;
-      return { state: "offered", ...asked(), running };
-    } catch (error) {
-      if (!(error instanceof Refusal)) throw error;
-      return { state: "over", reason: endedByOwner() ? "ended" : "no_task" };
-    }
-  }
   // The takeover that a page can join. pending is one that still waits for its
   // browser.
   let pending = null;
@@ -579,14 +590,65 @@ export function session({
     const owner = run?.operation?.owner ?? pending;
     return owner?.over() ? null : owner;
   }
-  async function take(connection) {
-    const address = run?.hadPage ? null : asked().address;
-    const owner = takeover({ clock, expired: endByOwner, address });
+  function browserState() {
+    if (!run) return pending ? "starting" : "stopped";
+    if (run.closing || run.savingAt !== null) return "saving";
+    return run.browser ? "running" : "starting";
+  }
+  // Everything that a page of the owner shows. note says how the last takeover
+  // of this page ended, or why it could not start.
+  function describe(page) {
+    let state;
+    try {
+      state = coordinator.status(current());
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      return { over: endedByOwner() ? "ended" : "no_task", note: pages.get(page).note };
+    }
+    const owner = control();
+    const operation = run?.operation;
+    // An operation of the owner that is over only waits for its end.
+    const working = Boolean(operation) && !operation.owner;
+    const asks = owner ? owner.asked : !working && state.operation?.personNeeded === true;
+    return {
+      browser: browserState(),
+      // A script of the agent runs.
+      working,
+      request: asks ? asked() : null,
+      // The owner acts only between two scripts.
+      startable: !owner && !operation && state.next !== null,
+      control: owner && (owner.holds(page) ? "you" : owner.away() ? "away" : "other"),
+      ...(owner?.holds(page) && { hands: owner.state() }),
+      screen: run?.browser?.screen.number() ?? null,
+      note: pages.get(page).note,
+    };
+  }
+  function show(page) {
+    const shown = pages.get(page);
+    const text = JSON.stringify(describe(page));
+    if (!shown || shown.text === text) return;
+    shown.text = text;
+    page.send(text);
+  }
+  function note(page, text) {
+    if (pages.has(page)) pages.get(page).note = text;
+    announce();
+  }
+
+  async function take(page) {
+    const { next: operation, operation: last } = coordinator.status(current());
+    const asks = last?.personNeeded === true;
+    const owner = takeover({
+      clock,
+      expired: endByOwner,
+      changed: announce,
+      finished: note,
+      asked: asks,
+      address: asks && !run?.hadPage ? asked().address : null,
+    });
     pending = owner;
     try {
-      owner.attach(connection);
-      const { next: operation } = coordinator.status(current());
-      admitIf(operation !== null, "saving");
+      owner.attach(page);
       await admit({
         operation,
         keepOpenMinutes: personMinutes,
@@ -602,36 +664,37 @@ export function session({
       // Closing the task before the browser was ready never reached the line above.
       owner.finish("closed");
     } catch (error) {
-      if (pending === owner) pending = null;
-      const state = describe();
-      if (state.state === "over") return owner.finish(state.reason);
       const { reason: refused = "unavailable", holder } = error;
-      owner.say({
-        ...state,
-        refused,
-        ...(refused === "profile_in_use" && (await usageOf(holder))),
-      });
+      const usage = refused === "profile_in_use" ? await usageOf(holder) : {};
+      owner.finish({ refused, ...usage });
+    } finally {
+      if (pending === owner) pending = null;
+      announce();
     }
   }
 
   return {
     // One open page of the owner, whose connection can send a text and close.
-    // Opening it changes nothing in the task.
-    connect(connection) {
-      connection.send(JSON.stringify(describe()));
+    // Opening it changes nothing in the task. A page that has acted and lost its
+    // connection names its hand to go on, unless another page acts by now.
+    connect(page, hand = null) {
+      pages.set(page, { text: null, note: null });
+      if (hand) control()?.resume(page, hand);
+      show(page);
       return {
-        acting: () => control()?.holds(connection) ?? false,
-        left: () => control()?.detach(connection),
+        // Without a browser there is nothing to see.
+        needed: () => run !== null || pending !== null,
+        left() {
+          pages.delete(page);
+          control()?.detach(page);
+        },
         hear(text) {
           const owner = control();
           if (text === '{"start":true}') {
-            if (owner) owner.attach(connection);
-            else {
-              const state = describe();
-              if (state.state === "offered") waitUntil(take(connection));
-              else connection.send(JSON.stringify(state));
-            }
-          } else if (!owner?.holds(connection)) return;
+            note(page, null);
+            if (owner) return owner.attach(page);
+            if (describe(page).startable) waitUntil(take(page));
+          } else if (!owner?.holds(page)) return;
           else if (text === '{"return":true}') owner.finish("returned");
           else if (text === '{"end":true}') endByOwner();
           else if (text === '{"open":true}') {
@@ -640,8 +703,24 @@ export function session({
         },
       };
     },
-    // What the owner's page asks of Selkies in the browser.
-    desk: async (path, options) => (await control()?.desk(path, options)) ?? null,
+    // What a page of the owner asks of Selkies in the browser, to look or to act.
+    // The public Worker has checked the login, which ends at until.
+    // hand is the one of the page that acts, and null to look.
+    async desk(path, { hand, upgrade, until }) {
+      const screen = run?.browser?.screen.current();
+      const act = hand !== null;
+      const joined = act ? control()?.join(hand) : { heard: watches };
+      if (!screen || !joined) return null;
+      if (!upgrade) return screen.ask(path);
+      const { status, webSocket } = await screen.ask(path, { Upgrade: "websocket" }, act);
+      if (!webSocket) return new Response(null, { status: status === 101 ? 502 : status });
+      const ends = [screen.closing, joined.closing].filter(Boolean);
+      return joinDesk(webSocket, {
+        until,
+        closing: AbortSignal.any(ends),
+        heard: (message) => passes(message) && joined.heard(message),
+      });
+    },
     // One question of managed Pateat in the current browser.
     answerPateat: (body) => (cleaned ? null : named.answer(body)),
     // Whether this task runs an operation in its browser, leaves it idle or is

@@ -139,6 +139,12 @@ MiB instead of 390. These are single local runs.
 The [runtime](../../runtime/takeover.mjs) owns the change of control. The
 [tests of the session](../../runtime/session.test.mjs) cover these steps.
 
+The owner can open the page of a task at any time and
+[watch](#watching-the-browser). The owner acts only after pressing the start
+button. It is there while no script of the agent runs, also if the agent did not
+ask for a person. The owner decided this on 2026-12-25. A running script has to
+end first.
+
 1. A script asks for a person and ends. The task keeps the script's message and
    the address of its page without the query and the fragment, until its records
    are deleted. The browser then stays for ten minutes without use instead of
@@ -148,9 +154,9 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
    [page](../../mcp/page/page.js) of the task, `/task/` and the task ID on the
    host of the MCP endpoint. The same login of the owner protects both, which
    the owner chose on 2026-12-24, and the link holds no key. Opening the page
-   alone changes nothing. A start is possible only while the last operation asks
-   for a person. It is an operation of its own and uses the next operation ID,
-   so no script can run beside it.
+   alone changes nothing. A request of the agent appears at once on every open
+   page of the task. A takeover is an operation of its own and uses the next
+   operation ID, so no script can run beside it.
 3. A stopped browser starts again from its saved profile. Its tabs are gone, and
    the owner can open the kept address again. What was filled in is lost, and so
    are logins that last only until the browser closes. If another task has the
@@ -162,7 +168,10 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
    still ends the task.
 6. The owner sees and uses the whole screen of the browser through
    [Selkies](#the-whole-screen-with-selkies). Nothing of this is logged or
-   stored. A new connection of the page replaces the earlier one.
+   stored. Only one page acts at a time. Another page of the same task can take
+   that over with the start button, and the first one then only watches. The
+   page that acts gets a random ID. With it the page goes on by itself after a
+   lost connection, unless another one acts by then.
 7. The owner gives the browser back or ends the task, also after typing
    something. The owner decided on 2026-12-24 to make this choice each time. The
    agent then gets a new operation ID from `status` and has to read the page
@@ -171,7 +180,7 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
 8. A takeover ends after ten minutes without input, five minutes without a
    connection or one hour. If the owner has done anything in the page, the task
    ends too, because the agent could read it. Otherwise the last operation asks
-   for a person again. These limits are proposals.
+   for a person again if it did before. These limits are proposals.
 
 A lost connection leaves the browser as it is. If Selkies does not start, or
 ends more than four times, the takeover ends as after ten minutes without input.
@@ -185,6 +194,18 @@ because a browser sends the login with a connection from any site. It ends with
 the login. The page has run in Chromium at the size of a desktop and a phone,
 but not on a real phone or in Safari.
 
+### Watching the browser
+
+The owner's page shows the browser whenever it runs, also while a script of the
+agent does. Watching keeps no browser running: without use it still stops after
+three minutes, or ten after a request.
+
+Selkies has a second password for a connection that only watches, and gives its
+input to nobody. The runtime uses it for every page that does not act. It also
+passes on only the few types of messages that such a page needs for the picture.
+In a local check Selkies used about 2 % of one core while a still page was
+watched, and 0.4 % and about 44 MB without a page.
+
 ## The whole screen with Selkies
 
 A screencast shows one tab and nothing around it. Every list, picker, dialog and
@@ -193,16 +214,18 @@ file chooser needed code of its own. Since 2026-12-25 Chrome has a window, so
 is. The owner chose it on that day. It was first released beside the screencast,
 which was removed once Selkies had worked on Cloudflare.
 
-- **Start.** Selkies 2.3.1 is one program of 78 MB. It runs only during a
-  takeover, as the user of Chrome, and shows the X server that Chrome already
-  has. The screen keeps its 1920 × 1080 pixels.
-- **Connection.** The page has Selkies' own page in a frame below
-  `/task/<id>/desk/`. Both Workers pass its WebSocket on to
-  [port 8082](../../runtime/desk.mjs) of the Container, for the same login and
-  with the same end as the page's own connection.
+- **Start.** Selkies 2.3.1 is one program of 78 MB. It runs beside Chrome, as
+  the same user, and shows the X server that Chrome already has. The screen
+  keeps its 1920 × 1080 pixels.
+- **Connection.** The page has Selkies' own page in a frame, below
+  `/task/<id>/look/` to watch and `/task/<id>/act/<page ID>/` to act. Both
+  Workers pass its WebSocket on to [port 8082](../../runtime/desk.mjs) of the
+  Container, for the same login and with the same end as the page's own
+  connection.
 - **Password.** Sites run in the same Container and could connect to the port.
-  Selkies therefore asks for a random password. The runtime makes one for each
-  takeover and tells it to nobody, not even the owner's page.
+  Selkies therefore asks for a random password. The runtime makes one to act and
+  one to watch for each start of Selkies and tells them to nobody, not even the
+  owner's page.
 - **Files of the page.** Selkies' scripts act in the owner's browser on the host
   of the MCP endpoint, with the owner's login. They come out of the guest, which
   Lustret does not trust. The public Worker therefore serves only the twelve
@@ -214,7 +237,8 @@ which was removed once Selkies had worked on Cloudflare.
 - **Limits.** The owner decided on 2026-12-25 not to hide Chrome's settings,
   tabs or extensions, and to leave the clipboard on. The owner's clipboard
   reaches the guest when the page gets the focus. In a local check it was empty
-  again after Selkies had ended, and Selkies ends before the agent goes on.
+  again after Selkies had ended. So the Selkies of a takeover ends before the
+  agent goes on, and a new one starts for watching.
   Sound, printing and file transfers are off for now.
 - **Closing Chrome.** The owner can now close the last tab, and Chrome then
   ends. That counts as a lost browser: the task ends, and a named profile keeps

@@ -2,6 +2,7 @@ import { startBrowser } from "./browser-run.mjs";
 import { openDesk } from "./desk.mjs";
 import { mountFiles } from "./mount.mjs";
 import { moveProfile, profileLoan } from "./move.mjs";
+import { keepScreen } from "./screen.mjs";
 import { openPage, openTabs, quietTabs, runScript } from "./script.mjs";
 
 // Every program starts through exec. This one only keeps the container up.
@@ -30,7 +31,7 @@ export function containerGuest({ container, image, instance, prepare, record, le
   // restore brings an outdated Chrome back after an update.
   const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
   return {
-    async start({ launch, lease, waitUntil, begin }) {
+    async start({ launch, lease, waitUntil, begin, changed }) {
       lease.throwIfAborted();
       const [id, from] = launch.kind === "restore" ? launch.snapshot.split(" ") : [];
       const outdated = id !== undefined && from !== digest;
@@ -71,8 +72,13 @@ export function containerGuest({ container, image, instance, prepare, record, le
         signal.removeEventListener("abort", lose),
       );
       const browser = await startBrowser({ container, lease: signal, waitUntil });
+      const open = () => openDesk({ container, signal });
+      const screen = keepScreen({ open, changed, waitUntil });
+      // Its start takes seconds, and the agent does not need it.
+      screen.ready();
       return {
         ...browser,
+        screen,
         async run(input, stop) {
           const outcome = await files.during(
             runScript({ container, lease: signal, input, stop }),
@@ -83,12 +89,13 @@ export function containerGuest({ container, image, instance, prepare, record, le
           if (!outcome.stopped) await files.report().catch(ignore);
           return outcome;
         },
-        desk: () => openDesk({ container, signal }),
         open: (url) => openPage({ container, lease: signal }, url),
         quiet: () => quietTabs({ container, lease: signal }),
         report: () => files.report().catch(ignore),
         async close() {
           await files.close();
+          // Nobody has its password any more.
+          await screen.stop().catch(ignore);
           await browser.close();
         },
         async clear(domain) {

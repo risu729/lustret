@@ -5,7 +5,11 @@ const port = 8082;
 const startLimit = 15_000;
 const endLimit = 5000;
 const poll = 200;
+// Selkies closes a connection that starts less than half a second after the last
+// one from the same address, and all of them come from this object.
+const spacing = 750;
 const ignore = () => {};
+const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 // The page then sends no compressed messages, which inputOf could not read.
 const compression = "_gz,1";
 
@@ -31,31 +35,44 @@ export function inputOf(message) {
   }
 }
 
+// All that a page has to send to see the screen. Selkies itself accepts no input
+// either from a page that only looks.
+const looking = new Set(["SETTINGS", "START_VIDEO", "STOP_VIDEO", "REQUEST_KEYFRAME", "_still"]);
+export const watches = (message) =>
+  typeof message === "string" && looking.has(/^\w*/u.exec(message)[0]);
+
 // Start Selkies in the container of a browser. Resolves to null if it does not
-// start, and fails if it might still run. ask passes on one request with
-// the password that only this side knows. closing aborts once the screen has to
-// end, and ended resolves if Selkies ends by itself.
+// start, and fails if it might still run. ask passes on one request with a
+// password that only this side knows, and only with act can that page act.
+// closing aborts once the screen has to end, and ended resolves if Selkies ends
+// by itself.
 export async function openDesk({ container, signal, limit = startLimit }) {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  const password = Buffer.from(bytes).toString("hex");
-  const authorization = `Basic ${btoa(`lustret:${password}`)}`;
+  const passwords = { act: secret(), look: secret() };
   const stopping = new AbortController();
   const closing = AbortSignal.any([signal, stopping.signal]);
   // A lost exec says nothing about the process.
-  const exited = openScreen(container, password, closing)
+  const exited = openScreen(container, passwords, closing)
     .then(({ exitCode }) => exitCode)
     .then(
       () => true,
       () => false,
     );
   const guest = container.getTcpPort(port);
-  const request = (path, headers, until) =>
+  const request = (path, headers, until, password = passwords.look) =>
     guest.fetch(`http://desk.internal${path}`, {
-      headers: { ...headers, Authorization: authorization },
+      headers: { ...headers, Authorization: `Basic ${btoa(`lustret:${password}`)}` },
       redirect: "manual",
       signal: until,
     });
-  const ask = (path, headers) => request(path, headers, closing);
+  let next = 0;
+  async function ask(path, headers, act = false) {
+    if (headers?.Upgrade) {
+      const wait = Math.max(0, next - Date.now());
+      next = Date.now() + wait + spacing;
+      await sleep(wait);
+    }
+    return request(path, headers, closing, act ? passwords.act : passwords.look);
+  }
   // Selkies answers this path without the password too.
   async function silent() {
     const patience = AbortSignal.timeout(1000);
@@ -120,8 +137,8 @@ export function joinDesk(upstream, { heard, until, closing }) {
     from.addEventListener("close", close);
     from.addEventListener("error", close);
   }
+  expiry = setTimeout(close, Math.min(until - Date.now(), 2 ** 31 - 1));
   closing.addEventListener("abort", close, { once: true });
   if (closing.aborted) close();
-  expiry = setTimeout(close, Math.min(until - Date.now(), 2 ** 31 - 1));
   return new Response(null, { status: 101, webSocket: client });
 }
