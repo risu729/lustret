@@ -148,7 +148,9 @@ const lists = (directory) =>
 const steps = {
   pack: `cd ${profile}; [ ! -L SingletonLock ]; exec tar --format=posix --numeric-owner -cf - .`,
   list: lists(profile),
-  unpack: `mkdir -m 700 ${profile}.new; exec tar -C ${profile}.new --numeric-owner -xpf -`,
+  // Without -i tar can exit at the archive's end marker, before the runtime has
+  // closed the input. That looks like a broken archive.
+  unpack: `mkdir -m 700 ${profile}.new; exec tar -C ${profile}.new --numeric-owner -ixpf -`,
   "list-new": lists(`${profile}.new`),
   // Nothing is there in a fresh Container. mv must not move into it.
   keep: `exec mv -T ${profile}.new ${profile}`,
