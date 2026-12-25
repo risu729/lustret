@@ -177,8 +177,14 @@ test("a script that asks for a person ends there", async () => {
   const old = request("Earlier", 1);
   let polls = 0;
   let cancelled = false;
+  const shown = [];
   const fixture = setup((name, args) => {
     if (name === "notifications/cancelled") cancelled = args.requestId === 2;
+    // The tab that asked comes to the front, for the owner's screen.
+    if (name === "execute" && cancelled) {
+      shown.push([args.tab, args.code]);
+      return { content: [] };
+    }
     if (name !== "tabs") return undefined;
     polls += 1;
     // A failed list says nothing about the script.
@@ -206,6 +212,7 @@ test("a script that asks for a person ends there", async () => {
     ],
   });
   assert.equal(polls, 5);
+  assert.deepEqual(shown, [[7, "await page.bringToFront()"]]);
 });
 
 test("a stop before the script sends nothing", async () => {

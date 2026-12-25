@@ -67,6 +67,18 @@ export function openView(container, id, signal) {
   });
 }
 
+// The screen of the browser for its owner, on the port of desk.mjs.
+export function openScreen(container, password, signal) {
+  signal.throwIfAborted();
+  return container.exec([...guest, "desk", password], {
+    user: "0:0",
+    cwd: "/",
+    signal,
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+}
+
 // The mount needs root until it has opened /dev/fuse. It then changes to a user
 // of its own, so that nothing beside Chrome can stop or read it. It holds no
 // real storage key: the runtime answers on this name, for this task only.

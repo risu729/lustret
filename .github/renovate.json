@@ -21,6 +21,15 @@
     },
     {
       "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-release-attachments"],
+      "matchPackageNames": ["selkies-project/selkies"],
+      "matchFileNames": ["guest/selkies.lock"],
+      "allowedVersions": "/^[0-9]+\\.[0-9]+\\.[0-9]+$/",
+      "pinDigests": true,
+      "ignoreUnstable": true
+    },
+    {
+      "matchManagers": ["custom.regex"],
       "matchDatasources": ["github-tags"],
       "matchPackageNames": ["tigrisdata/tigrisfs"],
       "matchFileNames": ["guest/tigrisfs.lock"],
@@ -65,6 +74,18 @@
       "depNameTemplate": "anomalyco/browse",
       "versioningTemplate": "semver",
       "autoReplaceStringTemplate": "anomalyco/browse {{{newValue}}} {{{newDigest}}}\n"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^guest\\/selkies\\.lock$/"],
+      "matchStrings": [
+        "^selkies-project/selkies (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+) (?<currentDigest>[a-f0-9]{64})\\n?$"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "packageNameTemplate": "selkies-project/selkies",
+      "depNameTemplate": "selkies-project/selkies",
+      "versioningTemplate": "semver",
+      "autoReplaceStringTemplate": "selkies-project/selkies {{{newValue}}} {{{newDigest}}}\n"
     },
     {
       "customType": "regex",

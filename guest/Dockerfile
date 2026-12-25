@@ -30,6 +30,15 @@ COPY --chmod=0444 browse.lock browse.mjs prepare.mjs ./
 USER 10001
 RUN node prepare.mjs
 
+FROM download AS selkies-package
+# Use the same current Debian index as the download tools.
+# hadolint ignore=DL3008
+RUN apt-get install -y --no-install-recommends unzip
+WORKDIR /home/guest
+COPY --chmod=0444 selkies.lock selkies.sh ./
+USER 10001
+RUN bash selkies.sh
+
 FROM scratch AS tigrisfs-input
 COPY --chmod=0444 tigrisfs.lock /
 COPY --chmod=0555 tigrisfs/apply.sh tigrisfs/build.sh tigrisfs/wire_test.go /tigrisfs/
@@ -83,6 +92,7 @@ FROM chrome AS browser
 RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,target=/scripts \
     --mount=type=bind,from=browse-package,source=/home/guest,target=/checked \
+    --mount=type=bind,from=selkies-package,source=/home/guest,target=/selkies \
     --mount=type=bind,from=supervisor,source=/tmp/build/supervisor,target=/supervisor \
     --mount=type=bind,from=supervisor,source=/tmp/build/pateat,target=/pateat \
     --mount=type=bind,from=supervisor,source=/tmp/build/role,target=/role \
@@ -91,4 +101,7 @@ RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=supervisor,source=/tmp/build/websocket-license,target=/websocket-license \
     --mount=type=bind,from=tigrisfs,source=/tmp/build/output,target=/filesystem \
     bash /scripts/install.sh
+# Selkies, while the owner acts. The local Workers runtime connects only to a
+# port that is named here.
+EXPOSE 8082
 USER 10001

@@ -12,6 +12,8 @@ as_guest=("${drop[@]}" --reuid guest --regid guest -- env HOME=/tmp/out)
 install -D -m 0555 /checked/browse /opt/lustret/browse
 install -m 0555 /supervisor /pateat /role /view /opt/lustret/
 install -m 0555 /report /opt/lustret/files
+install -m 0555 /selkies/selkies /opt/lustret/selkies
+install -D -m 0444 /selkies/LICENSE /usr/share/doc/selkies/LICENSE
 # The runtime mounts the files of the task on the last two.
 install -d -m 0755 /files /files/in /files/out
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
@@ -84,6 +86,13 @@ test "${result}" = 2
 result=0
 "${as_guest[@]}" /opt/lustret/role pateat check "${pin[@]}" || result=$?
 test "${result}" = 2
+
+result=0
+"${as_guest[@]}" /opt/lustret/role desk short || result=$?
+test "${result}" = 2
+version="$("${as_guest[@]}" /opt/lustret/selkies --version)"
+expected="$(cat /selkies/version)"
+test "${version%% (*}" = "selkies ${expected}"
 
 version="$("${as_guest[@]}" /usr/local/bin/browse --version)"
 expected="$(cat /checked/version)"

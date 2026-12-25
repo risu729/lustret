@@ -3,8 +3,9 @@
 A task stops today when a person must act. This record evaluates for
 [issue 11](https://github.com/risu729/lustret/issues/11) whether the owner could
 act in the same page and give it back. The owner decided on 2026-12-24 to build
-it, and it works as described [below](#how-a-takeover-works). It has not run on
-Cloudflare yet.
+it, and it works as described [below](#how-a-takeover-works). On 2026-12-25 the
+owner used it on Cloudflare and then decided to replace the screencast with
+[Selkies](#the-whole-screen-with-selkies).
 A public entry point, a permission or a paid resource needs its own decision.
 
 ## Ways to show and control the page
@@ -111,7 +112,10 @@ A moving page sends about 1.1 GiB an hour, for 0.03 to 0.06 dollars more. The
 waiting time therefore matters more than the way of showing the page. A waiting
 task also holds one of the owner's five browsers.
 
-## Recommendation
+## Recommendation of 2026-12-24
+
+The owner has decided otherwise since then, see
+[below](#the-whole-screen-with-selkies).
 
 Use Chrome's screencast. It needs no larger image, no open port and no desktop,
 and Lustret decides what the owner can do. Consider Selkies only if sites need
@@ -194,6 +198,63 @@ still work there. The same is true for a frame of another site that is scaled or
 rotated. At most 5,000 options are shown. File choosers and the suggestions of a
 `datalist` are not shown. Of the shortcuts with Ctrl only A and Z reach the
 site.
+
+## The whole screen with Selkies
+
+A screencast shows one tab and nothing around it. Every list, picker, dialog and
+file chooser needed code of its own. Since 2026-12-25 Chrome has a window, so
+[Selkies](https://github.com/selkies-project/selkies) can show all of that as it
+is. The owner chose it on that day, first beside the screencast. The screencast
+and its code go once the owner has used Selkies on Cloudflare. Until then the
+page has a button for the older view, and uses it if Selkies does not start.
+
+- **Start.** Selkies 2.3.1 is one program of 78 MB. It runs only during a
+  takeover, as the user of Chrome, and shows the X server that Chrome already
+  has. The screen keeps its 1920 × 1080 pixels.
+- **Connection.** The page has Selkies' own page in a frame below
+  `/task/<id>/desk/`. Both Workers pass its WebSocket on to
+  [port 8082](../../runtime/desk.mjs) of the Container, for the same login and
+  with the same end as the page's own connection.
+- **Password.** Sites run in the same Container and could connect to the port.
+  Selkies therefore asks for a random password. The runtime makes one for each
+  takeover and tells it to nobody, not even the owner's page.
+- **Files of the page.** Selkies' scripts act in the owner's browser on the host
+  of the MCP endpoint, with the owner's login. They come out of the guest, which
+  Lustret does not trust. The public Worker therefore serves only the twelve
+  files [recorded for this version](../../mcp/desk.json), and only with the
+  recorded SHA-256.
+- **Input.** The runtime reads the type of each message from the page, so that
+  the limits above still count input and the page still warns after typing. It
+  keeps nothing of them.
+- **Limits.** The owner decided on 2026-12-25 not to hide Chrome's settings,
+  tabs or extensions, and to leave the clipboard on. The owner's clipboard
+  reaches the guest when the page gets the focus. In a local check it was empty
+  again after Selkies had ended, and Selkies ends before the agent goes on.
+  Sound, printing and file transfers are off for now.
+- **Closing Chrome.** The owner can now close the last tab, and Chrome then
+  ends. That counts as a lost browser: the task ends, and a named profile keeps
+  its last copy, without the logins of this takeover. The page says so before
+  the start.
+- **End.** The agent goes on only once Selkies has ended, or at least nothing
+  answers on its port any more. Otherwise the task ends.
+- **Tab.** The script's tab comes to the front when it asks for a person.
+
+Local runs on 2026-12-25, with JPEG, ten frames per second and half a CPU:
+
+| | Selkies | Screencast |
+| --- | --- | --- |
+| Scrolling text, 1920 × 1080 | 10 frames and 1.8 MiB per second | 9 frames and 1.9 MiB per second |
+| Still page | 49 KiB per second | 0 |
+| Memory of the whole guest | 490 to 570 MiB | 670 MiB |
+
+An open `select`, a confirmation, tabs and the address bar worked, and the
+events in the page were trusted. 「山田太郎」 arrived through a composition. It
+is typed again at each step of the composition, with Backspace in between. On
+the emulated screen of a phone the picture is small, and no button for the
+keyboard was found. Date pickers, file choosers, a real phone and Safari were
+not tried, and neither was Cloudflare.
+[The image's test](../../runtime/built.mjs) goes through both Workers to Selkies
+in the image, compares its files with the record and types into a page.
 
 ## Open questions for the owner
 

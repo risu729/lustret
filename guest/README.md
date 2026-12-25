@@ -2,7 +2,8 @@
 
 The [Dockerfile](Dockerfile) builds the Linux x64 browser component. It includes
 Google Chrome Stable, Xvfb, CJK fonts, the native browse CLI and relay, the
-matching local Chrome extension and the TigrisFS binary. The
+matching local Chrome extension, the TigrisFS binary and
+[Selkies](https://github.com/selkies-project/selkies). The
 [process supervisor](supervisor/main.go) can start and close one browser with
 its relay. The image has no automatic session entrypoint. Managed sign-in and
 deployment still require integration. The managed CRX is supplied at launch.
@@ -124,7 +125,10 @@ stays open.
    command and no URL crosses this connection. The owner sees at most ten frames
    per second, and none before the last one was acknowledged. The view ends with
    the connection or the next request, and `viewed <id>` says so. A connection
-   that fails or sends something else leaves the browser as it is.
+   that fails or sends something else leaves the browser as it is. While the
+   owner acts, `role desk <password>` also runs
+   [Selkies](../docs/research/takeover.md#the-whole-screen-with-selkies) on port
+   8082. It needs nothing from the supervisor but its X server.
 5. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. It then deletes the
@@ -205,6 +209,13 @@ through public artifacts. No account or cloud credential is required.
   expiry requires review of the
   [registry key list](https://registry.npmjs.org/-/npm/v1/keys) and
   [public key pin](browse.mjs). No package install script runs.
+- [selkies.lock](selkies.lock) pins the
+  [Selkies release](https://github.com/selkies-project/selkies/releases) and the
+  SHA-256 of its Linux x64 wheel, from which [selkies.sh](selkies.sh) takes the
+  one program and its license (MPL-2.0). After a change, run
+  `node mcp/pin-desk.mjs SELKIES` with the new program. The public Worker serves
+  only the [files of its page](../mcp/desk.json) that this records, and a test
+  fails while their version differs from the lock.
 - [Packing](pack.sh) uses Chrome as an unprivileged user in a stage with
   networking disabled and a private temporary filesystem. It derives the
   extension ID from the public key and removes the signing key before exporting

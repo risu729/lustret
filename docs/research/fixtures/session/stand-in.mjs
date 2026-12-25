@@ -21,6 +21,7 @@ const browseEnvironment = (state) => ({
   OPENCODE_BROWSER_AUTO_UPDATE: "off",
   OPENCODE_BROWSER_AUTOSTART: "0",
   OPENCODE_BROWSER_HUMAN_INPUT: "off",
+  OPENCODE_BROWSER_ALLOW_FOREGROUND: "1",
 });
 
 const programs = {

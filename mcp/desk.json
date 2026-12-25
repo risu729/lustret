@@ -1,0 +1,51 @@
+{
+  "version": "2.3.1",
+  "inline": [
+    "sha256-HgNXw8wUXSEVsdHkGHfwcgOBl4b5j1nFqyNmf/+PzqA=",
+    "sha256-D7ZHZ4l/PIyPjh+R2vG45dhsakhxDyYhnjZ0aPUmX2I="
+  ],
+  "files": {
+    "/": ["text/html", "129a76f57450f63f1b373489fab36a39fa1f3246e74af6f83baa5ae310a102da"],
+    "/assets/base-ui-GGiVNiKB.js": [
+      "text/javascript",
+      "1c0bb3af714a9402347c9bb91a78a48ffb8c6dabb69b6701f8bfc9f0de890a89"
+    ],
+    "/assets/main-BLVQmQ3v.css": [
+      "text/css",
+      "79fce53fe7515058cc2d212bd5c8405edfd9398eaff3d3c45af48b656bfab55a"
+    ],
+    "/assets/main-DY3vM3yW.js": [
+      "text/javascript",
+      "1ad55d469cdcc08e7c419b2615611bcc3898c778b6d5f9023bbe558e106d5103"
+    ],
+    "/assets/rolldown-runtime-Dl_DZoUm.js": [
+      "text/javascript",
+      "7a1c0346b11423c38dcbc809c9d58e8fe4ec9729b5485a68ba43b83bcbff0a89"
+    ],
+    "/assets/src-C5b4gLwH.js": [
+      "text/javascript",
+      "0626c1e43283a23a27d50ddc84b8b1373441691749457ef62e3245825eac3ef5"
+    ],
+    "/assets/src-CUWUOBAU.css": [
+      "text/css",
+      "188997d2c39a74801d9aff1bb73b154069efabfb93ce242a70199011ea16d456"
+    ],
+    "/assets/vendor-BYoW0NoG.js": [
+      "text/javascript",
+      "5697fc86b4013814f93f772ea75d3dde496fe638c5882ab2fa53749e5fe69a0d"
+    ],
+    "/icon-512.png": [
+      "image/png",
+      "871fc966baa06ee492c6a16d5cbe4c5fb9ecb5988bbfaceaa506efff4e5ba999"
+    ],
+    "/icon.png": ["image/png", "e7c48e39a70a28ff82868623ecea1df5425739c1b48edcb093051fe3ee2b74a6"],
+    "/manifest.json": [
+      "application/manifest+json",
+      "acf9ee00b1c4804bf98a028fa0f0b47fecaf0993f9d9345aa5195d42dfe6a874"
+    ],
+    "/selkies-core.js": [
+      "text/javascript",
+      "1d44d9249ee9e49da1c0afbe3b08f817f438aaf3cb8350d6e9792070707c6eeb"
+    ]
+  }
+}

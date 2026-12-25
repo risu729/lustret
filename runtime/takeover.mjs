@@ -1,3 +1,5 @@
+import { inputOf, joinDesk, passes } from "./desk.mjs";
+
 const minute = 60_000;
 // Without any of these a forgotten page would keep a paid browser open. The
 // alarm of the task checks them once a minute.
@@ -27,6 +29,7 @@ const wishes = new Set([
 ]);
 
 const ignore = () => {};
+const missing = () => new Response(null, { status: 404 });
 
 async function readLines(stream, take) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -68,11 +71,17 @@ export function takeover({ clock, expired, address, title }) {
   let usedAt;
   let leftAt;
   let result = null;
+  // Selkies, if it runs. Otherwise the page shows the older view.
+  let desk = null;
   const over = Promise.withResolvers();
   const say = (message) => connection?.send(JSON.stringify(message));
 
   const greet = () =>
-    say(startedAt === null ? { state: "starting" } : { state: "active", address, title, typed });
+    say(
+      startedAt === null
+        ? { state: "starting" }
+        : { state: "active", address, title, typed, desk: desk !== null },
+    );
 
   function attach(next) {
     if (next === connection) return greet();
@@ -153,6 +162,28 @@ export function takeover({ clock, expired, address, title }) {
         Boolean(value?.text ?? value?.value);
       forward(text);
     },
+    // One request of the owner's page to Selkies. The public Worker has checked
+    // the login, which ends at until.
+    async desk(path, { upgrade, until }) {
+      if (!desk || result) return missing();
+      if (!upgrade) return desk.ask(path);
+      const { status, webSocket } = await desk.ask(path, { Upgrade: "websocket" });
+      if (!webSocket) return new Response(null, { status: status === 101 ? 502 : status });
+      return joinDesk(webSocket, {
+        until,
+        closing: desk.closing,
+        heard(message) {
+          if (result) return false;
+          const input = inputOf(message);
+          if (!input) return passes(message);
+          usedAt = clock();
+          acted ||= input.acted;
+          if (input.typed && !typed) say({ typed: true });
+          typed ||= input.typed;
+          return true;
+        },
+      });
+    },
     // Returns whether the browser should have come to rest by now.
     check(now) {
       if (result) return true;
@@ -173,12 +204,15 @@ export function takeover({ clock, expired, address, title }) {
       preparedAt = clock();
       // A capture of an earlier script would read what the owner sends.
       await browser.quiet();
+      if (!result) desk = await browser.desk().catch(() => null);
       startedAt = clock();
       usedAt = startedAt;
       leftAt = startedAt;
       greet();
       open = () => browser.open(address).catch(ignore);
       await serve(browser);
+      // The agent must not go on while the owner's connection still works.
+      await desk?.end();
       // The site still asks for a person if nobody did anything.
       const personNeeded = result === "late" && !acted;
       if (result === "returned" || personNeeded)

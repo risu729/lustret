@@ -49,5 +49,8 @@ func Environment(id string) []string {
 		"OPENCODE_BROWSER_AUTOSTART=0",
 		// With paced input about half of the clicks in the trials never ended.
 		"OPENCODE_BROWSER_HUMAN_INPUT=off",
+		// The runtime shows the owner the tab in which a script asked. Nobody else
+		// looks at this window.
+		"OPENCODE_BROWSER_ALLOW_FOREGROUND=1",
 	}
 }

@@ -63,6 +63,10 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
         return [page(1)];
       },
       open: async (url) => void log.push(["open", url]),
+      async desk() {
+        if (!faults.desk) throw new Error("synthetic");
+        return faults.desk();
+      },
       async view() {
         log.push("view");
         if (faults.view) await faults.view();
@@ -1462,6 +1466,7 @@ test("a lost connection or view leaves the browser to the next connection", asyn
     address: "https://a.example/",
     title: "Pay",
     typed: false,
+    desk: false,
   });
   const third = visit(state);
   third.ask({ start: true });

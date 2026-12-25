@@ -21,7 +21,7 @@ const instance = "standard-1";
 // The object that lends an old profile once. No task has such a name.
 const lending = "lend/";
 // The owner's page of one task, and how long it may stay open without acting.
-const takeoverPath = /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/u;
+const takeoverPath = /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:\/desk(\/.*))?$/u;
 const lookLimit = 10 * 60_000;
 
 // One object lends the browsers and named profiles of the owner.
@@ -131,8 +131,17 @@ export class Task extends DurableObject {
   usage() {
     return this.#session.usage();
   }
-  // A WebSocket of the owner's page, until the login ends that opened it.
-  fetch(request) {
+  // A WebSocket of the owner's page, until the login ends that opened it, or
+  // what the page asks of Selkies.
+  async fetch(request) {
+    const url = new URL(request.url);
+    const until = Number(url.searchParams.get("until"));
+    const [, , path] = takeoverPath.exec(url.pathname);
+    if (path) {
+      const upgrade = request.headers.has("upgrade");
+      const answer = await this.#session.desk(path, { upgrade, until });
+      return answer ?? new Response(null, { status: 404 });
+    }
     const { 0: client, 1: socket } = new WebSocketPair();
     socket.accept();
     let open = true;
@@ -166,7 +175,6 @@ export class Task extends DurableObject {
         }
       },
     });
-    const until = Number(new URL(request.url).searchParams.get("until"));
     // A timer cannot wait longer than about 24 days.
     expiry = setTimeout(close, Math.min(until - Date.now(), 2 ** 31 - 1), "login");
     look = setInterval(() => page.acting() || close("idle"), lookLimit);

@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
@@ -211,20 +212,26 @@ async function connected(t, { pateat = false } = {}) {
     }),
   );
   t.after(() => client.close());
-  const use = async (name, args) => {
+  // A reply that asks for a person is marked as an error, so that no agent goes on.
+  const use = async (name, args, person = false) => {
     const { content, isError } = await client.callTool({ name, arguments: args });
-    assert.equal(isError, false, content[0].text);
+    assert.equal(isError, person, content[0].text);
     return { ...JSON.parse(content[0].text), images: content.slice(1) };
   };
   const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
   // What a client does with a link. It sends no login.
   const send = (url, init) => server.dispatchFetch(url, init);
+  // What the owner's page asks. A path that starts a WebSocket needs its origin.
+  const visit = (path, headers = {}) =>
+    send(`https://${settings.MCP_HOST}${path}`, {
+      headers: { "cf-access-jwt-assertion": jwt, ...headers },
+    });
   // What the synthetic vault was asked.
   const asked = async () => {
     const vault = await server.getWorker("recludat-vault");
     return (await vault.fetch("https://vault.example.test/")).json();
   };
-  return { use, guests, send, asked, update: () => serve(later) };
+  return { use, guests, send, visit, asked, update: () => serve(later) };
 }
 
 const limit = { timeout: 90_000 };
@@ -394,6 +401,71 @@ return JSON.stringify({ pages, statuses });`,
     statuses.filter(([url]) => refused.includes(url)).toSorted(),
     refused.map((url) => [url, 403]).toSorted(),
   );
+  await use("close_session", { task });
+});
+
+// Resolves with a message that fits.
+const heard = (socket, fits) =>
+  new Promise((resolve) => {
+    socket.addEventListener("message", ({ data }) => fits(data) && resolve(data));
+  });
+
+test("the owner sees and uses the screen of Chrome in the image", limit, async (t) => {
+  const { use, visit } = await connected(t);
+  const { task, next: operation } = await use("open_session", {});
+  // Any click in the page reaches the field.
+  const script = `await page.evaluate(() => {
+  document.body.innerHTML = "<textarea style='position:fixed;inset:0;width:100%'></textarea>";
+});
+await handoff("Type something");`;
+  const asked = await use("execute", { task, operation, script }, true);
+  const path = new URL(asked.takeover).pathname;
+  const connect = async (rest) => {
+    const { origin } = new URL(asked.takeover);
+    const { webSocket } = await visit(path + rest, { upgrade: "websocket", origin });
+    webSocket.binaryType = "arraybuffer";
+    webSocket.accept();
+    return webSocket;
+  };
+  const page = await connect("/live");
+  const active = heard(page, (text) => JSON.parse(text).state === "active");
+  page.send(JSON.stringify({ start: true }));
+  assert.equal(JSON.parse(await active).desk, true);
+
+  // The files in the image are the recorded ones.
+  const { files } = JSON.parse(
+    await readFile(new URL("../mcp/desk.json", import.meta.url), "utf8"),
+  );
+  const served = await Promise.all(Object.keys(files).map((file) => visit(`${path}/desk${file}`)));
+  assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
+
+  const screen = await connect("/desk/api/websockets");
+  const pictures = heard(screen, (data) => data instanceof ArrayBuffer);
+  screen.send("START_VIDEO");
+  const picture = await pictures;
+  assert(picture.byteLength > 1000);
+  const typed = heard(page, (text) => JSON.parse(text).typed === true);
+  for (const input of ["m,900,600,1,0", "m,900,600,0,0", "kd,104", "ku,104", "kd,105", "ku,105"])
+    screen.send(input);
+  await typed;
+  const left = heard(page, (text) => JSON.parse(text).state === "over");
+  // Nothing tells when Chrome has the last key.
+  await sleep(1000);
+  page.send(JSON.stringify({ return: true }));
+  await left;
+  let state;
+  do {
+    // oxlint-disable-next-line no-await-in-loop -- Ask again until it is there.
+    state = await use("status", { task });
+  } while (!state.next);
+  const { result } = await use("execute", {
+    task,
+    operation: state.next,
+    tab: state.tabs.at(-1).tab,
+    script: `return page.evaluate(() => document.querySelector("textarea").value);`,
+  });
+  assert.equal(result.text, "hi");
+  assert.equal((await visit(`${path}/desk/`)).status, 404);
   await use("close_session", { task });
 });
 

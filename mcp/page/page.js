@@ -43,6 +43,8 @@ let asked = 0;
 let address = null;
 // The title of the tab in which the agent asked.
 let titled = null;
+// Whether Selkies shows the browser. Then this page only frames it.
+let desk = false;
 // The owner asked for the page at address. Change to it once it is there.
 let opening = false;
 // The list or the picker of the site that the dialog shows.
@@ -82,6 +84,7 @@ function pause() {
 }
 function leave(text, start) {
   acting = false;
+  present(false);
   pause();
   show("acting", false);
   show("about", true);
@@ -112,6 +115,7 @@ function begin(message) {
   at("open").textContent = `${address} を開く`;
   acting = true;
   at("acting").inert = false;
+  present(message.desk && !older);
   show("about", false);
   show("acting", true);
 }
@@ -131,6 +135,21 @@ function change(message) {
       show("asked", false);
       leave(reasons[message.reason] ?? reasons.no_task);
   }
+}
+
+// The owner can ask for the older view if Selkies shows nothing.
+let older = false;
+let listed = null;
+function present(on) {
+  desk = on;
+  show("desk", on);
+  show("fallback", on);
+  show("older", !on);
+  show("screen", !on);
+  const place = `${location.pathname}/desk/`;
+  // Its own connection survives a lost one of this page.
+  if (on && at("desk").getAttribute("src") !== place) at("desk").src = place;
+  if (!on) at("desk").removeAttribute("src");
 }
 
 // Change to a tab. No input goes out until its first frame, because it could
@@ -155,7 +174,9 @@ function askedIn(tabs) {
 }
 // The browser sends this before the first frame of another tab, too. tab is empty
 // while it changes. heard counts the wishes for a tab that it knew.
-function list({ tab, tabs, asked: heard }) {
+function list(message) {
+  listed = message;
+  const { tab, tabs, asked: heard } = message;
   const has = (one) => tabs.some(({ id }) => id === one);
   const web = tabs.find(({ origin }) => /^https?:/u.test(origin));
   // A later wish is still on its way.
@@ -167,6 +188,10 @@ function list({ tab, tabs, asked: heard }) {
     wanted = "";
   }
   if (!has(wanted)) wanted = "";
+  if (desk) {
+    if (web) opening = false;
+    return show("lost", address !== null && !web);
+  }
   if (opening && web) look(web.id);
   // A new connection shows no tab yet. Prefer the one that was there before, then
   // the one in which the agent asked, then the first one with a site.
@@ -219,7 +244,7 @@ function choose({ turn, type, value, min, max, step, options }) {
   if (type === "") return dialog.close();
   field = turn;
   const input = at("value");
-  const listed = type === "select";
+  const fixed = type === "select";
   let group = "";
   at("options").replaceChildren(
     ...options.flatMap((option) => {
@@ -235,12 +260,12 @@ function choose({ turn, type, value, min, max, step, options }) {
       return [heading, button];
     }),
   );
-  show("options", listed);
-  show("value", !listed);
-  show("pick", !listed);
-  if (!listed) Object.assign(input, { type, min, max, step, value });
+  show("options", fixed);
+  show("value", !fixed);
+  show("pick", !fixed);
+  if (!fixed) Object.assign(input, { type, min, max, step, value });
   if (!dialog.open) dialog.showModal();
-  (listed ? dialog.querySelector('[aria-pressed="true"]') : input)?.focus();
+  (fixed ? dialog.querySelector('[aria-pressed="true"]') : input)?.focus();
 }
 function pick(value) {
   typed ||= value !== null;
@@ -255,6 +280,8 @@ function hear({ data }) {
   if (message.frame) draw(message.frame);
   if (message.dialog) question(message.dialog);
   if (message.field) choose(message.field);
+  // The runtime sees what goes to Selkies.
+  if (message.typed) typed = true;
 }
 
 function connect() {
@@ -275,6 +302,11 @@ function connect() {
   });
 }
 
+at("fallback").addEventListener("click", () => {
+  older = true;
+  present(false);
+  if (listed) list(listed);
+});
 at("start").addEventListener("click", () => {
   // The login can have ended, too.
   if (socket.readyState !== WebSocket.OPEN) return location.reload();
