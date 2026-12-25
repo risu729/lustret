@@ -455,6 +455,7 @@ export function session({
       postponed = null;
       // What the pages say of an earlier takeover is out of date.
       for (const shown of pages.values()) shown.note = null;
+      if (run) run.handed = null;
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
@@ -465,6 +466,8 @@ export function session({
           closing: null,
           // Whether this browser has had the page in which the agent asked.
           hadPage: false,
+          // How the last takeover ended, until something else acts.
+          handed: null,
         };
         sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
@@ -740,7 +743,7 @@ export function session({
       control: owner && (owner.holds(page) ? "you" : owner.away() ? "away" : "other"),
       ...(owner?.holds(page) && { hands: owner.state() }),
       screen: run?.browser?.screen.number() ?? null,
-      note: pages.get(page).note,
+      note: pages.get(page).note ?? run?.handed ?? null,
     };
   }
   function show(page) {
@@ -753,6 +756,12 @@ export function session({
   function note(page, text) {
     if (pages.has(page)) pages.get(page).note = text;
     announce();
+  }
+
+  // Other pages, and one that opens later, show the end of a takeover too.
+  function handBack(page, reason) {
+    if (run && ["returned", "late", "lost"].includes(reason)) run.handed = reason;
+    note(page, reason);
   }
 
   // The owner stops the browser. Its logins are saved, and the task goes on with
@@ -776,11 +785,12 @@ export function session({
     const owner = takeover({
       clock,
       changed: announce,
-      finished: note,
+      finished: handBack,
       asked: asks,
       address: asks && !run?.hadPage ? asked().address : null,
     });
     pending = owner;
+    if (run) run.handed = null;
     try {
       owner.attach(page);
       await admit({

@@ -8,6 +8,8 @@ export function keepScreen({ open, changed, waitUntil }) {
   let current = null;
   // Tells the pages of the owner whether they still show the same one.
   let number = 0;
+  // The owner has given the browser back, so this one ends soon.
+  let retired = false;
   let opening = null;
   let stopped = false;
   let restarts = 0;
@@ -18,6 +20,7 @@ export function keepScreen({ open, changed, waitUntil }) {
       const opened = await (stopped ? null : open().catch(() => null));
       opening = null;
       current = opened;
+      retired = false;
       if (opened) number += 1;
       changed();
       if (opened) replace(opened);
@@ -49,7 +52,11 @@ export function keepScreen({ open, changed, waitUntil }) {
 
   return {
     current: () => current,
-    number: () => (current ? number : null),
+    // Null without one that lasts, so that no page loads it in vain.
+    number: () => (current && !retired ? number : null),
+    retire() {
+      retired = true;
+    },
     // Whether it is gone for good, unless somebody asks for it again.
     failed: () => !current && !opening,
     async ready() {

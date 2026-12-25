@@ -180,7 +180,10 @@ person. The owner decided this on 2026-12-25. A running script has to end first.
    three minutes, the browser saves the profile and stops, because it must not
    wait for long. "Stop now" does that at once. The task stays either way, and
    its next script starts a browser again. If the owner has done nothing before
-   "Stop now" or "Stop" in the list, the request stays too.
+   "Stop now" or "Stop" in the list, the request stays too. Every page of the
+   task offers "Stop now" until the agent or the owner acts again. Selkies
+   starts anew right after "Give back", and the page shows a copy of the last
+   picture until then.
 8. A takeover ends in the same way after ten minutes without input or a file
    being sent, five minutes without a connection or one hour. If the owner has
    done nothing in the page, the last operation asks for a person again if it

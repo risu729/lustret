@@ -35,6 +35,16 @@ test("a screen starts once and comes back after a crash", async () => {
   assert.deepEqual([log, numbers], [["open"], [1]]);
 });
 
+test("no page loads a screen that is about to end", async () => {
+  const { screen, numbers } = setup(true);
+  await screen.ready();
+  screen.retire();
+  assert.equal(screen.number(), null);
+  assert.equal(screen.failed(), false);
+  await screen.renew();
+  assert.deepEqual([screen.number(), numbers], [2, [1, null, 2]]);
+});
+
 test("a screen that keeps ending is given up until somebody asks for it", async () => {
   const state = setup(true);
   await state.screen.ready();

@@ -56,9 +56,9 @@ export interface Panel {
 }
 
 const ends: Record<string, string> = {
-  returned: "Tell the AI to continue. The browser stops in 3 min.",
-  late: "No input, so it went back to the AI. The browser stops in 3 min.",
-  lost: "The screen was lost, so it went back to the AI. The browser stops in 3 min.",
+  returned: "Tell the AI to continue. The browser stops after 3 min.",
+  late: "No input, so it went back to the AI. The browser stops after 3 min.",
+  lost: "The screen was lost, so it went back to the AI. The browser stops after 3 min.",
 };
 const failed = "The screen did not load. Try again.";
 
@@ -124,8 +124,17 @@ export function describe(state: State, profile: string | null): Card | Panel {
     };
   const end = typeof note === "string" ? (ends[note] ?? null) : null;
   const ended = note === "failed" ? failed : end;
-  if (request) return { status: "AI needs you", who: "you", note: ended, ...start, start: "main" };
-  if (end) return { status: "Given back", who: "ai", note: end, stop: true, ...start };
+  if (request)
+    return {
+      status: "AI needs you",
+      who: "you",
+      note: ended,
+      stop: end !== null,
+      ...start,
+      start: "main",
+    };
+  if (end)
+    return { status: "Given back", who: "ai", timed: startable, note: end, stop: true, ...start };
   return {
     status: "Waiting for AI",
     who: "ai",

@@ -33,6 +33,8 @@ export function takeover({ clock, changed, finished, asked, address }) {
     hand = { id: crypto.randomUUID(), link: new AbortController() };
   };
   let open = null;
+  // The screen that ends with this takeover.
+  let screen = null;
   let acted = false;
   // The page warns its owner before the agent can read that.
   let typed = false;
@@ -54,6 +56,7 @@ export function takeover({ clock, changed, finished, asked, address }) {
   function finish(reason) {
     if (result) return;
     result = reason;
+    screen?.retire();
     hand?.link.abort();
     finished(page, reason);
     over.resolve();
@@ -153,6 +156,7 @@ export function takeover({ clock, changed, finished, asked, address }) {
       stopping.addEventListener("abort", () => finish("closed"), { once: true });
       if (stopping.aborted) finish("closed");
       preparedAt = clock();
+      ({ screen } = browser);
       // A capture of an earlier script would read what the owner sends.
       await browser.quiet();
       if (!result && !(await browser.screen.ready())) fail();
