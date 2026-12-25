@@ -1,6 +1,7 @@
 # Working on Lustret
 
-Use English for repository artifacts. Keep accepted behavior, experimental
+Use English for repository artifacts and for all text that Lustret shows, such
+as pages, errors and tool descriptions. Keep accepted behavior, experimental
 observations and proposals distinct. Update the relevant design or measurement
 record with the change. Include failures, versions and limitations.
 
