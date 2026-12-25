@@ -1576,6 +1576,24 @@ test("a browser that was given back stops soon if the agent does not go on", asy
   assert.equal((await state.execute(next)).operation.phase, "completed");
 });
 
+test("a page that opens later shows that the browser was given back", async (t) => {
+  const { state, screen } = await takeOver(t);
+  screen.ask({ return: true });
+  // The screen that ends with the takeover is no longer there to load.
+  assert.equal((await screen.heard((message) => message.note)).screen, null);
+  const { note, screen: number } = await screen.reach((message) => message.startable);
+  assert.deepEqual([note, number], ["returned", 2]);
+  const later = visit(state);
+  assert.equal(later.now().note, "returned");
+  // What acts next makes that out of date.
+  await later.start();
+  assert.equal(visit(state).now().note, null);
+  later.ask({ return: true });
+  await later.reach((message) => message.startable);
+  await state.execute((await state.call("status")).next);
+  assert.deepEqual([screen.now().note, visit(state).now().note], [null, null]);
+});
+
 test("only the owner who acts moves files, and that is use of the browser", async (t) => {
   const { state, screen } = await takeOver(t);
   const { hand } = screen.now().hands;

@@ -16,6 +16,16 @@ function element() {
     prepend(child) {
       this.children.unshift(child);
       child.remove = () => this.children.splice(this.children.indexOf(child), 1);
+      child.replaceWith = (other) => {
+        other.remove = child.remove;
+        this.children[this.children.indexOf(child)] = other;
+        child = other;
+      };
+    },
+    // What a canvas has that shows the last picture of Selkies.
+    drawn: [],
+    getContext() {
+      return { scale() {}, fillRect() {}, drawImage: (...picture) => this.drawn.push(picture) };
     },
     setPointerCapture() {},
     addEventListener: (name, listener) => {
@@ -61,6 +71,7 @@ function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
     WebSocket,
     fetch: () => answers.promise,
     location: { origin: "https://lustret.example", pathname, reload: () => (page.reloads += 1) },
+    devicePixelRatio: 2,
     innerWidth: width,
     innerHeight: height,
     document: { createElement: () => element() },
@@ -101,13 +112,15 @@ function show(page, place, name) {
     stage,
     tasks,
     status: () => page.view.shown.status ?? page.view.shown.title,
-    // The frames of the screen, from the back to the front.
+    // The frames of the screen, from the back to the front. A last picture has no
+    // address.
     frames: () => desk.children.map(({ src }) => src),
     // Time passes until the screen behind has its first picture, or without one.
     paint({ after = 0, painted = true } = {}) {
       const { now } = Date;
       const line = { classList: { contains: () => painted } };
-      for (const frame of desk.children) frame.contentDocument = { getElementById: () => line };
+      for (const frame of desk.children)
+        frame.contentDocument = { getElementById: () => line, querySelectorAll: () => [] };
       Date.now = () => now() + after;
       try {
         page.intervals.findLast(([, time]) => time === 100)[0]();
@@ -190,21 +203,37 @@ test("the owner gives the browser back and can stop it at once", () => {
   assert.match(page.view.shown.note, /^No input/u);
 });
 
+const picture = (width) => ({
+  getBoundingClientRect: () => ({ x: 0, y: 5, width, height: width }),
+});
+
 test("the last picture stays until the next screen is there", () => {
   const page = openTask();
   page.say(acting);
+  const [frame] = page.desk.children;
+  const used = picture(40);
+  Object.assign(frame, { clientWidth: 40, clientHeight: 50 });
+  frame.contentDocument = { querySelectorAll: () => [picture(0), used] };
   const back = { ...idle, note: "returned" };
   page.say({ ...back, screen: null });
-  assert.deepEqual([page.frames(), page.view.screen], [["/task/1/act/h1/"], true]);
+  // Selkies would load its page again, so only a copy of its picture is left.
+  const [still] = page.desk.children;
+  assert.deepEqual([page.frames(), page.view.screen], [[undefined], true]);
+  assert.deepEqual([still.width, still.height], [80, 100]);
+  assert.deepEqual(still.drawn, [[used, 0, 5, 40, 40]]);
+  page.say({ ...back, screen: null });
+  assert.equal(page.desk.children[0], still);
   page.say({ ...back, screen: 2 });
-  assert.deepEqual(page.frames(), ["/task/1/look/", "/task/1/act/h1/"]);
-  // Selkies can start once more before that.
+  assert.deepEqual(page.frames(), ["/task/1/look/", undefined]);
+  // Selkies can end and start once more before that.
+  page.say({ ...back, screen: null });
+  assert.equal(page.desk.children.at(-1), still);
   page.say({ ...back, screen: 3 });
   page.paint();
   assert.deepEqual(page.frames(), ["/task/1/look/"]);
   page.say({ ...back, screen: null });
   page.paint();
-  assert.deepEqual(page.frames(), ["/task/1/look/"]);
+  assert.deepEqual(page.frames(), [undefined]);
   page.paint({ after: 10_000 });
   assert.deepEqual([page.frames(), page.view.screen], [[], false]);
 });
@@ -215,8 +244,10 @@ test("no two screens of one takeover are there at once", () => {
   const [first] = page.desk.children;
   page.say({ ...acting, screen: null });
   page.say({ ...acting, screen: 2 });
-  assert.deepEqual(page.frames(), ["/task/1/act/h1/"]);
-  assert.notEqual(page.desk.children[0], first);
+  assert.deepEqual(page.frames(), ["/task/1/act/h1/", undefined]);
+  assert.equal(page.desk.children.includes(first), false);
+  assert.equal(page.status(), "Getting ready");
+  page.paint();
   assert.equal(page.status(), "You are in control");
 });
 

@@ -100,7 +100,7 @@ export function PanelOver({
       ref={panel}
       aria-label="Lustret"
       className={cn(
-        "absolute w-75 max-w-[calc(100%-40px)] rounded-lg border bg-card text-[13px]/4.5 shadow-lg small:w-85",
+        "absolute w-75 max-w-[calc(100%-28px)] rounded-lg border bg-card text-[13px]/4.5 shadow-lg small:w-85",
         who === "you" && (finish || start === "main") && "border-you",
       )}
     >
@@ -124,7 +124,7 @@ export function PanelOver({
             <div className="flex min-w-0 items-center gap-2">
               <Dot who={who} active={shown.active} />
               <div className="flex min-w-0 flex-col">
-                <span className="truncate font-semibold">{status}</span>
+                <span className="font-semibold">{status}</span>
                 <span className="truncate text-xs text-muted-foreground">
                   <Owner owner={view.owner} since={view.since} />
                 </span>
@@ -280,12 +280,7 @@ export function StagePage({ live, place, name }: { live: Live; place: Place; nam
   return (
     <Layers
       view={view}
-      desk={
-        <div
-          ref={desk}
-          className="size-full [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:size-full"
-        />
-      }
+      desk={<div ref={desk} className="size-full *:absolute *:inset-0 *:size-full" />}
     >
       {"status" in shown ? (
         <>
