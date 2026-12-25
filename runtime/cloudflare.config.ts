@@ -33,6 +33,12 @@ export default defineConfig({
       FILES_HOST: bindings.secret(),
       // The owner's own hosts, separated by spaces. The relay refuses them.
       BLOCKED_HOSTS: bindings.secret(),
+      // The Workers that may call this one and its objects, and the account that
+      // their tokens name. A release reads the IDs from Cloudflare.
+      CLOUDFLARE_ACCOUNT_ID: bindings.secret(),
+      MCP_WORKER_ID: bindings.secret(),
+      RUNTIME_WORKER_ID: bindings.secret(),
+      OBJECTS_TOKEN: bindings.oidcToken({ audience: "lustret-runtime/objects-v1" }),
     },
     exports: {
       Files: exports.worker(),

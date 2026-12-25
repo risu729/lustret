@@ -1,8 +1,9 @@
 // The private Worker with a synthetic guest, and a caller for its binding.
 import { keepScreen } from "./screen.mjs";
+import { ask, header, makeGuest } from "./caller.mjs";
 import * as worker from "./worker.mjs";
 
-export { Runtime } from "./worker.mjs";
+export { Runtime, Transfers } from "./worker.mjs";
 
 export class Browsers extends worker.Browsers {
   reset() {
@@ -18,7 +19,7 @@ export class Task extends worker.Task {
     await this.alarm();
     return null;
   }
-  guest() {
+  [makeGuest]() {
     return {
       async start({ launch, lease, begin, changed }) {
         await begin();
@@ -29,6 +30,7 @@ export class Task extends worker.Task {
           changed,
           open: async () => ({
             async ask(path, { act, method, headers, body } = {}) {
+              if (headers && header in headers) throw new Error("The token reached the guest");
               if (method)
                 return new Response(
                   `${method} ${path} ${headers["x-upload-path"]} ${await new Response(body).text()}`,
@@ -79,13 +81,21 @@ export class Task extends worker.Task {
 export default {
   async fetch(request, env, { exports }) {
     const { pathname, search } = new URL(request.url);
+    // What the public Worker adds, unless a test leaves it out or makes its own.
+    const token = async () => {
+      const given = request.headers.get(header);
+      return given === "none" ? null : (given ?? (await env.TOKEN.getToken()));
+    };
     if (pathname !== "/") {
       const [, name, ...path] = pathname.split("/");
       const { method, body } = request;
-      const sent = ["upgrade", "x-upload-path"].filter((header) => request.headers.has(header));
+      const sent = ["upgrade", "x-upload-path"].filter((one) => request.headers.has(one));
+      const passed = sent.map((one) => [one, request.headers.get(one)]);
+      const added = await token();
+      if (added) passed.push([header, added]);
       return env[name].fetch(`https://runtime.internal/${path.join("/")}${search}`, {
         method,
-        headers: Object.fromEntries(sent.map((header) => [header, request.headers.get(header)])),
+        headers: Object.fromEntries(passed),
         body,
       });
     }
@@ -101,7 +111,16 @@ export default {
           .catch(() => null),
       );
     try {
-      return Response.json(await env[binding].call(name, args));
+      // Another Worker can bind to a class of objects and guess the name of one.
+      if (binding === "object") {
+        const [kind, called, ...rest] = name;
+        const object = exports[kind].getByName(called);
+        if (args === "own") return Response.json(await ask(env, object, ...rest));
+        if (args === "method") return Response.json(await object[rest[0]](...rest.slice(1)));
+        if (args === "fetch") return await object.fetch("https://runtime.internal/live?until=0");
+        return Response.json(await object.ask(args, ...rest));
+      }
+      return Response.json(await env[binding].call(name, args, (await token()) ?? undefined));
     } catch (error) {
       return new Response(error.message, { status: 500 });
     }

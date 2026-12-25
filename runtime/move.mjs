@@ -27,7 +27,8 @@ export function profileLoan(container, options) {
   let reading;
   return {
     async open(id) {
-      // Nothing waits before this start, so an earlier stop cannot miss it.
+      // Nothing waits before this start, and the object refuses a loan after its
+      // end. So an earlier stop cannot miss it.
       container.start({ containerSnapshot: { id }, ...options });
       container.monitor().catch(ignore);
       const process = await openProfile(container, "pack", signal);

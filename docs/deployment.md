@@ -7,7 +7,15 @@ data. Do not sign in to a real site with it.
 | Worker | Reached through |
 | --- | --- |
 | `lustret-mcp` | One host for the tools behind Cloudflare Access, and one for [links to files](research/lustret-files.md) without a login |
-| `lustret-runtime` | Only the service binding of `lustret-mcp` |
+| `lustret-runtime` | Only `lustret-mcp`, through a service binding |
+
+With each call `lustret-mcp` sends an
+[OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
+that Cloudflare signed for it. `lustret-runtime`
+[checks](../runtime/caller.mjs) the Worker ID in it. In this release it still
+answers a call without a token, because the public Worker is deployed after it.
+The next release refuses such a call. The Durable Objects already answer only
+their own Worker, by the same check.
 
 A push deploys only if the image, a Worker or a tool version differs from the
 last complete release. A release is complete when both Workers name the same
@@ -39,6 +47,11 @@ leaves the attached ones as they are.
 answers 404 on any other host, and a release does not notice the difference.
 After a change of a host, change the setting and run the workflow by hand.
 
+A new version of the private Worker resets its Durable Objects at once
+(`--durable-objects-code-update-mode immediate`). By default an active object
+would keep the old code for up to five minutes, while the others have the new
+one.
+
 ## Settings
 
 The `production` environment holds `CLOUDFLARE_API_TOKEN`,
@@ -53,6 +66,10 @@ settings again.
 | `ACCESS_ISSUER`, `ACCESS_AUDIENCE` | What the Access assertion must name | public |
 | `OWNER_SUBJECT` | The only user | public |
 | `BLOCKED_HOSTS` | The owner's hosts, which Chrome may not open | private |
+
+The release also sends the account ID to the private Worker, with the IDs of
+both Workers, which it reads from Cloudflare. A Worker that is deleted and
+created again gets a new ID, so run the workflow by hand after that.
 
 The token can edit these two Workers, write Containers in the account, bind
 Workers to any network of the account and change routes in the zone of the two

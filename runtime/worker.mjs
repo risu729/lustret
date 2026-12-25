@@ -1,5 +1,15 @@
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { WorkerEntrypoint } from "cloudflare:workers";
 import { ownerBrowsers } from "./browsers.mjs";
+import {
+  ask,
+  checkCaller,
+  header,
+  makeGuest,
+  operations,
+  OwnObject,
+  pass,
+  respond,
+} from "./caller.mjs";
 import { containerGuest, lendProfile, stopContainer } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
 import { prepareManaged } from "./managed-package.mjs";
@@ -11,8 +21,8 @@ import { storage } from "./storage.mjs";
 import { transfer, transferLinks } from "./transfers.mjs";
 import { answerVault, vaultLaunches } from "./vault.mjs";
 
-// The only caller is the public Worker, which has checked the owner. The binding
-// carries these values, so no request can choose them.
+// The public Worker, which has checked the owner, is the caller. Its token says who
+// it is, and its binding carries these values.
 const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
@@ -45,7 +55,7 @@ function end(socket, reason) {
 }
 
 // One object lends the browsers and named profiles of the owner.
-export class Browsers extends DurableObject {
+export class Browsers extends OwnObject {
   #browsers = ownerBrowsers(this.ctx.storage);
   constructor(ctx, env) {
     super(ctx, env);
@@ -53,22 +63,22 @@ export class Browsers extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
-  take(run, profile, task) {
-    const taken = this.#browsers.take(run, profile, task);
-    this.#push();
-    return taken;
-  }
-  release(run, state) {
-    this.#browsers.release(run, state);
-    this.#push();
-  }
-  tell(task, state) {
-    this.#browsers.tell(task, state);
-    this.#push();
-  }
-  list() {
-    return this.#browsers.list();
-  }
+  [operations] = {
+    take: (run, profile, task) => {
+      const taken = this.#browsers.take(run, profile, task);
+      this.#push();
+      return taken;
+    },
+    release: (run, state) => {
+      this.#browsers.release(run, state);
+      this.#push();
+    },
+    tell: (task, state) => {
+      this.#browsers.tell(task, state);
+      this.#push();
+    },
+    list: () => this.#browsers.list(),
+  };
 
   // The runtime can forget this object while its pages stay connected.
   #pushed = null;
@@ -79,7 +89,7 @@ export class Browsers extends DurableObject {
     for (const socket of this.ctx.getWebSockets()) send(socket, text);
   }
   // A page that lists the tasks. Its login ends at until.
-  async fetch(request) {
+  async [respond](request) {
     const until = Number(new URL(request.url).searchParams.get("until"));
     const { 0: client, 1: socket } = new WebSocketPair();
     this.ctx.acceptWebSocket(socket);
@@ -105,15 +115,13 @@ export class Browsers extends DurableObject {
 }
 
 // One object keeps the links to files of every task.
-export class Transfers extends DurableObject {
+export class Transfers extends OwnObject {
   #links = transferLinks(this.ctx.storage);
 
-  issue(file) {
-    return this.#links.issue(file);
-  }
-  find(link) {
-    return this.#links.find(link);
-  }
+  [operations] = {
+    issue: (file) => this.#links.issue(file),
+    find: (link) => this.#links.find(link),
+  };
   alarm() {
     this.#links.expire();
   }
@@ -121,14 +129,19 @@ export class Transfers extends DurableObject {
 
 // One object per task, on its own Container. After an image update another object
 // of this class starts the old copy and lends the profile in it. It has no task.
-export class Task extends DurableObject {
+export class Task extends OwnObject {
   #files = taskFiles({
     sql: this.ctx.storage.sql,
     bucket: this.env.FILES,
     prefix: prefixOf(this.ctx.id.name),
     issue: async (file) => {
       if (!this.env.FILES_HOST) throw new Error("FILES_HOST is not set");
-      const { link, expires } = await this.ctx.exports.Transfers.getByName(owner).issue(file);
+      const { link, expires } = await ask(
+        this.env,
+        this.ctx.exports.Transfers.getByName(owner),
+        "issue",
+        file,
+      );
       return {
         url: `https://${this.env.FILES_HOST}/${link}`,
         expires: new Date(expires).toISOString(),
@@ -138,13 +151,13 @@ export class Task extends DurableObject {
   #session = session({
     files: this.#files,
     storage: this.ctx.storage,
-    guest: this.guest(),
+    guest: this[makeGuest](),
     // A stub that has failed once never works again, so use each for one call.
     browsers: {
-      take: (...args) => this.#owned().take(...args),
-      release: (...args) => this.#owned().release(...args),
-      usage: (task) => this.ctx.exports.Task.getByName(task).usage(),
-      tell: (...args) => this.#owned().tell(...args),
+      take: (...args) => this.#shared("take", ...args),
+      release: (...args) => this.#shared("release", ...args),
+      usage: (task) => ask(this.env, this.ctx.exports.Task.getByName(task), "usage"),
+      tell: (...args) => this.#shared("tell", ...args),
     },
     // Storage holds back every reply until this write is safe.
     setAlarm: (at) => this.ctx.waitUntil(this.ctx.storage.setAlarm(at)),
@@ -156,10 +169,10 @@ export class Task extends DurableObject {
   #vault =
     this.env.PATEAT && vaultLaunches(this.env.VAULT, (body) => this.#session.answerPateat(body));
 
-  #owned() {
-    return this.ctx.exports.Browsers.getByName(owner);
+  #shared(name, ...args) {
+    return ask(this.env, this.ctx.exports.Browsers.getByName(owner), name, ...args);
   }
-  guest() {
+  [makeGuest]() {
     const { container, exports, id } = this.ctx;
     const { ASSETS: assets, PATEAT: release } = this.env;
     const task = id.name;
@@ -167,7 +180,14 @@ export class Task extends DurableObject {
       container,
       image: container.images.browser,
       instance,
-      lender: () => exports.Task.getByName(lending + crypto.randomUUID()),
+      lender: () => {
+        const other = exports.Task.getByName(lending + crypto.randomUUID());
+        return {
+          lend: (snapshot) => ask(this.env, other, "lend", snapshot),
+          checkLoan: () => ask(this.env, other, "checkLoan"),
+          endLoan: () => ask(this.env, other, "endLoan"),
+        };
+      },
       prepare: async ({ container: started, signal }) => {
         const { Files, Network, Pateat } = exports;
         const own = Files({ props: { task } });
@@ -188,18 +208,21 @@ export class Task extends DurableObject {
       },
     };
   }
-  open(profile) {
-    return this.#session.open({ owner, task: this.ctx.id.name, authorization, profile });
-  }
-  call(name, args) {
-    return this.#session.call(name, args);
-  }
-  usage() {
-    return this.#session.usage();
-  }
+  [operations] = {
+    open: (profile) =>
+      this.#session.open({ owner, task: this.ctx.id.name, authorization, profile }),
+    call: (name, args) => this.#session.call(name, args),
+    usage: () => this.#session.usage(),
+    lend: (snapshot) => this.#lend(snapshot),
+    checkLoan: () => this.#loan.check(),
+    endLoan: () => this.#endLoan(),
+    allow: (bytes) => this.#files.allow(bytes),
+    askVault: (launch, body) => this.#vault?.ask(launch, body) ?? null,
+    isCurrent: (launch) => this.#vault?.current(launch) ?? false,
+  };
   // A WebSocket of the owner's page, until the login ends that opened it, or
   // what the page asks of Selkies.
-  async fetch(request) {
+  async [respond](request) {
     const url = new URL(request.url);
     const until = Number(url.searchParams.get("until"));
     const [, , kind, hand = null, path] = takeoverPath.exec(url.pathname);
@@ -260,31 +283,22 @@ export class Task extends DurableObject {
     if (!this.ctx.id.name.startsWith(lending)) return this.#session.alarm();
     // Come back if the Container does not stop. Its end deletes this alarm.
     this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + 60_000));
-    return this.endLoan();
+    return this.#endLoan();
   }
   #loan;
+  #loanEnded = false;
   // Start the old copy and return its profile as an archive. The alarm stops the
   // Container if the task that asked is lost.
-  lend(snapshot) {
+  #lend(snapshot) {
+    if (this.#loanEnded) throw new Error("Ended loan");
     this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + loanLimit));
     this.#loan = lendProfile(this.ctx.container, instance);
     return this.#loan.open(snapshot);
   }
-  checkLoan() {
-    return this.#loan.check();
-  }
-  async endLoan() {
+  async #endLoan() {
+    this.#loanEnded = true;
     await stopContainer(this.ctx.container);
     await this.ctx.storage.deleteAll();
-  }
-  allow(bytes) {
-    return this.#files.allow(bytes);
-  }
-  askVault(launch, body) {
-    return this.#vault?.ask(launch, body) ?? null;
-  }
-  isCurrent(launch) {
-    return this.#vault?.current(launch) ?? false;
   }
 }
 
@@ -294,16 +308,17 @@ export class Pateat extends WorkerEntrypoint {
   fetch(request) {
     const { task, launch } = this.ctx.props;
     const { PATEAT: release, SERVICE: service } = this.env;
-    const owned = () => this.ctx.exports.Task.getByName(task);
+    const owned = (name, ...args) =>
+      ask(this.env, this.ctx.exports.Task.getByName(task), name, ...args);
     if (isService(request))
       return answerService(request, {
         extension: release.id,
-        current: () => owned().isCurrent(launch),
+        current: () => owned("isCurrent", launch),
         service,
       });
     return answerVault(request, {
       extension: release.id,
-      ask: (body) => owned().askVault(launch, body),
+      ask: (body) => owned("askVault", launch, body),
     });
   }
 }
@@ -315,7 +330,7 @@ export class Files extends WorkerEntrypoint {
     const answer = storage({
       bucket: this.env.FILES,
       prefix: prefixOf(task),
-      allow: (bytes) => this.ctx.exports.Task.getByName(task).allow(bytes),
+      allow: (bytes) => ask(this.env, this.ctx.exports.Task.getByName(task), "allow", bytes),
     });
     return answer(request);
   }
@@ -332,32 +347,37 @@ export class Network extends WorkerEntrypoint {
   }
 }
 
-function checkCaller(props) {
+// The public Worker sends its token since this release. The next one refuses a
+// call without a token.
+async function checkPublic({ env, ctx: { props } }, token) {
   if (props.consumer !== consumer || props.scope !== authorization)
     throw new Error("Unknown consumer");
+  if (token !== null) await checkCaller(env, "MCP_WORKER_ID", token);
 }
 
 // The private side of the RUNTIME binding.
 export class Runtime extends WorkerEntrypoint {
-  async call(name, args) {
-    checkCaller(this.ctx.props);
+  async call(name, args, token = null) {
+    await checkPublic(this, token);
+    const { Browsers: shared, Task: tasks } = this.ctx.exports;
     if (name === "open_session")
-      return this.ctx.exports.Task.getByName(crypto.randomUUID()).open(args.profile ?? null);
-    if (name === "list_profiles") return this.ctx.exports.Browsers.getByName(owner).list();
+      return ask(this.env, tasks.getByName(crypto.randomUUID()), "open", args.profile ?? null);
+    if (name === "list_profiles") return ask(this.env, shared.getByName(owner), "list");
     const { task, ...rest } = args;
-    return this.ctx.exports.Task.getByName(task).call(name, rest);
+    return ask(this.env, tasks.getByName(task), "call", name, rest);
   }
   // The public Worker passes on requests for links without a login, and the
   // WebSockets of the owner's page after it has checked the login.
-  fetch(request) {
-    checkCaller(this.ctx.props);
+  async fetch(request) {
+    await checkPublic(this, request.headers.get(header));
+    const { Browsers: shared, Task: tasks, Transfers: links } = this.ctx.exports;
     const { pathname } = new URL(request.url);
-    if (pathname === listPath) return this.ctx.exports.Browsers.getByName(owner).fetch(request);
+    if (pathname === listPath) return pass(this.env, shared.getByName(owner), request);
     const [, task] = takeoverPath.exec(pathname) ?? [];
-    if (task) return this.ctx.exports.Task.getByName(task).fetch(request);
+    if (task) return pass(this.env, tasks.getByName(task), request);
     return transfer(request, {
       bucket: this.env.FILES,
-      find: (link) => this.ctx.exports.Transfers.getByName(owner).find(link),
+      find: (link) => ask(this.env, links.getByName(owner), "find", link),
     });
   }
 }

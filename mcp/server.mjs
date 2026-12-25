@@ -9,6 +9,17 @@ import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 // became of the operation.
 const replyLimitMs = 45_000;
 
+// The private Worker knows this one by a token that Cloudflare signed for it. The
+// token is valid for five minutes, so ask for a new one with each call.
+const privateWorker = ({ RUNTIME: runtime, RUNTIME_TOKEN: binding }) => ({
+  call: async (name, args) => runtime.call(name, args, await binding.getToken()),
+  async fetch(input, init) {
+    const request = new Request(input, init);
+    request.headers.set("lustret-caller", await binding.getToken());
+    return await runtime.fetch(request);
+  },
+});
+
 const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
 const change = { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
 const destroy = { readOnlyHint: false, destructiveHint: true, idempotentHint: false };
@@ -186,7 +197,7 @@ async function serveFile(request, env) {
     const key = client(request.headers.get("cf-connecting-ip") ?? "");
     const { success } = await env.FILES_LIMIT.limit({ key });
     if (!success) return respond(429, new Response(null, { headers: { "Retry-After": "60" } }));
-    const result = await env.RUNTIME.fetch(request);
+    const result = await privateWorker(env).fetch(request);
     const response = respond(result.status, result);
     response.headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
     return response;
@@ -237,7 +248,7 @@ async function serveTakeover(request, env, page, until) {
   const live = kind === "live" || path === socket || pathname === listPath;
   const runtime = ({ query = null, init } = {}) => {
     const search = new URLSearchParams({ until, ...(query !== null && { path: query }) });
-    return env.RUNTIME.fetch(`https://runtime.internal${pathname}?${search}`, init);
+    return privateWorker(env).fetch(`https://runtime.internal${pathname}?${search}`, init);
   };
   if (kind === "act") {
     try {
@@ -301,7 +312,7 @@ export async function serve(request, env, { page, resolveKeys }) {
   if (status !== 200) return respond(status);
   if (url.pathname !== "/mcp") return serveTakeover(request, env, page, until);
   if (request.method !== "POST") return respond(405);
-  const handler = createMcpHandler(() => makeServer(env.RUNTIME, env.MCP_HOST), {
+  const handler = createMcpHandler(() => makeServer(privateWorker(env), env.MCP_HOST), {
     logger: {},
     legacy: "reject",
     responseMode: "json",

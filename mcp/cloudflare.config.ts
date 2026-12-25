@@ -29,6 +29,8 @@ export default defineConfig({
         exportName: "Runtime",
         props: { consumer: "lustret-mcp", scope: "owner-v1" },
       }),
+      // Tells the private Worker who calls.
+      RUNTIME_TOKEN: bindings.oidcToken({ audience: "lustret-runtime/owner-v1" }),
     },
   },
 });

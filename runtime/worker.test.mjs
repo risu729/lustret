@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { build } from "esbuild";
+import { generateKeyPair } from "jose";
 import { Miniflare } from "miniflare";
 import { parseReply } from "../mcp/tools.mjs";
+import { ids, issue, signer, signingKeys, tokens } from "./signer.fixture.mjs";
 
 const { outputFiles } = await build({
   entryPoints: [new URL("worker.fixture.mjs", import.meta.url).pathname],
@@ -17,6 +19,8 @@ const { outputFiles } = await build({
 });
 const script = outputFiles[0].text;
 
+const audience = "lustret-runtime/owner-v1";
+const objects = "lustret-runtime/objects-v1";
 const props = { consumer: "lustret-mcp", scope: "owner-v1" };
 const binding = (given) => ({
   type: "worker",
@@ -43,16 +47,28 @@ function serve(directory) {
             Runtime: { type: "worker" },
             Task: { type: "durable-object", storage: "sqlite" },
             Browsers: { type: "durable-object", storage: "sqlite" },
+            Transfers: { type: "durable-object", storage: "sqlite" },
           },
           env: {
+            ...Object.fromEntries(
+              Object.entries(ids).map(([name, value]) => [name, { type: "text", value }]),
+            ),
+            OBJECTS_TOKEN: tokens(objects, ids.RUNTIME_WORKER_ID),
+            TOKEN: tokens(audience, ids.MCP_WORKER_ID),
             OWNER: binding(props),
             OTHER: binding({ ...props, consumer: "other" }),
             WIDER: binding({ ...props, scope: "other" }),
             UNKNOWN: binding({}),
           },
         },
-        dev: { outboundService: { type: "fetcher", handler: assert.fail } },
+        dev: {
+          outboundService: {
+            type: "fetcher",
+            handler: (request) => signingKeys(request) ?? assert.fail(request.url),
+          },
+        },
       },
+      signer,
     ],
   });
 }
@@ -63,8 +79,9 @@ async function storage(t) {
   return directory;
 }
 
-const send = (server, ...message) =>
-  server.dispatchFetch("http://local/", { method: "POST", body: JSON.stringify(message) });
+const sendAs = (server, headers, ...message) =>
+  server.dispatchFetch("http://local/", { method: "POST", headers, body: JSON.stringify(message) });
+const send = (server, ...message) => sendAs(server, {}, ...message);
 // Every reply must fit the contract with the public Worker.
 async function call(server, name, args = {}) {
   const response = await send(server, "OWNER", name, args);
@@ -279,10 +296,10 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
-  const replies = await Promise.all(
-    ["OTHER", "WIDER", "UNKNOWN"].map((name) => send(server, name, "list_profiles", {})),
+  const replies = ["OTHER", "WIDER", "UNKNOWN"].map(async (name) =>
+    (await send(server, name, "list_profiles", {})).text(),
   );
-  assert.deepEqual(await Promise.all(replies.map((reply) => reply.text())), [
+  assert.deepEqual(await Promise.all(replies), [
     "Unknown consumer",
     "Unknown consumer",
     "Unknown consumer",
@@ -292,4 +309,73 @@ test("only the public Worker's binding is served", { timeout: 60_000 }, async (t
     headers: { Upgrade: "websocket" },
   });
   assert.equal(webSocket, null);
+});
+
+// Each with the reason in the answer.
+const refused = {
+  "another Worker": ["sub", () => issue(audience, "d".repeat(32))],
+  "this Worker itself": ["sub", () => issue(audience, ids.RUNTIME_WORKER_ID)],
+  "another audience": ["aud", () => issue(objects, ids.MCP_WORKER_ID)],
+  "a further audience": ["aud", () => issue([audience, objects], ids.MCP_WORKER_ID)],
+  "a preview": ["execution", () => issue(audience, ids.MCP_WORKER_ID, { execution: "preview" })],
+  "an ended token": ["exp", () => issue(audience, ids.MCP_WORKER_ID, { exp: 1 })],
+  "another key": [
+    "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+    async () =>
+      issue(audience, ids.MCP_WORKER_ID, { key: (await generateKeyPair("ES256")).privateKey }),
+  ],
+  "no JWT": ["ERR_JWS_INVALID", () => "synthetic"],
+};
+test("a token must name the public Worker", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const as = async (token) => {
+    const headers = { "lustret-caller": token };
+    const reply = await (await sendAs(server, headers, "OWNER", "list_profiles", {})).text();
+    const file = await server
+      .dispatchFetch(`http://local/OWNER/${"a".repeat(64)}`, { headers })
+      .catch(() => ({ status: 500 }));
+    return [reply, file.status];
+  };
+  assert.deepEqual(await as(await issue(audience, ids.MCP_WORKER_ID)), ['{"profiles":[]}', 404]);
+  const answers = await Promise.all(
+    Object.entries(refused).map(async ([name, [, make]]) => [name, await as(await make())]),
+  );
+  for (const [name, answer] of answers)
+    assert.deepEqual(answer, [`Unknown caller (${refused[name][0]})`, 500], name);
+  // Until the next release. The binding still has to name its consumer.
+  assert.deepEqual(await as("none"), ['{"profiles":[]}', 404]);
+});
+
+test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const ask = async (how, ...called) => {
+    const reply = await send(server, "object", called, how);
+    return [reply.status, await reply.text()];
+  };
+  const list = ["Browsers", "owner", "list"];
+  assert.deepEqual(await ask("own", ...list), [200, '{"profiles":[]}']);
+  const called = [
+    list,
+    ["Task", "synthetic", "open", null],
+    ["Transfers", "owner", "find", "a".repeat(64)],
+  ];
+  const callers = [undefined, await issue(objects, ids.MCP_WORKER_ID)];
+  const answers = called.flatMap((one) =>
+    callers.map(async (token) => [token ? "sub" : "no token", await ask(token, ...one)]),
+  );
+  for (const [reason, answer] of await Promise.all(answers))
+    assert.deepEqual(answer, [500, `Unknown caller (${reason})`]);
+  assert.deepEqual(await ask("own", "Browsers", "owner", "constructor"), [
+    500,
+    "Unknown operation",
+  ]);
+  // No operation is a method that a binding reaches without a token.
+  const methods = [list, ["Task", "synthetic", "guest"], ["Task", "synthetic", "endLoan"]];
+  for (const [, text] of await Promise.all(methods.map((one) => ask("method", ...one))))
+    assert.match(text, /does not implement/u);
+  for (const kind of ["Browsers", "Task"])
+    // oxlint-disable-next-line no-await-in-loop -- Two requests.
+    assert.deepEqual(await ask("fetch", kind, "owner"), [500, "Unknown caller (no token)"]);
 });
