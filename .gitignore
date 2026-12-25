@@ -2,6 +2,7 @@
 /guest/supervisor/target/
 /mcp/.cloudflare/
 /mcp/.wrangler/
+/mcp/release/
 /runtime/.cloudflare/
 /runtime/.wrangler/
 /runtime/release/

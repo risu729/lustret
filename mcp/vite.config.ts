@@ -1,4 +1,5 @@
 import { cloudflare } from "@cloudflare/vite-plugin";
 import { defineConfig } from "vite";
 
-export default defineConfig({ plugins: [cloudflare()] });
+// The files of Selkies' page, which desk-files.mjs put there.
+export default defineConfig({ plugins: [cloudflare()], publicDir: "release/assets" });

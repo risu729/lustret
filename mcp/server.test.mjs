@@ -21,7 +21,7 @@ const now = Math.floor(Date.now() / 1000);
 const [html, style] = await Promise.all(
   ["html", "css"].map((kind) => readFile(new URL(`page/page.${kind}`, import.meta.url), "utf8")),
 );
-const names = ["main", "page", "panel", "list", "tasks"];
+const names = ["main", "page", "panel", "screen", "list", "tasks"];
 const texts = await Promise.all(
   names.map((name) => readFile(new URL(`page/${name}.js`, import.meta.url), "utf8")),
 );
@@ -224,6 +224,7 @@ test("Only the owner's Access assertion reaches the transport", async () => {
     [request(null, new URL(`/task/${task}`, endpoint), { method: "GET" }), 401],
     [request(null, new URL(`/task/${task}/live`, endpoint), { method: "GET" }), 401],
     [request(null, new URL("/task/page.js", endpoint), { method: "GET" }), 401],
+    [request(null, new URL("/desk/1.2.3/a.js", endpoint), { method: "GET" }), 401],
     [request(null), 401],
     [request("broken"), 401],
     [request(await token({ aud: ["other"] })), 401],
@@ -345,20 +346,47 @@ test("Only the owner's page can open a connection to a task", async () => {
   ]);
 });
 
-test("The screen's files come from the guest only as recorded", async () => {
-  const env = { ...conf, RUNTIME: { fetch: async () => new Response("alert(1)") } };
-  const get = async (path) =>
+test("The screen's files never come from the guest", async () => {
+  const env = {
+    ...conf,
+    RUNTIME: { fetch: async () => new Response("alert(1)") },
+    DESK: { version: "1.2.3", inline: [] },
+    ASSETS: {
+      async fetch(url) {
+        const { pathname } = new URL(url);
+        const known = ["/desk/1.2.3/index.html", "/desk/1.2.3/a.js"].includes(pathname);
+        return new Response(known ? pathname : "", { status: known ? 200 : 404 });
+      },
+    },
+  };
+  const get = async (path, method = "GET") =>
     serve(
-      request(await token(), new URL(`/task/${task}/${path}`, endpoint), { method: "GET" }),
+      request(await token(), new URL(path, `${endpoint.origin}/task/${task}/`), { method }),
       env,
       {
         page,
         resolveKeys: keys,
       },
     );
-  assert.equal((await get("look/")).status, 502);
   const hand = crypto.randomUUID();
-  assert.equal((await get(`act/${hand}/`)).status, 502);
+  for (const path of ["look/", `act/${hand}/`]) {
+    // oxlint-disable-next-line no-await-in-loop -- Two local requests.
+    const served = await get(path);
+    // oxlint-disable-next-line no-await-in-loop -- Two local requests.
+    assert.equal(await served.text(), "/desk/1.2.3/index.html");
+    assert.equal(served.headers.get("cache-control"), "no-store");
+  }
+  // These stay in the browser's cache for every task.
+  const script = await get("/desk/1.2.3/a.js");
+  assert.equal(await script.text(), "/desk/1.2.3/a.js");
+  assert.equal(script.headers.get("cache-control"), "private, max-age=31536000, immutable");
+  const missing = await get("/desk/1.2.2/a.js");
+  assert.deepEqual([missing.status, missing.headers.get("cache-control")], [404, "no-store"]);
+  assert.equal((await get("/desk/1.2.3/a.js", "HEAD")).status, 405);
+  for (const path of ["/desk/", "/desk/1.2.3/index.html"])
+    // oxlint-disable-next-line no-await-in-loop -- Two local requests.
+    assert.equal((await get(path)).status, 404);
+  assert.equal((await get("look/api/status")).status, 500);
   const files = ["look/other.js", "look/constructor"];
   for (const path of [...files, "look", "live/", "other/", "act/", `act/${hand}`, `look/${hand}/`])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.

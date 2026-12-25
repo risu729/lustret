@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import pinned from "../mcp/desk.json" with { type: "json" };
 import { inputOf, openDesk, unhurried, watches } from "./desk.mjs";
-
-test("the recorded page belongs to the pinned Selkies", () => {
-  const lock = readFileSync(new URL("../guest/selkies.lock", import.meta.url), "utf8");
-  assert.equal(lock.split(" ")[1], pinned.version);
-});
 
 test("only what the owner does counts as input", () => {
   for (const [message, expected] of [

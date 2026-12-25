@@ -2,7 +2,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import * as v from "valibot";
 import { authorize } from "./access.mjs";
-import { deskFile, deskTransfer, socket } from "./desk.mjs";
+import { deskFile, deskPage, deskTransfer, socket } from "./desk.mjs";
 import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 
 // Answer before the Portal ends the request at 60 seconds. Status reports what
@@ -212,8 +212,14 @@ const takeoverPath = new RegExp(`^/task/(${uuid})(?:/(live|look|act)(?:/(${uuid}
 // The list of all tasks, and the page of one profile.
 const listPath = "/live";
 const profilePath = /^\/profile\/[a-z0-9-]{1,64}$/u;
+// Selkies' page itself is only there for a task, where it has its policy.
+const deskPath = /^\/desk\/[\w./-]+(?<!\.html)$/u;
 const isPage = (path) =>
-  path === "/" || path === listPath || path.startsWith("/task/") || profilePath.test(path);
+  path === "/" ||
+  path === listPath ||
+  path.startsWith("/task/") ||
+  profilePath.test(path) ||
+  deskPath.test(path);
 
 // The page is the same for every task. Its script asks for the task.
 function pageFiles(host, { html, style, scripts }) {
@@ -244,6 +250,17 @@ function pageFiles(host, { html, style, scripts }) {
 // the runtime. The caller has checked the login, which ends at until.
 async function serveTakeover(request, env, page, until) {
   const { pathname, origin } = new URL(request.url);
+  if (deskPath.test(pathname)) {
+    if (request.method !== "GET") return respond(405, null, "GET");
+    try {
+      const file = await deskFile(pathname, env);
+      const response = respond(file.status, file);
+      if (file.ok) response.headers.set("Cache-Control", "private, max-age=31536000, immutable");
+      return response;
+    } catch {
+      return respond(500);
+    }
+  }
   const [, task, kind, hand, path] = takeoverPath.exec(pathname) ?? [];
   if (request.method !== "GET" && kind !== "act") return respond(405, null, "GET");
   // Selkies' page is there twice, to look and to act. Only a page that acts, or
@@ -266,7 +283,7 @@ async function serveTakeover(request, env, page, until) {
   if (request.method !== "GET") return respond(405, null, "GET");
   if (path && !live) {
     try {
-      const file = await deskFile(path, () => runtime(), env.MCP_HOST);
+      const file = await deskPage(path, () => runtime(), env);
       return respond(file.status, file);
     } catch {
       return respond(500);

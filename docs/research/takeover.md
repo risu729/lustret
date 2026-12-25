@@ -274,10 +274,17 @@ which was removed once Selkies had worked on Cloudflare.
   one to watch for each start of Selkies and tells them to nobody, not even the
   owner's page.
 - **Files of the page.** Selkies' scripts act in the owner's browser on the host
-  of the MCP endpoint, with the owner's login. They come out of the guest, which
-  Lustret does not trust. The public Worker therefore serves only the twelve
-  files [recorded for this version](../../mcp/desk.json), and only with the
-  recorded SHA-256.
+  of the MCP endpoint, with the owner's login. Lustret does not trust the guest,
+  so they do not come from there. The build takes them
+  [out of the pinned program](../../mcp/desk-files.mjs), and the public Worker
+  serves them as static assets, after its check of the login. Their path has the
+  version of Selkies and not the task. So a browser loads their 2 MB once and
+  keeps them. Until 2026-12-25 every opened task and every takeover loaded them
+  again out of the guest.
+- **Change of the frame.** A page that acts needs another connection than one
+  that watches. Its frame [loads behind the other one](../../mcp/page/screen.js)
+  until Selkies has its first picture, for at most eight seconds. The last
+  picture also stays while Selkies starts again after a takeover.
 - **Input.** The runtime reads the type of each message from the page, so that
   the limits above still count input and the page still warns after typing. It
   keeps nothing of them.
