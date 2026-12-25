@@ -99,6 +99,16 @@ export class Browsers extends OwnObject {
     if (next === null || next > until) await this.ctx.storage.setAlarm(until);
     return new Response(null, { status: 101, webSocket: client });
   }
+  // What the page of all tasks asks for: to stop the browser of one of them, or
+  // the statistics for its own time zone.
+  async webSocketMessage(socket, text) {
+    if (typeof text !== "string" || socket.deserializeAttachment() <= Date.now()) return;
+    const { stop, statistics } = JSON.parse(text);
+    if (this.#browsers.overview().tasks.some(({ task, running }) => running && task === stop))
+      await ask(this.env, this.ctx.exports.Task.getByName(stop), "stop");
+    if (Number.isInteger(statistics) && Math.abs(statistics) < 24 * 60)
+      send(socket, JSON.stringify({ statistics: this.#browsers.statistics(statistics) }));
+  }
   webSocketClose(socket) {
     end(socket);
   }
@@ -218,6 +228,7 @@ export class Task extends OwnObject {
       this.#session.open({ owner, task: this.ctx.id.name, authorization, profile }),
     call: (name, args) => this.#session.call(name, args),
     usage: () => this.#session.usage(),
+    stop: () => this.#session.stop(),
     lend: (snapshot) => this.#lend(snapshot),
     checkLoan: () => this.#loan.check(),
     endLoan: () => this.#endLoan(),

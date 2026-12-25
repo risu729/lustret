@@ -102,11 +102,18 @@ export function session({
     owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
     profile TEXT, held TEXT, used INTEGER NOT NULL, copy TEXT, clean INTEGER
   )`);
-  // What the last script that asked for a person said, and on which page. ended is 1 if the owner
-  // ended the task.
-  sql.exec(`CREATE TABLE IF NOT EXISTS takeover (
+  // What the last script that asked for a person said, on which page and when.
+  sql.exec(`CREATE TABLE IF NOT EXISTS request (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), message TEXT, address TEXT,
-    ended INTEGER NOT NULL
+    at INTEGER NOT NULL
+  )`);
+  // An earlier version kept that in another table without the time.
+  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'takeover'").toArray().length)
+    sql.exec("INSERT OR IGNORE INTO request SELECT 1, message, address, ? FROM takeover", clock());
+  // The scripts that the browsers object has not counted yet, and how long they ran.
+  sql.exec(`CREATE TABLE IF NOT EXISTS scripts (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), number INTEGER NOT NULL,
+    time INTEGER NOT NULL
   )`);
   const named = namedAccounts(sql);
   const coordinator = temporaryTask(storage, clock);
@@ -171,8 +178,6 @@ export function session({
   function current() {
     const scope = read();
     if (!run) coordinator.restarted(scope);
-    // A named profile is still being saved then.
-    admitIf(!endedByOwner(), "no_task");
     return scope;
   }
   function schedule() {
@@ -205,10 +210,14 @@ export function session({
     await stop();
     // Stop it again when the start has settled, or at the next alarm.
     if (late) return;
-    const { used, copy } = row;
-    await limited(() => browsers.release(row.held, { used: used === 1, snapshot: copy, missed }));
+    const [scripts = { number: 0, time: 0 }] = sql
+      .exec("SELECT number, time FROM scripts")
+      .toArray();
+    const state = { used: row.used === 1, snapshot: row.copy, scripts, missed };
+    await limited(() => browsers.release(row.held, state));
     missed = false;
     sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
+    sql.exec("DELETE FROM scripts");
     rest();
     announce();
   }
@@ -263,12 +272,13 @@ export function session({
   const use = () => sql.exec("UPDATE session SET used = 1");
 
   async function perform(owned, scope, { launch, copy, profile }, send, idleLimit) {
-    const { id, stopping } = owned.operation;
+    const { id, script, owner, stopping } = owned.operation;
     const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
     function finish(state, result, idle = idleLimit) {
       owned.operation = null;
-      owned.idleAt = clock() + idle;
+      owned.since = clock();
+      owned.idleAt = owned.since + idle;
       schedule();
       return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
     }
@@ -303,19 +313,27 @@ export function session({
     // not ready before its first operation, so there it also ends the task.
     if (stopping.signal.aborted)
       return finish(coordinator.interrupted(scope, id, profile.revision), null);
-    if (owned.emptied && !owned.operation.script) use();
+    if (owned.emptied && !script) use();
     const { revision } = coordinator.dispatch(scope, id, profile.revision).profile;
     const gone = Promise.withResolvers();
     const leave = () => gone.reject(new Error("Lost browser"));
     lease.addEventListener("abort", leave, { once: true });
     // A crash must not forget a dispatch that has reached the browser.
+    let sentAt = null;
     const work = storage.sync().then(() => {
       lease.throwIfAborted();
+      sentAt = clock();
       return send(owned.browser, stopping.signal);
     });
-    const outcome = await Promise.race([gone.promise, work]).finally(() =>
-      lease.removeEventListener("abort", leave),
-    );
+    const outcome = await Promise.race([gone.promise, work]).finally(() => {
+      lease.removeEventListener("abort", leave);
+      if (script && sentAt !== null)
+        sql.exec(
+          `INSERT INTO scripts VALUES (1, 1, ?)
+           ON CONFLICT (singleton) DO UPDATE SET number = number + 1, time = time + excluded.time`,
+          clock() - sentAt,
+        );
+    });
     lease.throwIfAborted();
     label(outcome.tabs);
     if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
@@ -323,10 +341,12 @@ export function session({
     const { text, truncated, screenshots } = outcome;
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
     if (message !== undefined) {
-      sql.exec("INSERT OR REPLACE INTO takeover VALUES (1, ?, ?, 0)", message, address);
+      sql.exec("INSERT OR REPLACE INTO request VALUES (1, ?, ?, ?)", message, address, clock());
       owned.hadPage = true;
     }
-    const idle = personNeeded ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
+    // An owner who did nothing has seen the request already.
+    const waits = personNeeded && !owner;
+    const idle = waits ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
     const result = { text, truncated, screenshots };
     if (text !== undefined) {
       if (owned.emptied) {
@@ -448,11 +468,12 @@ export function session({
         const { kind } = admitted.copy ?? admitted.launch;
         run.startLimit = kind === "restore" ? restoreLimit : startLimit;
       }
+      run.since = clock();
       run.operation = {
         id: operation,
         script: input[0] === "execute",
         stopping: new AbortController(),
-        startedAt: clock(),
+        startedAt: run.since,
         stoppedAt: null,
         stopLimit: limit,
         owner,
@@ -632,21 +653,9 @@ export function session({
     }
   }
 
-  // The owner ended the task, or did something in it and never came back. The
-  // agent must not go on in either case.
-  function endByOwner() {
-    sql.exec(
-      "INSERT INTO takeover VALUES (1, NULL, NULL, 1) ON CONFLICT (singleton) DO UPDATE SET ended = 1",
-    );
-    control()?.finish("ended");
-    waitUntil(tools.close_session().catch(ignore));
-  }
-  const endedByOwner = () =>
-    !cleaned && sql.exec("SELECT 1 FROM takeover WHERE ended = 1").toArray().length > 0;
-
   function asked() {
-    const [row] = sql.exec("SELECT message, address FROM takeover").toArray();
-    return { message: row?.message ?? "", address: row?.address ?? null };
+    const [row] = sql.exec("SELECT message, address, at FROM request").toArray();
+    return row ?? { message: "", address: null, at: null };
   }
 
   // The takeover that a page can join. pending is one that still waits for its
@@ -686,23 +695,37 @@ export function session({
     const { task, profile } = known;
     const running = run !== null;
     let state = running ? "idle" : null;
-    if (seen?.owner) state = seen.owner.away() ? "away" : "owner";
+    let since = run?.since ?? null;
+    let until = null;
+    if (seen?.owner && !seen.owner.state().ready) state = "starting";
+    else if (seen?.owner) {
+      state = "owner";
+      if (seen.owner.away()) {
+        state = "away";
+        until = seen.owner.ending();
+      }
+    } else if (running && browserState() === "saving") state = "saving";
     else if (seen?.working) state = "working";
-    else if (seen?.asks) state = "asking";
-    return { task, profile, state: seen && state, running };
+    else if (seen?.asks) {
+      state = "asking";
+      since = asked().at;
+    }
+    return { task, profile, state: seen && state, running, since, until };
   }
   // Everything that a page of the owner shows. note says how the last takeover
-  // of this page ended, or why it could not start.
+  // of this page ended, or why it could not start. since is when the last script
+  // or the time after it began.
   function describe(page) {
     const seen = view();
-    if (!seen) return { over: endedByOwner() ? "ended" : "no_task", note: pages.get(page).note };
+    if (!seen) return { over: true, note: pages.get(page).note };
     const { state, owner, operation, working, asks } = seen;
     return {
       profile: read().profile,
       browser: browserState(),
       // A script of the agent runs.
       working,
-      request: asks ? asked() : null,
+      since: run?.since ?? null,
+      request: asks ? { message: asked().message } : null,
       // The owner acts only between two scripts.
       startable: !owner && !operation && state.next !== null,
       control: owner && (owner.holds(page) ? "you" : owner.away() ? "away" : "other"),
@@ -723,12 +746,26 @@ export function session({
     announce();
   }
 
+  // The owner stops the browser. Its logins are saved, and the task goes on with
+  // the next call. A script has to end first.
+  function halt() {
+    const owned = run;
+    if (!owned || (owned.operation && !owned.operation.owner)) return;
+    control()?.finish("stopped");
+    async function rested() {
+      await owned.operation?.work;
+      if (run !== owned || owned.operation || owned.closing || owned.savingAt !== null) return;
+      save(owned);
+      schedule();
+    }
+    waitUntil(rested());
+  }
+
   async function take(page) {
     const { next: operation, operation: last } = coordinator.status(current());
     const asks = last?.personNeeded === true;
     const owner = takeover({
       clock,
-      expired: endByOwner,
       changed: announce,
       finished: note,
       asked: asks,
@@ -739,7 +776,6 @@ export function session({
       owner.attach(page);
       await admit({
         operation,
-        keepOpenMinutes: personMinutes,
         // Two takeovers are never the same operation.
         input: ["takeover", crypto.randomUUID()],
         limit: ownerStopLimit,
@@ -754,7 +790,9 @@ export function session({
     } catch (error) {
       const { reason: refused = "unavailable", holder } = error;
       const usage = refused === "profile_in_use" ? await usageOf(holder) : {};
-      owner.finish({ refused, ...usage });
+      // A script of the agent was faster, and the page shows it.
+      const raced = refused === "busy" || refused === "stale_operation";
+      owner.finish(raced ? "raced" : { refused, ...usage });
     } finally {
       if (pending === owner) pending = null;
       announce();
@@ -784,15 +822,16 @@ export function session({
             note(page, null);
             if (owner) return owner.attach(page);
             if (describe(page).startable) waitUntil(take(page));
-          } else if (!owner?.holds(page)) return;
+          } else if (text === '{"stop":true}') halt();
+          else if (!owner?.holds(page)) return;
           else if (text === '{"return":true}') owner.finish("returned");
-          else if (text === '{"end":true}') endByOwner();
           else if (text === '{"open":true}') {
             if (owner.open()) run.hadPage = true;
           }
         },
       };
     },
+    stop: halt,
     // What a page of the owner asks of Selkies in the browser, to look or to act.
     // The public Worker has checked the login, which ends at until.
     // hand is the one of the page that acts, and null to look. sent has the
@@ -863,9 +902,7 @@ export function session({
         return await tools[name](args);
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        const { operation, holder } = error;
-        const reason =
-          error.reason === "no_task" && endedByOwner() ? "ended_by_owner" : error.reason;
+        const { reason, operation, holder } = error;
         if (reason === "no_operation" && args.operation === postponed)
           return { refused: "logins_unavailable" };
         if (reason === "profile_in_use") return { refused: reason, ...(await usageOf(holder)) };

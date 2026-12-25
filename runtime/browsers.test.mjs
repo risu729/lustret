@@ -4,8 +4,9 @@ import { ownerBrowsers } from "./browsers.mjs";
 import { sqlite } from "./test-storage.mjs";
 
 const day = 86_400_000;
-const saved = (snapshot) => ({ used: true, snapshot });
-const unused = { used: false, snapshot: null };
+const scripts = { number: 0, time: 0 };
+const saved = (snapshot) => ({ used: true, snapshot, scripts });
+const unused = { used: false, snapshot: null, scripts };
 
 function setup(t) {
   const db = sqlite(t);
@@ -132,17 +133,21 @@ test("a run that was released before it was taken holds nothing", (t) => {
 test("the overview has every task that the owner can see something of", (t) => {
   const state = setup(t);
   let { browsers } = state;
-  const working = { version: 1, profile: "work", state: "working", running: true };
+  const times = { since: 90, until: null };
+  const working = { version: 1, profile: "work", state: "working", running: true, ...times };
   browsers.take("1", "work", "one");
   browsers.tell("one", working);
   state.at = 200;
-  browsers.tell("two", { version: 5, profile: null, state: "asking", running: false });
-  const two = { task: "two", profile: null, state: "asking", running: false };
+  browsers.tell("two", { version: 5, profile: null, state: "asking", running: false, ...times });
+  const two = { task: "two", profile: null, state: "asking", running: false, ...times };
   browsers = state.reopen();
   assert.deepEqual(browsers.overview(), {
-    profiles: ["work"],
-    tasks: [two, { task: "one", profile: "work", state: "working", running: true }],
+    browsers: 5,
+    profiles: [{ name: "work", lastUsed: 100, keptUntil: null }],
+    tasks: [two, { task: "one", profile: "work", state: "working", running: true, ...times }],
   });
+  browsers.release("1", saved("copy"));
+  assert.equal(browsers.overview().profiles[0].keptUntil, 200 + 29 * day);
   // What was sent first can arrive last.
   browsers.tell("one", { ...working, version: 3, state: null });
   browsers.tell("one", { ...working, version: 2 });
@@ -155,4 +160,133 @@ test("the overview has every task that the owner can see something of", (t) => {
     browsers.overview().tasks.map(({ task }) => task),
     ["one"],
   );
+});
+
+test("the use of each browser and of the owner's time is kept for 30 days", (t) => {
+  const db = sqlite(t);
+  let at = 0;
+  let browsers = ownerBrowsers(db.open(), () => at);
+  let version = 0;
+  const minute = 60_000;
+  const tell = (minutes, state) => {
+    at += minutes * minute;
+    version += 1;
+    // The only request came after one minute.
+    const times = { since: state === "asking" ? minute : at, until: null };
+    browsers.tell("one", { version, profile: "work", state, running: true, ...times });
+  };
+  const spans = () =>
+    db
+      .read("SELECT kind, task, profile, began, ended FROM spans ORDER BY id")
+      .map(({ kind, task, profile, began, ended }) => {
+        assert.deepEqual([task, profile], ["one", "work"]);
+        return [kind, began / minute, ended === null ? null : ended / minute];
+      });
+  browsers.take("1", "work", "one");
+  tell(0, "working");
+  tell(1, "asking");
+  tell(1, "owner");
+  tell(1, "away");
+  browsers = ownerBrowsers(db.open(), () => at);
+  tell(1, "owner");
+  assert.deepEqual(spans(), [
+    ["browser", 0, null],
+    ["asked", 1, 1],
+    ["owner", 2, null],
+  ]);
+  // The owner did nothing, so the same request is there again once Selkies ended.
+  tell(1, "idle");
+  tell(0, "asking");
+  tell(1, "owner");
+  tell(2, "idle");
+  // The owner's own start.
+  tell(1, "owner");
+  tell(1, null);
+  at += minute;
+  browsers.release("1", saved("copy"));
+  browsers.release("1", saved("copy"));
+  const all = [
+    ["browser", 0, 11],
+    ["asked", 1, 1],
+    ["owner", 2, 5],
+    ["owner", 6, 8],
+    ["owner", 9, 10],
+  ];
+  assert.deepEqual(spans(), all);
+  // What arrives late changes nothing.
+  browsers.tell("one", { version: 1, profile: "work", state: "owner", running: true });
+  assert.deepEqual(spans(), all);
+  at = 31 * day + 1;
+  browsers.take("2", null, "two");
+  const left = db.read("SELECT kind, began FROM spans WHERE task = 'one' ORDER BY id");
+  assert.deepEqual(
+    left.map(({ kind, began }) => [kind, began / minute]),
+    [["asked", 1], ...[2, 6, 9].map((began) => ["owner", began])],
+  );
+});
+
+test("an earlier version can run in between", (t) => {
+  const db = sqlite(t);
+  let at = 100;
+  const reopen = () => ownerBrowsers(db.open(), () => at);
+  let browsers = reopen();
+  const owner = { version: 1, profile: "work", state: "owner", running: true };
+  browsers.take("1", "work", "one");
+  browsers.tell("one", { ...owner, since: 100, until: null });
+  // What it writes: it knows neither the times nor the statistics.
+  const { sql } = db.open();
+  sql.exec("INSERT OR REPLACE INTO shown_tasks VALUES ('one', 2, 200, 'work', 'idle', 0)");
+  sql.exec("DELETE FROM runs");
+  at = 5 * day;
+  browsers = reopen();
+  const [seen] = browsers.overview().tasks;
+  assert.equal(seen, undefined);
+  at = 300;
+  assert.deepEqual(browsers.overview().tasks, [
+    { task: "one", profile: "work", state: "idle", running: false, since: null, until: null },
+  ]);
+  at = 5 * day;
+  // Nobody knows for how long the browser ran and the owner acted.
+  const { uses, taken } = browsers.statistics(0);
+  assert.deepEqual([uses, taken], [[], 0]);
+});
+
+const minutes = (time) => time / 60_000;
+test("the statistics split the time at midnight of the owner", (t) => {
+  const state = setup(t);
+  const { browsers } = state;
+  const hour = day / 24;
+  // Nine hours before UTC, so its midnight is at 15:00 UTC.
+  const offset = -540;
+  const use = (run, profile, task, began, ended, counts) => {
+    state.at = began;
+    browsers.take(run, profile, task);
+    state.at = ended;
+    if (counts) browsers.release(run, { ...unused, scripts: counts });
+  };
+  const midnight = 40 * day + 15 * hour;
+  // Its first half was before the 30 days.
+  const first = midnight - 29 * day;
+  use("0", "work", "zero", first - hour, first + hour, { number: 1, time: 1000 });
+  use("1", "work", "one", midnight - hour, midnight + 2 * hour, { number: 3, time: 5000 });
+  use("2", null, "two", midnight + 2 * hour, midnight + 3 * hour, null);
+  const { start, days, uses, ...all } = browsers.statistics(offset);
+  assert.equal(start, first);
+  assert.deepEqual([days.length, minutes(days[0]), minutes(days[28])], [30, 60, 60]);
+  assert.equal(minutes(days[29]), 180);
+  assert.deepEqual(
+    uses.map(([name, time]) => [name, minutes(time)]),
+    [
+      ["work", 240],
+      ["two", 60],
+    ],
+  );
+  assert.deepEqual(all, {
+    tasks: 3,
+    asked: 0,
+    taken: 0,
+    owner: 0,
+    scripts: 4,
+    scriptTime: 6000,
+  });
 });
