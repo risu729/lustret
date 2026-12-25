@@ -11,7 +11,7 @@ data. Do not sign in to a real site with it.
 
 A push deploys only if the image, a Worker or a tool version differs from the
 last complete release. A release is complete when both Workers name the same
-commit and both hosts answer. A run of the workflow by hand deploys again, for
+commit. A run of the workflow by hand deploys again, for
 example after a setting changed, unless a newer commit is already out. Each
 release stores another browser image in the account's registry and ends the open
 tasks. Delete old images by hand before they fill the
@@ -23,7 +23,7 @@ but not until 30 days after a later release replaced them: a saved profile still
 
 The [release script](../.github/scripts/deploy.mjs) runs
 `cf deploy --no-provision` for the private Worker with its image, then for the
-public one with its hosts. The private Worker must exist first, because the
+public one. The private Worker must exist first, because the
 public one calls it. A resource that is missing stops the release, so these
 must exist beforehand:
 
@@ -31,11 +31,13 @@ must exist beforehand:
 - the R2 bucket `lustret-files`, with a rule that deletes old files
 - the Access application of the tools' host
 
-The owner's infrastructure repository declares the last two and the `production`
-environment.
+The owner's infrastructure repository declares the last two, the `production`
+environment and both public hosts. A release names no host, and cf 1.4.0 then
+leaves the attached ones as they are.
 
-Check both host names before the first release. In CI, cf takes a host over from
-another DNS record or Worker without asking.
+`MCP_HOST` and `FILES_HOST` must equal the attached hosts. The public Worker
+answers 404 on any other host, and a release does not notice the difference.
+After a change of a host, change the setting and run the workflow by hand.
 
 ## Settings
 
