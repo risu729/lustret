@@ -49,6 +49,10 @@ type screen struct {
 	silent bool
 	// Chrome fails to attach to this tab.
 	closed string
+	// What the page finds under a click, and whether a frame of another site is there.
+	offer  string
+	framed bool
+	open   bool
 }
 
 func (s *screen) event(session, method, params string) {
@@ -85,6 +89,34 @@ func (s *screen) serve() {
 			result = `{"targetInfos":` + s.tabs + `}`
 		case "Target.attachToTarget":
 			result = `{"sessionId":"X"}`
+			if strings.Contains(string(got.Params), `"I"`) {
+				result = `{"sessionId":"Y"}`
+			}
+		case "Page.getLayoutMetrics":
+			// Both pages are scrolled.
+			result = `{"cssVisualViewport":{"pageX":0,"pageY":100}}`
+		case "DOM.getNodeForLocation":
+			result = `{"backendNodeId":7,"frameId":"F"}`
+		case "DOM.describeNode":
+			result = `{"node":{"nodeName":"SELECT"}}`
+			if got.SessionID == "X" && s.framed {
+				result = `{"node":{"nodeName":"IFRAME","frameId":"I"}}`
+			}
+		case "DOM.getBoxModel":
+			result = `{"model":{"content":[20,30,120,30,120,130,20,130]}}`
+		case "Page.createIsolatedWorld":
+			result = `{"executionContextId":3}`
+		case "DOM.resolveNode":
+			result = `{"object":{"objectId":"o"}}`
+		case "Runtime.callFunctionOn":
+			result = `{"result":{"value":null}}`
+			if strings.Contains(string(got.Params), ":open") {
+				result = fmt.Sprintf(`{"result":{"value":%t}}`, s.open)
+				break
+			}
+			if s.offer != "" && !strings.Contains(string(got.Params), `"arguments"`) {
+				result = `{"result":{"value":` + s.offer + `}}`
+			}
 		case "Page.getNavigationHistory":
 			result = fmt.Sprintf(`{"currentIndex":1,"entries":[{"id":11,"url":%q},{"id":12}]}`, s.earlier)
 		}
@@ -99,7 +131,7 @@ func (s *screen) serve() {
 		if got.Method == "Target.detachFromTarget" {
 			// The last frames can still be on their way.
 			s.frame("late")
-			s.event("", "Target.detachedFromTarget", `{"sessionId":"X"}`)
+			s.event("", "Target.detachedFromTarget", string(got.Params))
 		}
 		s.mu.Lock()
 		kind := "result"

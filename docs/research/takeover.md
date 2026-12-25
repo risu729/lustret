@@ -171,8 +171,16 @@ browser sends the login with a connection from any site. It ends with the login.
 The page has run in Chromium at the size of a desktop and a phone, but not on a
 real phone or in Safari.
 
-Open lists of `select`, date pickers and file choosers are not shown yet. Keys
-still work in a list. Double clicks and shortcuts with Ctrl do not reach the
+Chrome draws the list of a `select` and the pickers for dates, times and colors
+outside its frames. After each click the
+[supervisor](../../guest/supervisor/field.go) therefore looks for such a field
+at that point, also in frames of other sites. The page then shows the options or
+an input of the same kind. The choice runs as a script in a world of its own, so
+the site gets the usual events, but they are not trusted. Nothing is shown for a
+list that opens in another way, by a key or a button of the site. Arrow keys
+still work there. The same is true for a frame of another site that is scaled or
+rotated. At most 5,000 options are shown. File choosers and the suggestions of a
+`datalist` are not shown. Of the shortcuts with Ctrl only A and Z reach the
 site.
 
 ## Open questions for the owner

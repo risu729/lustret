@@ -43,6 +43,8 @@ let asked = 0;
 let address = null;
 // The owner asked for the page at address. Change to it once it is there.
 let opening = false;
+// The list or the picker of the site that the dialog shows.
+let field = 0;
 // What the pointer does. A finger clicks, or scrolls if it moves.
 let pressed = false;
 let finger = null;
@@ -198,12 +200,48 @@ function question({ type, message, default: value }) {
   if (!dialog.open) dialog.showModal();
 }
 
+// A list or a picker of the site. The browser shows those outside its picture.
+function choose({ turn, type, value, min, max, step, options }) {
+  const dialog = at("field");
+  if (type === "") return dialog.close();
+  field = turn;
+  const input = at("value");
+  const listed = type === "select";
+  let group = "";
+  at("options").replaceChildren(
+    ...options.flatMap((option) => {
+      const button = document.createElement("button");
+      button.textContent = option.text || "(空欄)";
+      button.disabled = option.off;
+      button.ariaPressed = String(option.value === value);
+      button.addEventListener("click", () => pick(option.value));
+      if (option.group === group) return [button];
+      ({ group } = option);
+      const heading = document.createElement("strong");
+      heading.textContent = group;
+      return [heading, button];
+    }),
+  );
+  show("options", listed);
+  show("value", !listed);
+  show("pick", !listed);
+  if (!listed) Object.assign(input, { type, min, max, step, value });
+  if (!dialog.open) dialog.showModal();
+  (listed ? dialog.querySelector('[aria-pressed="true"]') : input)?.focus();
+}
+function pick(value) {
+  typed ||= value !== null;
+  send({ pick: { turn: field, value } });
+  at("field").close();
+}
+
 function hear({ data }) {
   const message = JSON.parse(data);
   if (message.state) change(message);
   if (message.list) list(message.list);
   if (message.frame) draw(message.frame);
   if (message.dialog) question(message.dialog);
+  if (message.field) choose(message.field);
 }
 
 function connect() {
@@ -261,6 +299,15 @@ at("accept").addEventListener("click", () => reply(true));
 at("dismiss").addEventListener("click", () => reply(false));
 at("asking").addEventListener("cancel", () => reply(false));
 
+at("pick").addEventListener("click", () => {
+  const input = at("value");
+  // A date that is only half there has no value.
+  if (input.validity.badInput) return input.reportValidity();
+  pick(input.value);
+});
+at("skip").addEventListener("click", () => pick(null));
+at("field").addEventListener("cancel", () => pick(null));
+
 at("zoom").addEventListener("click", ({ target }) => {
   target.ariaPressed = String(at("screen").classList.toggle("zoomed"));
 });
@@ -274,7 +321,14 @@ const place = ({ clientX, clientY }) => {
   };
 };
 let moved = 0;
-const press = (type, point) => act({ mouse: { type, ...point } });
+// The last click, for the second one of a double click.
+let last = { count: 0, at: 0, clientX: 0, clientY: 0 };
+const press = (type, point) => act({ mouse: { type, ...point, count: last.count } });
+function count({ timeStamp, clientX, clientY }) {
+  const again =
+    timeStamp - last.at < 500 && Math.hypot(clientX - last.clientX, clientY - last.clientY) < 8;
+  last = { count: again ? last.count + 1 : 1, at: timeStamp, clientX, clientY };
+}
 frame.addEventListener("pointerdown", (event) => {
   if (!size || event.button !== 0) return;
   event.preventDefault();
@@ -283,6 +337,7 @@ frame.addEventListener("pointerdown", (event) => {
   if (event.pointerType === "touch") finger ??= { pointerId, clientX, clientY, scrolled: false };
   else {
     pressed = true;
+    count(event);
     press("down", place(event));
     at("keys").focus();
   }
@@ -320,6 +375,7 @@ const release = (event) => {
   }
   if (finger?.pointerId !== event.pointerId) return;
   if (event.type === "pointerup" && !finger.scrolled) {
+    count(event);
     press("down", point);
     press("up", point);
   }
@@ -369,7 +425,13 @@ at("keyboard").addEventListener("click", () => keys.focus());
 keys.addEventListener("focus", reset);
 keys.addEventListener("keydown", (event) => {
   // Safari reports the key that ended a composition after it, with code 229.
-  if (event.isComposing || event.keyCode === 229 || !special.has(event.key)) return;
+  if (event.isComposing || event.keyCode === 229) return;
+  const name = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && ["a", "z"].includes(name)) {
+    event.preventDefault();
+    return act({ key: { name, ctrl: true } });
+  }
+  if (!special.has(event.key)) return;
   event.preventDefault();
   act({ key: { name: event.key, shift: event.shiftKey } });
 });
@@ -380,7 +442,11 @@ keys.addEventListener("beforeinput", (event) => {
   const name = edits[event.inputType];
   if (name) return act({ key: { name, shift: false } });
   const text = event.data ?? event.dataTransfer?.getData("text/plain");
-  if (text) type(text);
+  // Date fields and some sites want real keys.
+  if (/^[ -~]$/u.test(text ?? "")) {
+    typed ||= size !== null;
+    act({ key: { name: text } });
+  } else if (text) type(text);
 });
 keys.addEventListener("compositionupdate", ({ data }) => {
   typed ||= size !== null;

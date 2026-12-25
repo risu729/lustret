@@ -29,6 +29,18 @@ pages.set(
   page(`<form onsubmit="(${send})(card.value); return false">
 <input id="card" style="width:200px;height:30px"><button style="width:80px;height:30px">Pay</button></form>`),
 );
+// A list of a frame that is scrolled, a date and a word to select.
+const report = `onchange="(${send})(this.id + '=' + this.value)"`;
+pages.set(
+  "/fields",
+  page(`<title>Fields</title><div style="height:900px"></div>
+<select id="size" ${report} style="display:block;width:200px;height:30px">
+<option>One<optgroup label="More"><option disabled>Two<option>Three</optgroup></select>
+<input type="date" id="day" ${report} style="display:block;width:200px;height:30px">
+<input id="word" value="hello world" style="display:block;width:200px;height:30px"
+onselect="(${send})(this.value.slice(this.selectionStart, this.selectionEnd))">
+<div style="height:900px"></div><script>scrollTo(0, 850)</script>`),
+);
 pages.set("/more", page("<title>More</title><h1>More</h1>"));
 const site = createServer(async (request, response) => {
   if (request.method === "POST")
@@ -41,6 +53,11 @@ await new Promise((resolve) => {
 });
 const { port } = site.address();
 pages.set("/", shop(port));
+pages.set(
+  "/around",
+  page(`<title>Around</title><iframe src="http://pay.localhost:${port}/fields"
+style="position:absolute;left:20px;top:30px;width:400px;height:300px;border:10px solid"></iframe>`),
+);
 const origin = `http://shop.localhost:${port}`;
 
 let at = Date.now();
@@ -149,6 +166,56 @@ await until(() => seen.length === 3);
 assert.equal(seen[2], "true");
 await until(() => owner.state.dialog.type === "");
 console.log("A dialog was shown and accepted");
+
+// Chrome draws lists and pickers outside its frames. The page with the fields
+// starts at x and y.
+async function fields(where, script, x, y) {
+  await giveBack(owner);
+  await execute(`${script}; await handoff("Choose, please")`, tab);
+  owner = await connect();
+  owner.ask({ tab: id });
+  await until(() => owner.state.frame);
+  await sleep(1000);
+  seen.length = 0;
+  owner.click(x + 50, y + 65);
+  await until(() => owner.state.field?.type === "select");
+  assert.deepEqual(
+    owner.state.field.options.map(({ text, group, off }) => [text, group, off]),
+    [
+      ["One", "", false],
+      ["Two", "More", true],
+      ["Three", "More", false],
+    ],
+  );
+  const choose = (pick) => owner.ask({ pick: { ...pick, turn: owner.state.field.turn } });
+  choose({ value: "2" });
+  await until(() => owner.state.field.type === "" && seen.length === 1);
+  assert.equal(seen[0], "size=Three");
+  owner.click(x + 15, y + 95);
+  await until(() => owner.state.field.type === "date");
+  choose({});
+  await until(() => owner.state.field.type === "");
+  for (const name of "12252026") owner.ask({ key: { name } });
+  await until(() => seen.includes("day=2026-12-25"));
+  owner.click(x + 190, y + 95);
+  await until(() => owner.state.field.type === "date");
+  choose({ value: "2027-01-02" });
+  await until(() => seen.includes("day=2027-01-02"));
+  for (const count of [1, 2])
+    for (const type of ["down", "up"]) owner.ask({ mouse: { type, x: x + 20, y: y + 125, count } });
+  await until(() => seen.includes("hello"));
+  owner.ask({ key: { name: "a", ctrl: true } });
+  await until(() => seen.includes("hello world"));
+  console.log("A list, a date, a double click and Ctrl+A worked in", where);
+}
+await fields("a scrolled page", `await page.goto("${origin}/fields")`, 0, 0);
+await fields("a scrolled frame of another site", `await page.goto("${origin}/around")`, 30, 40);
+await giveBack(owner);
+await execute(`await page.goto("${origin}/"); await handoff("Go on, please")`, tab);
+owner = await connect();
+owner.ask({ tab: id });
+await until(() => owner.state.frame);
+await sleep(500);
 
 owner.click(215, 170);
 await until(() => owner.state.list.tabs.some(({ title }) => title === "More"));

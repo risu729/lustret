@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -138,20 +139,32 @@ type answer struct {
 	Error, Result, Params json.RawMessage
 }
 
-// receive reads one bounded NUL-delimited frame.
-func (b *browser) receive() (answer, bool) {
+// receive reads one bounded NUL-delimited frame. A page can make some replies as
+// long as it likes. With skip, such a reply arrives without its content.
+func (b *browser) receive(skip bool) (answer, bool) {
 	var frame []byte
+	long := false
 	for {
 		part, err := b.frames.ReadSlice(0)
-		frame = append(frame, part...)
+		if !long {
+			frame = append(frame, part...)
+		}
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, bufio.ErrBufferFull) || len(frame) > frameLimit {
+		long = long || len(frame) > frameLimit
+		if !errors.Is(err, bufio.ErrBufferFull) || long && !skip {
 			return answer{}, false
 		}
 	}
 	var a answer
+	if long {
+		start := string(frame[:128])
+		if _, err := fmt.Sscanf(start, `{"id":%d,`, &a.ID); err != nil {
+			_, _ = fmt.Sscanf(start, `{"method":%q,`, &a.Method)
+		}
+		return a, true
+	}
 	return a, json.Unmarshal(frame[:len(frame)-1], &a) == nil
 }
 
@@ -172,9 +185,9 @@ func (b *browser) exchange(method string, params any, deadline time.Time) (json.
 	if b.reply.SetReadDeadline(deadline) != nil || !b.write(request{b.last, method, params, b.session}, deadline) {
 		return nil, false
 	}
-	a, ok := b.receive()
+	a, ok := b.receive(false)
 	if ok && a.ID == 0 && b.event != "" && a.Method == b.event {
-		a, ok = b.receive()
+		a, ok = b.receive(false)
 	}
 	b.event = ""
 	if !ok || b.frames.Buffered() != 0 || a.ID != b.last || (a.Error == nil) == (a.Result == nil) {

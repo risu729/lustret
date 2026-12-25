@@ -50,6 +50,24 @@ input {
   color: white;
 }
 
+#options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-height: 60dvh;
+  overflow: auto;
+}
+
+#options button {
+  flex: none;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+#options button[aria-pressed="true"] {
+  font-weight: bold;
+}
+
 .choices {
   display: flex;
   flex-wrap: wrap;
