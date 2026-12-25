@@ -34,9 +34,12 @@ try {
   const named = [...page.toString().matchAll(/(?:src|href)="(?:\.\/)?([\w./-]+)"/gu)];
   const paths = ["/", ...new Set(named.map(([, name]) => `/${name}`))].toSorted();
   // The policy names the scripts within the page.
-  const inline = [...page.toString().matchAll(/<script>([^]*?)<\/script>/gu)].map(
-    ([, script]) => `sha256-${createHash("sha256").update(script).digest("base64")}`,
-  );
+  const inline = page
+    .toString()
+    .split("<script>")
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("</script>")))
+    .map((script) => `sha256-${createHash("sha256").update(script).digest("base64")}`);
   const files = {};
   const found = await Promise.all(paths.map(load));
   for (const [index, [type, body]] of found.entries())
