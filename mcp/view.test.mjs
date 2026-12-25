@@ -52,7 +52,8 @@ const page = async (path, live) =>
 const controls = (html) =>
   [...html.matchAll(/<(button|a)\b([^>]*)>(.*?)<\/\1>/gsu)].map(
     ([, , attributes, inner]) =>
-      (/aria-label="([^"]*)"/u.exec(attributes)?.[1] ?? inner.replaceAll(/<[^>]*>/gu, "")) +
+      (/aria-label="([^"]*)"/u.exec(attributes)?.[1] ??
+        Array.from(`>${inner}<`.matchAll(/>([^<>]+)</gu), ([, text]) => text).join("")) +
       (/\sdisabled=/u.test(attributes) ? " (off)" : ""),
   );
 

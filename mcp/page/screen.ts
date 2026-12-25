@@ -72,10 +72,11 @@ export function screens(window: Window, place: HTMLElement, changed: () => void)
     // number tells one start of Selkies from the next, and is null without one.
     show(src: string, number: number | null, acts: boolean) {
       if (number === null) {
-        if (front) gone ??= Date.now();
+        // What was loaded before the state was known is of no use: Selkies starts later.
+        if (front?.number === null) clear();
+        else if (front) gone ??= Date.now();
       } else {
-        // What was loaded before is this one, unless Selkies has started since.
-        if (front?.src === src && front.number === null && gone === null) {
+        if (front?.src === src && front.number === null) {
           front.number = number;
           front.frame.style.visibility = "";
         }

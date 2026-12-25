@@ -347,9 +347,10 @@ test("the screen loads before the task has told its state", () => {
   const late = browser("/task/1");
   late.list(own);
   show(late, "task", "1");
+  const [early] = late.desk.children;
   late.say({ ...working, screen: null });
   late.say(working);
-  assert.equal(late.desk.children.length, 2);
+  assert.deepEqual([late.desk.children.length, late.desk.children.includes(early)], [1, false]);
   // A browser that somebody acts in or that stops shows nothing before that.
   for (const state of ["starting", "away", "owner", "saving"]) {
     const other = browser("/task/1");
