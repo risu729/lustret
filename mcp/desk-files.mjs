@@ -64,8 +64,9 @@ async function unpack(directory) {
   return (await readFile(join(directory, "version"), "utf8")).trim();
 }
 
+const host = "127.0.0.1";
 async function freePort() {
-  const server = createServer().listen(0, "127.0.0.1");
+  const server = createServer().listen(0, host);
   await once(server, "listening");
   const { port } = server.address();
   server.close();
@@ -74,17 +75,18 @@ async function freePort() {
 }
 
 async function read(port, path) {
-  const answer = await fetch(`http://127.0.0.1:${port}${path}`);
+  const answer = await fetch(`http://${host}:${port}${path}`);
   requireValid(answer.status === 200, `Selkies answered ${answer.status} for ${path}`);
   return Buffer.from(await answer.arrayBuffer());
 }
 
-// Until this program has the port, another one could answer there.
+// Until this program has the port, another one could answer there. Its log names
+// every address that it listens on.
 async function listening(child, port) {
   const { promise, resolve, reject } = Promise.withResolvers();
   const lines = createInterface({ input: child.stderr });
   lines.on("line", (line) => {
-    if (line.endsWith(` running on http://127.0.0.1:${port}`)) resolve();
+    if (line.endsWith(` running on http://${host}:${port}`)) resolve();
   });
   lines.on("close", () => reject(new Error("Selkies did not start")));
   await promise;
@@ -98,7 +100,7 @@ async function main(directory) {
     const port = await freePort();
     const child = spawn(
       join(temporary, "selkies"),
-      ["--port", String(port), "--enable-basic-auth=false"],
+      ["--addr", host, "--port", String(port), "--enable-basic-auth=false"],
       {
         env: { PATH: "/usr/bin:/bin", HOME: temporary },
         stdio: ["ignore", "ignore", "pipe"],
