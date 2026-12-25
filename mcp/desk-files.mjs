@@ -5,11 +5,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 
 function requireValid(condition, message) {
   if (!condition) throw new Error(message);
@@ -52,28 +53,15 @@ export async function collect(version, load) {
   return { files, desk: { version, inline } };
 }
 
-async function download(pin, program) {
-  const [, version, digest] =
-    /^selkies-project\/selkies (\d+\.\d+\.\d+) ([a-f0-9]{64})\n$/u.exec(pin) ?? [];
-  requireValid(version, "guest/selkies.lock must pin one release");
-  const wheel = `selkies-${version}-py3-none-manylinux_2_17_x86_64.whl`;
-  const file = `${program}.whl`;
-  const source = `https://github.com/selkies-project/selkies/releases/download/${version}/${wheel}`;
-  const limits = ["--proto", "=https", "--retry", "3", "--max-time", "90"];
-  const got = spawnSync("curl", ["-fsSL", ...limits, "-o", file, source], { stdio: "inherit" });
-  requireValid(got.status === 0, `${wheel} did not come`);
-  const found = createHash("sha256")
-    .update(await readFile(file))
-    .digest("hex");
-  requireValid(found === digest, `${wheel} has another SHA-256`);
-  const { status, stdout } = spawnSync(
-    "unzip",
-    ["-p", file, `selkies-${version}.data/scripts/selkies`],
-    { maxBuffer: 2 ** 28 },
-  );
-  requireValid(status === 0, `${wheel} does not open`);
-  await writeFile(program, stdout, { mode: 0o700 });
-  return version;
+// The same script puts the program into the image. It checks the digest.
+async function unpack(directory) {
+  const guest = new URL("../guest/", import.meta.url);
+  await copyFile(new URL("selkies.lock", guest), join(directory, "selkies.lock"));
+  const script = fileURLToPath(new URL("selkies.sh", guest));
+  const { status } = spawnSync("bash", [script], { cwd: directory, stdio: "inherit" });
+  requireValid(status === 0, "The program of guest/selkies.lock did not come");
+  await chmod(join(directory, "selkies"), 0o700);
+  return (await readFile(join(directory, "version"), "utf8")).trim();
 }
 
 async function freePort() {
@@ -103,18 +91,20 @@ async function listening(child, port) {
 }
 
 async function main(directory) {
-  const pin = await readFile(new URL("../guest/selkies.lock", import.meta.url), "utf8");
   await mkdir(directory);
   const temporary = await mkdtemp(join(tmpdir(), "lustret-desk-"));
   try {
-    const program = join(temporary, "selkies");
-    const version = await download(pin, program);
+    const version = await unpack(temporary);
     const port = await freePort();
-    const child = spawn(program, ["--port", String(port), "--enable-basic-auth=false"], {
-      env: { PATH: "/usr/bin:/bin", HOME: temporary },
-      stdio: ["ignore", "ignore", "pipe"],
-      timeout: 60_000,
-    });
+    const child = spawn(
+      join(temporary, "selkies"),
+      ["--port", String(port), "--enable-basic-auth=false"],
+      {
+        env: { PATH: "/usr/bin:/bin", HOME: temporary },
+        stdio: ["ignore", "ignore", "pipe"],
+        timeout: 60_000,
+      },
+    );
     const ended = once(child, "exit");
     try {
       await listening(child, port);
