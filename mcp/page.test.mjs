@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { watch } from "./page/live.ts";
 import { movable } from "./page/panel.ts";
 import { browserTime, facts, hours, rows } from "./page/rows.ts";
@@ -42,6 +43,9 @@ function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
     send(text) {
       this.sent.push(text);
     }
+    open() {
+      this.#listeners.open({});
+    }
     say(state) {
       this.#listeners.message({ data: state === "pong" ? state : JSON.stringify(state) });
     }
@@ -51,9 +55,11 @@ function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
       this.#listeners.close({ reason });
     }
   }
-  const page = { reloads: 0, later: [], intervals: [], sockets };
+  const answers = Promise.withResolvers();
+  const page = { answer: answers.resolve, reloads: 0, later: [], intervals: [], sockets };
   page.window = {
     WebSocket,
+    fetch: () => answers.promise,
     location: { origin: "https://lustret.example", pathname, reload: () => (page.reloads += 1) },
     innerWidth: width,
     innerHeight: height,
@@ -606,6 +612,26 @@ test("the list shows the statistics of 30 days", () => {
   });
   assert.deepEqual(facts({ ...all, scripts: 0 })[2], ["Average script time", "–"]);
   assert.deepEqual([hours(0), hours(minute), lasted(47 * 60 * minute)], ["0 h", "<0.1 h", "47 h"]);
+});
+
+test("the list can come before its connection says anything", async () => {
+  const page = openProfile();
+  assert.equal(page.status(), "Connecting");
+  const all = { browsers: 5, profiles: [], tasks: [{ ...own, state: "idle" }] };
+  page.answer(Response.json(all));
+  await setImmediate();
+  assert.deepEqual([page.frames(), page.tasks().length], [["/task/1/look/"], 1]);
+  assert.equal(page.live.get().connected, false);
+  page.lists()[0].open();
+  assert.equal(page.live.get().connected, true);
+  page.lists()[0].close();
+  assert.equal(page.live.get().connected, false);
+  // What the connection says is never older.
+  const other = openProfile();
+  other.list();
+  other.answer(Response.json(all));
+  await setImmediate();
+  assert.deepEqual([other.status(), other.tasks().length], ["Not in use", 0]);
 });
 
 test("a silent end of the list is noticed", () => {

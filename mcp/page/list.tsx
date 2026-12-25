@@ -24,13 +24,16 @@ function Line({
   row,
   now,
   used,
+  connected,
   stopping,
   stop,
   take,
 }: {
   row: Row;
   now: number;
-  used: number;
+  // Null while the statistics are not there yet.
+  used: number | null;
+  connected: boolean;
   stopping: boolean;
   stop(): void;
   take(event: MouseEvent<HTMLAnchorElement>): void;
@@ -60,14 +63,14 @@ function Line({
         </span>
       </span>
       <span className={cn(wide, "text-muted-foreground")}>{row.login}</span>
-      <span className={cn(wide, "text-end tabular-nums")}>{hours(used)}</span>
+      <span className={cn(wide, "text-end tabular-nums")}>{used !== null && hours(used)}</span>
       <span className="flex gap-2 justify-self-end max-[720px]:[grid-area:1/2/3]">
         {row.stops !== null && (
           <Button
             variant="outline"
             className="max-[720px]:h-11"
             aria-label={`Stop the browser: ${row.name}`}
-            disabled={row.busy || stopping}
+            disabled={row.busy || stopping || !connected}
             onClick={stop}
           >
             Stop
@@ -118,19 +121,19 @@ export function Month({ statistics }: { statistics: Statistics }) {
 }
 
 export function ListPage({ live }: { live: Live }) {
-  const { all, statistics, losses } = useLive(live);
+  const { all, statistics, connected, losses } = useLive(live);
   const now = useNow();
   // The tasks whose browser this page has asked to stop. A script that began
   // before that goes on.
   const [stopping, setStopping] = useState<string[]>([]);
   const lost = losses > 0;
   useEffect(() => {
-    if (all) live.send({ statistics: new Date().getTimezoneOffset() });
+    if (all && connected) live.send({ statistics: new Date().getTimezoneOffset() });
     const rests = (all?.tasks ?? []).filter(({ running, state }) => running && state !== "working");
     setStopping((before) =>
       lost ? [] : before.filter((id) => rests.some(({ task }) => task === id)),
     );
-  }, [all, live, lost]);
+  }, [all, live, connected, lost]);
   const lines = all ? rows(all) : [];
   const uses = new Map(statistics?.uses);
   const running = all?.tasks.filter((task) => task.running).length;
@@ -171,7 +174,8 @@ export function ListPage({ live }: { live: Live }) {
                     key={row.id}
                     row={row}
                     now={now}
-                    used={uses.get(row.id) ?? 0}
+                    used={statistics && (uses.get(row.id) ?? 0)}
+                    connected={connected}
                     stopping={stopping.includes(row.stops ?? "")}
                     stop={() => {
                       const { stops } = row;

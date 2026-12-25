@@ -107,8 +107,10 @@ export class Browsers extends OwnObject {
     this.#pushed = text;
     for (const socket of this.ctx.getWebSockets()) send(socket, text);
   }
-  // A page that lists the tasks. Its login ends at until.
+  // A page that lists the tasks. Its login ends at until. Without a WebSocket it
+  // gets the list once.
   async [respond](request) {
+    if (!request.headers.has("upgrade")) return Response.json(this.#browsers.overview());
     const until = Number(new URL(request.url).searchParams.get("until"));
     const { 0: client, 1: socket } = new WebSocketPair();
     this.ctx.acceptWebSocket(socket);

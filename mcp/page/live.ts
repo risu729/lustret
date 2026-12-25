@@ -6,6 +6,8 @@ export interface Known {
   // What the runtime last told, and null before that.
   all: Tasks | null;
   statistics: Statistics | null;
+  // Whether something can be sent now. The first list can be there before that.
+  connected: boolean;
   // How often in a row the connection was lost.
   losses: number;
   // How often it came back.
@@ -17,7 +19,13 @@ export type Live = ReturnType<typeof watch>;
 export function watch(window: Window & typeof globalThis) {
   const { document, WebSocket } = window;
   const listeners = new Set<() => void>();
-  let known: Known = { all: null, statistics: null, losses: 0, returns: 0 };
+  let known: Known = {
+    all: null,
+    statistics: null,
+    connected: false,
+    losses: 0,
+    returns: 0,
+  };
   let socket: WebSocket;
   // The timer of the next try.
   let waiting: number | null = null;
@@ -25,6 +33,11 @@ export function watch(window: Window & typeof globalThis) {
   function change(news: Partial<Known>) {
     known = { ...known, ...news };
     for (const listener of listeners) listener();
+  }
+  function tell(all: Tasks, news: Partial<Known> = {}) {
+    // Also seen while the page is behind another one.
+    document.title = asking(all.tasks).length > 0 ? "AI needs you – Lustret" : "Lustret";
+    change({ all, ...news });
   }
   function open() {
     waiting = null;
@@ -41,7 +54,7 @@ export function watch(window: Window & typeof globalThis) {
         window.location.reload();
         return;
       }
-      change({ losses: known.losses + 1 });
+      change({ connected: false, losses: known.losses + 1 });
       waiting = window.setTimeout(open, pause(known.losses));
     }
     // A connection can be lost without a word, for example while a phone sleeps.
@@ -54,6 +67,7 @@ export function watch(window: Window & typeof globalThis) {
         next.send("ping");
       }
     }, 20_000);
+    next.addEventListener("open", () => change({ connected: true }));
     next.addEventListener("message", ({ data }) => {
       answered = true;
       if (data === "pong") return;
@@ -62,11 +76,16 @@ export function watch(window: Window & typeof globalThis) {
         change({ statistics });
         return;
       }
-      // Also seen while the page is behind another one.
-      document.title = asking(all.tasks).length > 0 ? "AI needs you – Lustret" : "Lustret";
-      change({ all, losses: 0, returns: known.returns + (known.losses > 0 ? 1 : 0) });
+      tell(all, { losses: 0, returns: known.returns + (known.losses > 0 ? 1 : 0) });
     });
     next.addEventListener("close", ({ reason }) => end(reason));
+  }
+  // The document asks for the list before this script is there, and gets it about a
+  // second before the first message of a new WebSocket.
+  async function first() {
+    const answer = await window.fetch("/live");
+    const all = answer.ok ? await answer.json() : null;
+    if (all && known.all === null) tell(all);
   }
   // The next try can be a minute away.
   function hurry() {
@@ -75,6 +94,8 @@ export function watch(window: Window & typeof globalThis) {
     open();
   }
   open();
+  // The connection brings the same.
+  first().catch(() => {});
   window.addEventListener("online", hurry);
 
   return {

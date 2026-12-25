@@ -297,6 +297,8 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   page.say({ statistics: -540 });
   const { statistics } = await page.next();
   assert.deepEqual([statistics.tasks, statistics.asked, statistics.uses[0][0]], [1, 1, "shop"]);
+  const once = await server.dispatchFetch(`http://local/OWNER/live?until=${Date.now() + 60_000}`);
+  assert.deepEqual(await once.json(), states.at(-1));
   // The first login ends alone.
   const short = await list(Date.now() + 300);
   assert.equal((await short.next()).tasks.length, 1);
