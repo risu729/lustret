@@ -161,7 +161,8 @@ incomplete. Choices made there, all open to change:
 - The Worker answers after 45 seconds at the latest. The agent then calls
   `status` or `cancel`. If `status` names the last operation, it also returns
   the result of its script. The task's object keeps that in memory only, until
-  the next operation. A restart of the object loses it.
+  the next operation or takeover. The object can lose it once the browser has
+  stopped, and loses it in a restart.
 
 On the private side a Durable Object must own an admitted operation
 independently of the call, because Cloudflare can stop the work of a call whose
@@ -269,12 +270,13 @@ Identical input with a new ID stays blocked until the coordinator verifies the
 outcome independently or the agent names the latest matching unknown operation
 in `repeats`. Naming it says that the agent checked the page and repeats it on
 purpose. A refusal reports the ID to name. The earlier operation stays unknown,
-even if the repeat succeeds. A previous ID only returns status, even after
-reconciliation. The [restart trial](runtime.md#streamable-http-on-loopback) uses
-a fixed button and a synthetic task. A real coordinator must supply the
-authenticated scope, check the current lease, bind normalized inputs, stop the
-old guest from acting and restrict who can report reconciliation. Neither the
-storage API nor the trial publishes a tool.
+even if the repeat succeeds. A previous ID only returns status and a result that
+is still kept, even after reconciliation. The
+[restart trial](runtime.md#streamable-http-on-loopback) uses a fixed button and
+a synthetic task. A real coordinator must supply the authenticated scope, check
+the current lease, bind normalized inputs, stop the old guest from acting and
+restrict who can report reconciliation. Neither the storage API nor the trial
+publishes a tool.
 
 Compare the
 [cancellation results](https://github.com/risu729/handbook/blob/main/research/mcp/cancellation.md)

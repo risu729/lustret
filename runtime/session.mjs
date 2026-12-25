@@ -181,6 +181,7 @@ export function session({
   // Nothing is known about this browser any more, so the task ends with it.
   async function abandon(lost) {
     if (run === lost) run = null;
+    kept = null;
     lost.lease.abort();
     coordinator.end(read());
     // On failure the alarm tries again.
@@ -496,6 +497,7 @@ export function session({
       coordinator.end(scope);
       const closed = run;
       run = null;
+      kept = null;
       closed?.lease.abort();
       sql.exec("UPDATE session SET clean = NULL");
       await exclusive(stopGuest);
