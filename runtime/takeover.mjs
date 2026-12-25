@@ -68,16 +68,19 @@ export function takeover({ clock, expired, address }) {
   }
 
   // Show the screen until the takeover ends, also if Selkies does not last.
-  async function serve(browser, tries = deskLimit) {
+  async function serve(browser, starts = deskLimit) {
     if (result) return;
-    desk = await browser.desk();
-    if (!desk || tries === 0) expire("failed");
+    const screen = starts > 0 && (await browser.desk());
+    if (!screen) return expire("failed");
+    desk = screen;
     greet();
-    await Promise.race([over.promise, desk?.ended]);
-    // The agent must not go on while the owner's connection still works.
-    await desk?.end();
+    await Promise.race([over.promise, screen.ended]);
     desk = null;
-    await serve(browser, tries - 1);
+    // The page has to load the next screen again.
+    if (!result) greet();
+    // The agent must not go on while the owner's connection still works.
+    await screen.end();
+    await serve(browser, starts - 1);
   }
 
   return {
@@ -89,22 +92,25 @@ export function takeover({ clock, expired, address }) {
       if (other === connection) release("left");
     },
     finish,
+    // Returns whether the lost page opens again.
     open() {
-      if (!desk || !lost || result) return;
+      if (!desk || !lost || result) return false;
       lost = null;
       usedAt = clock();
       open();
+      return true;
     },
     // One request of the owner's page to Selkies. The public Worker has checked
     // the login, which ends at until.
     async desk(path, { upgrade, until }) {
       if (!desk || result) return missing();
-      if (!upgrade) return desk.ask(path);
-      const { status, webSocket } = await desk.ask(path, { Upgrade: "websocket" });
+      const { ask, closing } = desk;
+      if (!upgrade) return ask(path);
+      const { status, webSocket } = await ask(path, { Upgrade: "websocket" });
       if (!webSocket) return new Response(null, { status: status === 101 ? 502 : status });
       return joinDesk(webSocket, {
         until,
-        closing: desk.closing,
+        closing,
         heard(message) {
           if (result) return false;
           const input = inputOf(message);

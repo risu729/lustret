@@ -87,7 +87,7 @@ itself HeadlessChrome to every site. Pages see the time zone Asia/Tokyo and the
 languages `en-US,en,ja-JP,ja`. Nobody sees this window or answers in it. A flag
 denies permission prompts, as a headless Chrome does. The
 [policies](policies.json) switch off file dialogs, printing, the translation and
-the password manager, which also covers passkeys. Without the first two,
+the saving of passwords and passkeys. Without the first two,
 `print()` and a click on a file field never return. A request for a
 passkey or for sharing the screen still waits, in a headless Chrome too, until
 the tab goes elsewhere. The supervisor stops Xvfb before it confirms a close.

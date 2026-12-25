@@ -258,6 +258,7 @@ export function session({
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
     if (message !== undefined) {
       sql.exec("INSERT OR REPLACE INTO takeover VALUES (1, ?, ?, 0)", message, address);
+      owned.hadPage = true;
     }
     const idle = personNeeded ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
     const result = { text, truncated, screenshots };
@@ -344,7 +345,14 @@ export function session({
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
-        run = { lease: new AbortController(), tabs: new Map(), savingAt: null, closing: null };
+        run = {
+          lease: new AbortController(),
+          tabs: new Map(),
+          savingAt: null,
+          closing: null,
+          // Whether this browser has had the page in which the agent asked.
+          hadPage: false,
+        };
         sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
         if (scope.profile !== null)
@@ -572,8 +580,7 @@ export function session({
     return owner?.over() ? null : owner;
   }
   async function take(connection) {
-    // The browser in which the agent asked still has that tab.
-    const address = run ? null : asked().address;
+    const address = run?.hadPage ? null : asked().address;
     const owner = takeover({ clock, expired: endByOwner, address });
     pending = owner;
     try {
@@ -627,7 +634,7 @@ export function session({
           } else if (!owner?.holds(connection)) return;
           else if (text === '{"return":true}') owner.finish("returned");
           else if (text === '{"end":true}') endByOwner();
-          else if (text === '{"open":true}') owner.open();
+          else if (text === '{"open":true}') run.hadPage ||= owner.open();
         },
       };
     },

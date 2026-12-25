@@ -11,7 +11,8 @@ const reasons = {
   ended: "タスクを終えました。このページは閉じてかまいません。",
   closed: "AI がこのタスクを終えました。",
   late: "しばらく操作がなかったので終えました。",
-  failed: "画面を表示できませんでした。このページを読み込み直してください。",
+  failed:
+    "画面を表示できないので、操作を終えました。もう一度試すには、このページを読み込み直してください。",
   unneeded: "いま、このタスクに頼まれている操作はありません。",
   no_task: "このタスクは終わっているか、見つかりません。",
 };
@@ -46,13 +47,16 @@ function pause() {
   at("acting").inert = true;
   at("ending").close();
 }
-function leave(text, start) {
-  acting = false;
+function hide(text, start) {
   at("desk").removeAttribute("src");
   pause();
   show("acting", false);
   show("about", true);
   tell(text, start);
+}
+function leave(text, start) {
+  acting = false;
+  hide(text, start);
 }
 
 function offered({ message, running, refused, freeAt }) {
@@ -92,7 +96,7 @@ function change(message) {
     case "offered":
       return offered(message);
     case "starting":
-      return tell("ブラウザを準備しています。");
+      return hide("ブラウザを準備しています。");
     case "held":
       if (acting) return send({ start: true });
       return tell("このタスクは、あなたが操作している途中です。", "操作を続ける");

@@ -1363,12 +1363,28 @@ test("Selkies that ends by itself starts again, but not for ever", async (t) => 
     screen.got.length = 0;
     state.desk.exit();
     await screen.heard(inState("active"));
+    // The page loads the new screen.
+    assert.deepEqual(
+      screen.got.map(({ state: name }) => name),
+      ["starting", "active"],
+    );
     await crash(left - 1);
   };
   await crash(4);
   assert.equal(screen.acting(), true);
   state.desk.exit();
   assert.equal((await screen.heard(inState("over"))).reason, "failed");
+  assert.equal(state.names().filter((name) => name === "desk").length, 5);
+});
+
+test("an owner who has acted ends the task if Selkies fails", async (t) => {
+  const { state, screen } = await takeOver(t);
+  await screen.type("m,1,2,1,0");
+  state.faults.desk = () => null;
+  state.desk.exit();
+  assert.equal((await screen.heard(inState("over"))).reason, "failed");
+  await turn();
+  assert.deepEqual(await state.call("status"), { refused: "ended_by_owner" });
 });
 
 test("captures that never end give the browser up", async (t) => {
@@ -1531,11 +1547,18 @@ test("a stopped browser starts again for the owner", async (t) => {
   assert.equal(state.names().filter((name) => name === "start").length, 2);
   // The page that the agent saw has gone with the browser.
   assert.equal(screen.got.at(-1).address, "https://a.example/");
-  screen.ask({ open: true });
+  // Another takeover in the same browser has not seen that page either.
+  screen.left();
+  await state.until(state.at + 6 * minute);
+  await turn();
+  const again = visit(state);
+  again.ask({ start: true });
+  assert.equal((await again.heard(inState("active"))).address, "https://a.example/");
+  again.ask({ open: true });
   assert.deepEqual(state.log.at(-1), ["open", "https://a.example/"]);
-  screen.ask({ open: true });
-  screen.ask({ start: true });
-  assert.equal(screen.got.at(-1).address, null);
+  again.ask({ open: true });
+  again.ask({ start: true });
+  assert.equal(again.got.at(-1).address, null);
   assert.equal(state.names().filter((name) => name === "open").length, 1);
 });
 
