@@ -270,6 +270,20 @@ await until(() => owner.state.frame);
 await giveBack(owner);
 console.log("The owner left, came back and gave the browser back");
 
+// A page without a site, beside other empty tabs. The owner's page looks for
+// this title.
+const blank = await execute(
+  `await page.evaluate(() => { document.title = "Written"; }); await handoff("Look, please")`,
+);
+owner = await connect();
+await until(() => owner.state.list.tabs.some(({ title }) => title === "Written"));
+assert.equal(owner.state.address, null);
+assert.equal(owner.state.title, "Written");
+assert(owner.state.list.tabs.filter((one) => one.origin === "about:").length > 1);
+await giveBack(owner);
+assert.equal(blank.person, true);
+console.log("The title of the agent's tab was in the list");
+
 // The agent goes on in the same page, and a moving page keeps its limit.
 await execute(
   `await page.evaluate(() => { document.title = "Moving"; }); await handoff("Look, please")`,
@@ -316,6 +330,8 @@ await until(() => !container.running);
 owner = await connect();
 assert(!owner.state.list.tabs.some(({ title }) => title === "Shop"));
 assert.equal(owner.state.address, `${origin}/`);
+// Its tab is gone with the earlier browser.
+assert.equal(owner.state.title, null);
 owner.ask({ open: true });
 await until(() => owner.state.list.tabs.some(({ title }) => title === "Shop"));
 await giveBack(owner);

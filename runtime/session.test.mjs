@@ -1193,6 +1193,7 @@ const asking = () =>
     personNeeded: true,
     message: "Solve it",
     address: "https://a.example/",
+    title: "Pay",
     text: "Asked",
   });
 // The owner's screen. It keeps what it gets and why its connection closed.
@@ -1459,6 +1460,7 @@ test("a lost connection or view leaves the browser to the next connection", asyn
   assert.deepEqual(again.got.at(-1), {
     state: "active",
     address: "https://a.example/",
+    title: "Pay",
     typed: false,
   });
   const third = visit(state);

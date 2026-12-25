@@ -182,19 +182,26 @@ async function askedForPerson(client, earlier, ended) {
   const tabs = await readTabs(client).catch(() => []);
   const asking = tabs.find((tab) => requestOf(tab) && !earlier.has(requestOf(tab)));
   return asking
-    ? { message: String(asking.handoff.message), address: addressOf(asking.url) }
+    ? {
+        tab: asking.tab,
+        message: String(asking.handoff.message),
+        address: addressOf(asking.url),
+      }
     : askedForPerson(client, earlier, ended);
 }
-const askedOutcome = ({ message, address }) => ({
+const askedOutcome = ({ tab, message, address }, tabs) => ({
   failed: false,
   personNeeded: true,
   message: message.slice(0, messageLimit).toWellFormed(),
   address,
+  // What the owner's page looks for. browse's own numbers mean nothing there.
+  title: tabs.find(({ id }) => id === tab)?.title ?? null,
   text: `The script asked for a person and was stopped there: ${message}`
     .slice(0, textLimit)
     .toWellFormed(),
   truncated: false,
   screenshots: [],
+  tabs,
 });
 
 async function withClient({ container, lease }, action) {
@@ -241,7 +248,7 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     if (result && !("asked" in result)) return { ...render(result), tabs: await listTabs(client) };
     await client.cancel(running.id);
     const tabs = await idleTabs(client);
-    return result ? { ...askedOutcome(result.asked), tabs } : { stopped: true, tabs };
+    return result ? askedOutcome(result.asked, tabs) : { stopped: true, tabs };
   });
 }
 

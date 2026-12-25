@@ -173,7 +173,10 @@ open at that moment is dismissed, because its page would wait forever. A lost
 browser or a deployment ends the task, as during a script.
 
 The page shows the origin of the tab above its picture, and no picture while the
-tab changes, so that the owner never acts on another site than the one shown.
+tab changes, so that the owner never acts on another site than the one shown. It
+starts with the tab in which the agent asked. The browser names its tabs in
+another way than the agent's tools do, so the page looks for the origin and the
+title of that tab.
 After the owner has typed, it recommends ending the task instead of giving the
 browser back. The WebSocket needs the exact origin of the page, because a
 browser sends the login with a connection from any site. It ends with the login.
