@@ -46,6 +46,20 @@ export const watches = (message) =>
 // which requests it passes on.
 export const movesFiles = (path) => /^\/api\/(?:files|file-|upload)/u.test(path);
 
+// Selkies slows an upload down when its connection to the page answers late, so
+// that the picture keeps moving. Through a Worker those answers always vary, and
+// 64 MiB then took over three minutes. It leaves an upload alone that comes
+// through a proxy without a length. A broken one then ends like a complete one, so
+// this is only for a file whose size Selkies knows from a header.
+export function unhurried({ headers, body, ...sent }) {
+  if (!body || !("x-upload-total" in headers)) return { ...sent, headers, body };
+  return {
+    ...sent,
+    headers: { ...headers, via: "1.1 lustret" },
+    body: body.pipeThrough(new TransformStream()),
+  };
+}
+
 // Start Selkies in the container of a browser. Resolves to null if it does not
 // start, and fails if it might still run. ask passes on one request with a
 // password that only this side knows, and only with act can that page act.

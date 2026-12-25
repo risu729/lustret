@@ -86,11 +86,28 @@ test("a file of the owner passes with the headers of its upload alone", async ()
   const { response, asked } = await transfer("/api/upload", { ...sending, headers });
   const [{ query, init }] = asked;
   assert.equal(query, null);
-  assert.deepEqual([init.method, init.headers["x-upload-path"]], ["POST", "a%20b"]);
-  assert.deepEqual(Object.keys(init.headers).toSorted(), ["content-type", "x-upload-path"]);
+  const { "content-type": type, "x-upload-id": id, ...others } = init.headers;
+  assert.deepEqual([init.method, typeof type, typeof id], ["POST", "string", "string"]);
+  // It counts as the only part, so that a broken upload never looks complete.
+  assert.deepEqual(others, {
+    "x-upload-path": "a%20b",
+    "x-upload-offset": "0",
+    "x-upload-total": "1",
+    "x-upload-final": "1",
+  });
   assert.equal(await new Response(init.body).text(), "x");
   assert.deepEqual(await response.json(), { status: "ok" });
   assert.equal(response.headers.get("set-cookie"), null);
+});
+
+test("a part of a file and an answer keep their own headers", async () => {
+  const part = { "x-upload-id": "a", "x-upload-offset": "5", "x-upload-total": "6" };
+  const headers = { ...sending.headers, ...part };
+  const { asked } = await transfer("/api/upload", { ...sending, headers });
+  const { "content-type": _, ...kept } = asked[0].init.headers;
+  assert.deepEqual(kept, part);
+  const answer = await transfer(`${dialog}/answer`, sending);
+  assert.deepEqual(Object.keys(answer.asked[0].init.headers), ["content-type"]);
 });
 
 test("a file from the guest can only be saved", async () => {
