@@ -124,6 +124,35 @@ test("the numbers that browse prints for several tabs are left out", async () =>
   assert.equal((await fixture.run({ script: "1", tab: 7 })).text, "tab: 7\n\ndone");
 });
 
+// What the agent reads of a script that ended on another page.
+const pageLine = async (moved) => {
+  const fixture = setup(browse(() => ({ content: [text(`tab: 7\n\ndone\n\nPage: ${moved}`)] })));
+  const reply = await fixture.run({ script: "1", tab: 7 });
+  return reply.text.replace("done\n\nPage: ", "");
+};
+
+test("the line that says where the page went has no queries", async () => {
+  const [shop, more] = ["https://shop.example/a", "\n… [truncated 80 characters]"];
+  assert.equal(
+    await pageLine(
+      `moved from ${shop}?key=1 to ${shop}/b?c=1;d#e; 2 navigations\n\nConsole:\n${shop}?f`,
+    ),
+    `moved from ${shop} to ${shop}/b; 2 navigations\n\nConsole:\n${shop}?f`,
+  );
+  assert.equal(
+    await pageLine(`moved from ${shop}?k${more} to ${shop}#k${more}`),
+    `moved from ${shop} to ${shop}`,
+  );
+  assert.equal(
+    await pageLine(`moved from data:text/html,<p>hello world</p> to ${shop}?key=1; 1 navigation`),
+    `moved from data:text/html,<p>hello world</p> to ${shop}; 1 navigation`,
+  );
+  // A long address without a query stays as it is.
+  const long = `moved from nowhere to ${shop}${more}; 1 navigation`;
+  assert.equal(await pageLine(long), long);
+  assert.equal(await pageLine("1 navigation"), "1 navigation");
+});
+
 test("long text and extra images are cut and say so", async () => {
   const long = setup(browse(() => ({ content: [text("a".repeat(200_000))] })));
   const cut = await long.run({ script: "1", tab: 7 });
