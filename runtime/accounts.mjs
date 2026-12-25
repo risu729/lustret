@@ -42,10 +42,15 @@ export function namedAccounts(sql) {
       if (waiting.size > tabs) waiting.delete(waiting.keys().next().value);
       return {};
     },
-    // Null also while Pateat has not seen the newest names yet.
+    // Null also if the agent has named accounts since then that answer it. Pateat
+    // speaks again only when the page does, so keep every other notice.
     signIn(id) {
       const found = waiting.get(id);
-      return found?.named === stored() ? found.notice : null;
+      const now = stored();
+      if (!found || found.named === now) return found?.notice ?? null;
+      const { state, accounts: offered } = found.notice;
+      const answered = state === "unknown_account" || offered.some((item) => now.includes(item.id));
+      return answered ? null : found.notice;
     },
   };
 }

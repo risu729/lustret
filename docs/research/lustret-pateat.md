@@ -254,8 +254,10 @@ page.
 - `accounts` is a list of up to 20 items. It replaces the earlier one in the
   same turn as the operation is admitted, so a refused or repeated call changes
   nothing. It is kept for the whole task, also while no browser runs.
-- A notice carries the list that Pateat knew. The reply shows it only while the
-  task still has that list, so an answered question disappears at once.
+- A notice carries the list that Pateat knew. If the list has changed since
+  then, the reply hides `unknown_account`, and `choose_account` if it offers an
+  item that is now named. An answered question so disappears at once. Notices of
+  other tabs stay, because Pateat repeats one only when its page changes.
 - Notices belong to one browser. They name a tab by Chrome's number, which the
   [test of the built image](../../runtime/built.mjs) compares with the number
   from `browse`.
@@ -266,8 +268,12 @@ page.
   at all stops every new sign-in with `unknown_account` until it is corrected.
 
 Pateat decides after the page has loaded, so the reply to the first `execute`
-can come too early. `status` shows the notice then. The pinned Pateat 0.1.0 does
-not ask these questions yet, and the deployed Lustret does not load Pateat.
+can come too early. `status` shows the notice then. Pateat does not report every
+stop: a passkey request without a login, for example, ends without a notice.
+Both Workers need this change before the deployment loads a Pateat that asks
+these questions, because the public one refuses replies with unknown properties.
+The pinned Pateat 0.1.0 does not ask these questions yet, and the deployed
+Lustret does not load Pateat.
 
 ## Automatic delivery without a cross-repository writer
 

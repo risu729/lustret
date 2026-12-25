@@ -355,10 +355,23 @@ test("the agent learns why a sign-in waits and names an account", async (t) => {
   tell({ op: "notice", tab: 8, notice: null });
   assert.equal((await shown())[1], null);
 
+  // A change for one tab leaves what another one still waits for.
+  const other = { accounts: [{ id: crypto.randomUUID(), name: "Other", username: null }] };
+  tell(notice(8, [job, home], other));
+  const again = await state.execute(two.next, { accounts: [job] });
+  assert.deepEqual(await shown(), [
+    { ...choice, state: "paused", accounts: [] },
+    { ...choice, ...other },
+  ]);
+  tell(notice(8, [job], { ...other, state: "unknown_account" }));
+  assert.equal((await shown())[1].state, "unknown_account");
+  const back = await state.execute(again.next, { accounts: [job, home] });
+  assert.equal((await shown())[1], null);
+
   // Names stay for the task. A new browser uses the same numbers for other tabs.
   tell(notice(8, [job, home]));
   await state.until(state.at + 4 * minute);
-  const three = await state.execute(two.next);
+  const three = await state.execute(back.next);
   assert.deepEqual(await shown(), [null, null]);
   assert.equal(accounts().length, 2);
   await state.execute(three.next, { accounts: [] });

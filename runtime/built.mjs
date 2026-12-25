@@ -91,7 +91,8 @@ const network = {
 const choice = "50000000-0000-4000-8000-000000000005";
 // A small extension in place of managed Pateat, with the manifest that a release
 // must have. It asks for the vault and its service as Pateat does and shows nothing.
-// In a tab with the title "Choose" it reports a sign-in that waits.
+// It reports a sign-in that waits in every tab that changes. Like Pateat it may not
+// see the title of a blank page.
 function synthetic() {
   const background = `const ask = async (body) => {
   const reply = await fetch("http://pateat.invalid/vault", {
@@ -104,8 +105,7 @@ const write = () => fetch("http://pateat.invalid/v1/settings?synthetic", {
   headers: { "Content-Type": "application/json", "Pateat-Method": "PUT", Authorization: "Bearer x" },
 });
 ask({ op: "session" }).then((account) => ask({ op: "scan", previous: null, account })).then(write);
-chrome.tabs.onUpdated.addListener(async (tab, { title }) => {
-  if (title !== "Choose") return;
+chrome.tabs.onUpdated.addListener(async (tab) => {
   const { accounts: named } = await ask({ op: "accounts" });
   const accounts = [{ id: "${choice}", name: "Synthetic", username: named[0] ?? null }];
   const notice = { site: "login.example", state: "choose_account", accounts };
@@ -387,18 +387,19 @@ return JSON.stringify([own, pages]);`,
   assert.deepEqual(web, [false, false, false, false]);
   // The number that the extension has for a tab is the one of the script's side.
   async function choose(args) {
-    let { tabs, next } = await use("execute", {
+    const { tabs, next } = await use("execute", {
       task,
-      script: `await page.evaluate(() => { document.title = ""; });
-await page.evaluate(() => { document.title = "Choose"; });`,
+      script: `await page.evaluate((title) => { document.title = title; }, "${args.operation}");`,
       ...args,
     });
-    for (let left = 50; !tabs.some(({ signIn }) => signIn) && left > 0; left -= 1) {
+    const { tab } = tabs.find(({ title }) => title === args.operation);
+    let signIn;
+    // The time limit of the test ends this.
+    while (!signIn) {
       // oxlint-disable-next-line no-await-in-loop -- Ask again until it is there.
-      ({ tabs, next } = await use("status", { task }));
+      const { tabs: now } = await use("status", { task });
+      ({ signIn } = now.find((open) => open.tab === tab));
     }
-    const [{ tab, signIn }, ...others] = tabs.filter((open) => open.title === "Choose");
-    assert.deepEqual(others, []);
     return { tab, next, username: signIn.accounts[0].username };
   }
   const { tab, ...first } = await choose({ operation: ran.next, tab: ran.tabs.at(-1).tab });
