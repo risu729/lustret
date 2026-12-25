@@ -12,6 +12,8 @@ const limits = {
   image: 4 * 1024 * 1024,
   images: 4,
   list: 100,
+  // Vault items: how many one task can name, and how many one tab can show.
+  accounts: 20,
   // Cloudflare takes no larger request body on the plans that need no contract.
   upload: 100 * 1000 * 1000,
 };
@@ -25,6 +27,7 @@ const list = (schema, max = limits.list) => v.pipe(v.array(schema), v.maxLength(
 // A name the agent can repeat exactly. It is no path, host or permission.
 const profile = v.pipe(v.string(), v.regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/));
 const tab = bounded(64);
+export const accounts = list(uuid, limits.accounts);
 // A bare host name. The runtime finds the registrable domain.
 const site = v.pipe(v.string(), v.maxLength(253), v.regex(/^[^\s/:@?#\\]+$/));
 // oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
@@ -39,6 +42,7 @@ export const inputs = {
     script: bounded(limits.script),
     tab: v.optional(tab),
     repeats: v.optional(uuid),
+    accounts: v.optional(accounts),
     keepOpenMinutes: v.optional(v.pipe(count(30), v.minValue(3))),
   }),
   status: v.strictObject({ task: uuid, operation: v.optional(uuid) }),
@@ -58,12 +62,26 @@ export const inputs = {
 const time = v.pipe(v.string(), v.isoTimestamp());
 const link = v.pipe(v.string(), v.maxLength(4096), v.regex(/^https:\/\//));
 const file = v.strictObject({ file: uuid, name: fileName, bytes: count() });
-// A page chooses its title. A long one must not hide the rest of the reply.
-const title = v.pipe(
-  v.string(),
-  v.transform((value) => value.slice(0, 256).toWellFormed()),
-);
-const page = v.strictObject({ tab, title });
+// A page chooses its title, and the owner the names in the vault. A long one must
+// not hide the rest of the reply.
+const shortened = (max) =>
+  v.pipe(
+    v.string(),
+    v.transform((value) => value.slice(0, max).toWellFormed()),
+  );
+// Why the sign-in of a tab waits, in Pateat's words. The names come from the
+// owner's vault, never from the page.
+export const signIn = v.strictObject({
+  site: bounded(253),
+  state: v.picklist(["choose_account", "unknown_account", "rejected", "stopped", "paused"]),
+  accounts: list(
+    v.strictObject({ id: uuid, name: shortened(128), username: v.nullable(shortened(128)) }),
+    limits.accounts,
+  ),
+  // How many more items match.
+  more: v.optional(count()),
+});
+const page = v.strictObject({ tab, title: shortened(256), signIn: v.optional(signIn) });
 // Once an operation is admitted, every reply about it is a receipt.
 const receipt = {
   operation: v.nullable(

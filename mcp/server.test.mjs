@@ -65,16 +65,25 @@ const ended = (phase, failed, personNeeded = failed && false) => ({
   operation: { id: operation, phase, failed, personNeeded },
 });
 const image = { mimeType: "image/png", data: "iVBORw0KGgo=" };
+const signIn = {
+  site: "login.example",
+  state: "choose_account",
+  accounts: [{ id: file, name: "Work", username: null }],
+  more: 1,
+};
 const ran = {
   ...receipt,
-  tabs: [{ tab: "t1", title: "Orders" }],
+  tabs: [
+    { tab: "t1", title: "Orders" },
+    { tab: "t2", title: "Sign in", signIn },
+  ],
   files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
   result: { text: "Order 42", truncated: false, screenshots: [image] },
 };
 const examples = {
   open_session: [{ profile: "shopping" }, { task, next }],
   list_profiles: [{}, { profiles: [{ name: "shopping", lastUsed: at, busy: false }] }],
-  execute: [{ task, operation, script: "return await snapshot()" }, ran],
+  execute: [{ task, operation, script: "return await snapshot()", accounts: [file] }, ran],
   status: [{ task }, { ...receipt, browser: "running", tabs: [], files: [] }],
   cancel: [{ task, operation }, receipt],
   close_session: [{ task }, { closed: true }],

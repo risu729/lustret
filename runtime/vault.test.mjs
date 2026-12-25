@@ -4,6 +4,7 @@ import { answerVault, vaultLaunches } from "./vault.mjs";
 
 const account = { userId: "user", keyGeneration: "generation", region: "eu" };
 const scan = { op: "scan", previous: null };
+const silent = () => assert.fail("nobody asked about accounts");
 
 function vault(changes = {}) {
   const calls = [];
@@ -24,8 +25,9 @@ function vault(changes = {}) {
 
 test("only the current launch gets an answer, for the account of its start", async () => {
   const owner = vault();
-  const launches = vaultLaunches(owner);
+  const launches = vaultLaunches(owner, silent);
   assert.equal(await launches.ask(undefined, scan), null);
+  assert.equal(await launches.ask(undefined, { op: "accounts" }), null);
   assert.equal(launches.current(undefined), false);
   const first = await launches.open();
   assert.deepEqual(await launches.ask(first, { op: "session" }), {
@@ -52,7 +54,10 @@ test("only the current launch gets an answer, for the account of its start", asy
 test("Pateat learns the cloud region or the Vaultwarden server of the account", async () => {
   const pinned = { userId: "user", keyGeneration: "generation" };
   const check = async (place) => {
-    const launches = vaultLaunches(vault({ session: async () => ({ ...pinned, ...place }) }));
+    const launches = vaultLaunches(
+      vault({ session: async () => ({ ...pinned, ...place }) }),
+      silent,
+    );
     const id = await launches.open();
     const body = JSON.stringify({ op: "session" });
     const response = await answerVault(
@@ -73,6 +78,7 @@ test("an answer that arrives after the browser's end is dropped", async () => {
   const held = Promise.withResolvers();
   const launches = vaultLaunches(
     vault({ request: () => held.promise, end: () => Promise.reject(new Error("synthetic")) }),
+    silent,
   );
   const late = launches.ask(await launches.open(), scan);
   launches.close();
@@ -80,10 +86,28 @@ test("an answer that arrives after the browser's end is dropped", async () => {
   assert.equal(await late, null);
 });
 
+test("questions about the account never reach the vault", async () => {
+  // Also without a usable vault.
+  for (const session of [async () => account, async () => null]) {
+    const owner = vault({ session });
+    const launches = vaultLaunches(owner, ({ op }) => ({ op }));
+    // oxlint-disable-next-line no-await-in-loop -- One launch after the other is simpler to read.
+    const first = await launches.open();
+    const questions = [{ op: "accounts" }, { op: "notice" }];
+    // oxlint-disable-next-line no-await-in-loop -- As above.
+    const replies = await Promise.all(questions.map((body) => launches.ask(first, body)));
+    assert.deepEqual(replies, questions);
+    launches.close();
+    // oxlint-disable-next-line no-await-in-loop -- As above.
+    assert.equal(await launches.ask(first, questions[0]), null);
+    assert.deepEqual(owner.calls, [["end", first]]);
+  }
+});
+
 test("a scan that opens after the browser's end is closed as well", async () => {
   const held = Promise.withResolvers();
   const owner = vault({ request: () => held.promise });
-  const launches = vaultLaunches(owner);
+  const launches = vaultLaunches(owner, silent);
   const launch = await launches.open();
   const late = launches.ask(launch, scan);
   launches.close();
@@ -103,7 +127,7 @@ test("a launch without a usable vault starts and gets no answer", async () => {
     undefined,
   ];
   const answers = unusable.map(async (owner) => {
-    const launches = vaultLaunches(owner, 10);
+    const launches = vaultLaunches(owner, silent, 10);
     const launch = await launches.open();
     // Settings and recipes work without the vault.
     assert(launches.current(launch));

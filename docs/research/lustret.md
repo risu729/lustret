@@ -118,8 +118,8 @@ separately.
 | --- | --- |
 | `open_session` | Accept an optional profile name. Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
 | `list_profiles` | Return the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
-| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Return bounded results, tab handles, screenshots, artifacts and the next operation ID. |
-| `status` | Recover progress, unknown outcomes, open tabs, files and the next usable ID without extending the lease or starting a guest. |
+| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
+| `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
 | `close_session` | Close the task. Explicit close ends access to an unnamed profile. |
 | `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |

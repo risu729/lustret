@@ -88,8 +88,11 @@ const network = {
   },
 };
 
+const choice = "50000000-0000-4000-8000-000000000005";
 // A small extension in place of managed Pateat, with the manifest that a release
 // must have. It asks for the vault and its service as Pateat does and shows nothing.
+// It reports a sign-in that waits in every tab that changes. Like Pateat it may not
+// see the title of a blank page.
 function synthetic() {
   const background = `const ask = async (body) => {
   const reply = await fetch("http://pateat.invalid/vault", {
@@ -101,7 +104,13 @@ const write = () => fetch("http://pateat.invalid/v1/settings?synthetic", {
   method: "POST", body: "{}", credentials: "omit", redirect: "error",
   headers: { "Content-Type": "application/json", "Pateat-Method": "PUT", Authorization: "Bearer x" },
 });
-ask({ op: "session" }).then((account) => ask({ op: "scan", previous: null, account })).then(write);`;
+ask({ op: "session" }).then((account) => ask({ op: "scan", previous: null, account })).then(write);
+chrome.tabs.onUpdated.addListener(async (tab) => {
+  const { accounts: named } = await ask({ op: "accounts" });
+  const accounts = [{ id: "${choice}", name: "Synthetic", username: named[0] ?? null }];
+  const notice = { site: "login.example", state: "choose_account", accounts };
+  await ask({ op: "notice", tab, named, notice });
+});`;
   const crx = pack(build({}, { background }));
   return { crx, receipt: verifyManaged(release(crx, Buffer.from("synthetic"))) };
 }
@@ -355,7 +364,7 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
 test("only the managed extension reaches the vault and its service", limit, async (t) => {
   const { use, asked } = await connected(t, { pateat: true });
   const { task, next: operation } = await use("open_session", {});
-  const { result } = await use("execute", {
+  const ran = await use("execute", {
     task,
     operation,
     // Neither the script itself nor a page can ask in the extension's name.
@@ -373,9 +382,30 @@ const pages = await page.evaluate((all) => Promise.all(all.map(
   [[url, init], [service, get], [service, { headers: get.headers }], [service, {}]]);
 return JSON.stringify([own, pages]);`,
   });
-  const [own, web] = JSON.parse(result.text);
+  const [own, web] = JSON.parse(ran.result.text);
   assert.match(own, /^fetch is not available in execute/u);
   assert.deepEqual(web, [false, false, false, false]);
+  // The number that the extension has for a tab is the one of the script's side.
+  async function choose(args) {
+    const { tabs, next } = await use("execute", {
+      task,
+      script: `await page.evaluate((title) => { document.title = title; }, "${args.operation}");`,
+      ...args,
+    });
+    const { tab } = tabs.find(({ title }) => title === args.operation);
+    let signIn;
+    // The time limit of the test ends this.
+    while (!signIn) {
+      // oxlint-disable-next-line no-await-in-loop -- Ask again until it is there.
+      const { tabs: now } = await use("status", { task });
+      ({ signIn } = now.find((open) => open.tab === tab));
+    }
+    return { tab, next, username: signIn.accounts[0].username };
+  }
+  const { tab, ...first } = await choose({ operation: ran.next, tab: ran.tabs.at(-1).tab });
+  assert.equal(first.username, null);
+  const second = await choose({ operation: first.next, tab, accounts: [choice] });
+  assert.equal(second.username, choice);
   await use("close_session", { task });
   const calls = await asked();
   const [[session, body], written, end] = calls;
