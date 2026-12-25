@@ -52,6 +52,7 @@ type screen struct {
 	// What the page finds under a click, and whether a frame of another site is there.
 	offer  string
 	framed bool
+	open   bool
 }
 
 func (s *screen) event(session, method, params string) {
@@ -109,6 +110,10 @@ func (s *screen) serve() {
 			result = `{"object":{"objectId":"o"}}`
 		case "Runtime.callFunctionOn":
 			result = `{"result":{"value":null}}`
+			if strings.Contains(string(got.Params), ":open") {
+				result = fmt.Sprintf(`{"result":{"value":%t}}`, s.open)
+				break
+			}
 			if s.offer != "" && !strings.Contains(string(got.Params), `"arguments"`) {
 				result = `{"result":{"value":` + s.offer + `}}`
 			}

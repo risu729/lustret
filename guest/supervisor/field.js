@@ -14,7 +14,8 @@ globalThis.offer = (element) => {
   if (element.localName === "input") {
     if (element.readOnly || !/^(?:color|date|datetime-local|month|time|week)$/u.test(type))
       return null;
-    return { popup, type, value, min, max, step, options: [] };
+    const limits = { min: short(min), max: short(max), step: short(step) };
+    return { popup, type, value, ...limits, options: [] };
   }
   // The page itself shows these lists.
   if (
@@ -37,7 +38,7 @@ globalThis.offer = (element) => {
         hidden: getComputedStyle(option).display === "none",
       }))
       .filter(({ hidden }) => !hidden)
-      .slice(0, 1000),
+      .slice(0, 5000),
   };
 };
 

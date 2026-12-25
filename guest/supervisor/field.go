@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+	"strings"
 )
 
 //go:embed field.js
@@ -11,6 +12,8 @@ var fieldScript string
 // field is a list or a picker of the page. Chrome draws these in windows of
 // their own, which no frame contains. An empty type means that it is gone.
 type field struct {
+	// Which click it belongs to.
+	Turn    int      `json:"turn"`
 	Type    string   `json:"type"`
 	Value   string   `json:"value"`
 	Min     string   `json:"min"`
@@ -77,7 +80,7 @@ func (v *viewer) find(session string, x, y float64) bool {
 			}
 			node := params{"backendNodeId": place.BackendNodeID}
 			return v.about(session, "DOM.describeNode", node, &found, func() bool {
-				switch found.Node.NodeName {
+				switch strings.ToUpper(found.Node.NodeName) {
 				case "IFRAME":
 					return v.descend(session, node, found.Node.FrameID, x, y)
 				case "SELECT", "INPUT":
@@ -149,6 +152,7 @@ func (v *viewer) read(session string, node params, frame string) bool {
 			return v.about(session, "Runtime.callFunctionOn", call, &reply, func() bool {
 				if got := reply.Result.Value; got != nil {
 					v.found.object, v.found.owner, v.found.popup = element.Object.ObjectID, session, got.Popup
+					got.Turn = v.found.turn
 					v.send(news{Field: &got.field})
 				}
 				return true
@@ -157,35 +161,43 @@ func (v *viewer) read(session string, node params, frame string) bool {
 	})
 }
 
-// shut closes the popup. Without one the key could reach the site.
-func (v *viewer) shut(then func() bool) bool {
-	if !v.found.popup {
-		return then == nil || then()
-	}
+// escape closes a popup, which takes the key. The site would get the release of
+// the key, so there is none.
+func (v *viewer) escape(then func() bool) bool {
 	v.found.popup = false
-	return v.press(key{Name: "Escape"}, then)
+	event := params{"key": "Escape", "code": "Escape", "windowsVirtualKeyCode": keys["Escape"], "type": "rawKeyDown"}
+	return v.input("Input.dispatchKeyEvent", event, then)
 }
 
-// pick sets the field to a value that the owner chose, or leaves it.
-func (v *viewer) pick(value *string) bool {
-	if v.found.object == "" {
+// pick sets the field of a turn to a value that the owner chose, or leaves it.
+func (v *viewer) pick(turn int, value *string) bool {
+	owner, object := v.found.owner, v.found.object
+	if object == "" || v.found.turn != turn {
 		return true
 	}
-	turn, owner, object := v.found.turn, v.found.owner, v.found.object
-	// Keys and scripts reach a page on different ways, so wait for the popup.
-	return v.shut(func() bool {
+	leave := func(json.RawMessage) bool { return v.found.turn != turn || v.forsake() }
+	choose := func() bool {
 		if v.found.turn != turn {
 			return true
 		}
 		if value == nil {
 			return v.forsake()
 		}
-		call := params{
+		return v.tell(owner, "Runtime.callFunctionOn", params{
 			"objectId": object, "arguments": []params{{"value": *value}},
 			"functionDeclaration": "function (value) { choose(this, value); }",
+		}, leave)
+	}
+	// The site can have closed the popup. It must not get the key then.
+	open := params{
+		"objectId": object, "returnByValue": true,
+		"functionDeclaration": "function () { return this.matches(':open'); }",
+	}
+	return v.tell(owner, "Runtime.callFunctionOn", open, func(result json.RawMessage) bool {
+		var popup struct{ Result struct{ Value bool } }
+		if v.found.turn != turn || json.Unmarshal(result, &popup) != nil || !popup.Result.Value {
+			return choose()
 		}
-		return v.tell(owner, "Runtime.callFunctionOn", call, func(json.RawMessage) bool {
-			return v.found.turn != turn || v.forsake()
-		})
+		return v.escape(choose)
 	})
 }

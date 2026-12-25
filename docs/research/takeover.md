@@ -178,8 +178,10 @@ at that point, also in frames of other sites. The page then shows the options or
 an input of the same kind. The choice runs as a script in a world of its own, so
 the site gets the usual events, but they are not trusted. Nothing is shown for a
 list that opens in another way, by a key or a button of the site. Arrow keys
-still work there. File choosers and the suggestions of a `datalist` are not
-shown. Of the shortcuts with Ctrl only A and Z reach the site.
+still work there. The same is true for a frame of another site that is scaled or
+rotated. At most 5,000 options are shown. File choosers and the suggestions of a
+`datalist` are not shown. Of the shortcuts with Ctrl only A and Z reach the
+site.
 
 ## Open questions for the owner
 

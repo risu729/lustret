@@ -182,18 +182,19 @@ async function fields(where, script, x, y) {
       ["Three", "More", false],
     ],
   );
-  owner.ask({ pick: { value: "2" } });
+  const choose = (pick) => owner.ask({ pick: { ...pick, turn: owner.state.field.turn } });
+  choose({ value: "2" });
   await until(() => owner.state.field.type === "" && seen.length === 1);
   assert.equal(seen[0], "size=Three");
   owner.click(x + 15, y + 95);
   await until(() => owner.state.field.type === "date");
-  owner.ask({ pick: {} });
+  choose({});
   await until(() => owner.state.field.type === "");
   for (const name of "12252026") owner.ask({ key: { name } });
   await until(() => seen.includes("day=2026-12-25"));
   owner.click(x + 190, y + 95);
   await until(() => owner.state.field.type === "date");
-  owner.ask({ pick: { value: "2027-01-02" } });
+  choose({ value: "2027-01-02" });
   await until(() => seen.includes("day=2027-01-02"));
   for (const count of [1, 2])
     for (const type of ["down", "up"]) owner.ask({ mouse: { type, x: x + 20, y: y + 125, count } });

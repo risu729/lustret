@@ -43,6 +43,8 @@ let asked = 0;
 let address = null;
 // The owner asked for the page at address. Change to it once it is there.
 let opening = false;
+// The list or the picker of the site that the dialog shows.
+let field = 0;
 // What the pointer does. A finger clicks, or scrolls if it moves.
 let pressed = false;
 let finger = null;
@@ -199,9 +201,10 @@ function question({ type, message, default: value }) {
 }
 
 // A list or a picker of the site. The browser shows those outside its picture.
-function choose({ type, value, min, max, step, options }) {
+function choose({ turn, type, value, min, max, step, options }) {
   const dialog = at("field");
   if (type === "") return dialog.close();
+  field = turn;
   const input = at("value");
   const listed = type === "select";
   let group = "";
@@ -228,7 +231,7 @@ function choose({ type, value, min, max, step, options }) {
 }
 function pick(value) {
   typed ||= value !== null;
-  send({ pick: { value } });
+  send({ pick: { turn: field, value } });
   at("field").close();
 }
 
@@ -296,7 +299,12 @@ at("accept").addEventListener("click", () => reply(true));
 at("dismiss").addEventListener("click", () => reply(false));
 at("asking").addEventListener("cancel", () => reply(false));
 
-at("pick").addEventListener("click", () => pick(at("value").value));
+at("pick").addEventListener("click", () => {
+  const input = at("value");
+  // A date that is only half there has no value.
+  if (input.validity.badInput) return input.reportValidity();
+  pick(input.value);
+});
 at("skip").addEventListener("click", () => pick(null));
 at("field").addEventListener("cancel", () => pick(null));
 
@@ -419,7 +427,7 @@ keys.addEventListener("keydown", (event) => {
   // Safari reports the key that ended a composition after it, with code 229.
   if (event.isComposing || event.keyCode === 229) return;
   const name = event.key.toLowerCase();
-  if ((event.ctrlKey || event.metaKey) && ["a", "z"].includes(name)) {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && ["a", "z"].includes(name)) {
     event.preventDefault();
     return act({ key: { name, ctrl: true } });
   }

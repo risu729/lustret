@@ -59,8 +59,9 @@ type wish struct {
 		Accept bool   `json:"accept"`
 		Text   string `json:"text"`
 	} `json:"dialog"`
-	// The value for the field that the page shows, or none.
+	// The value for the field of that turn, or none.
 	Pick *struct {
+		Turn  int     `json:"turn"`
 		Value *string `json:"value"`
 	} `json:"pick"`
 }
@@ -230,7 +231,7 @@ func (v *viewer) leave() bool {
 	if v.pressed && !v.point(mouse{Type: "up", X: -1, Y: -1}) {
 		return false
 	}
-	if !v.shut(nil) || !v.forsake() {
+	if v.found.popup && !v.escape(nil) || !v.forsake() {
 		return false
 	}
 	session := v.b.session
@@ -424,11 +425,11 @@ func (v *viewer) grant(w wish) bool {
 		end := len(utf16.Encode([]rune(*w.Compose)))
 		return v.page("Input.imeSetComposition", params{"text": *w.Compose, "selectionStart": end, "selectionEnd": end})
 	case w.Key != nil:
-		return v.press(*w.Key, nil)
+		return v.press(*w.Key)
 	case w.Mouse != nil && mouseTypes[w.Mouse.Type] != "":
 		return v.point(*w.Mouse)
 	case w.Pick != nil:
-		return v.pick(w.Pick.Value)
+		return v.pick(w.Pick.Turn, w.Pick.Value)
 	case w.Wheel != nil:
 		return v.page("Input.dispatchMouseEvent", params{
 			"type": "mouseWheel", "x": w.Wheel.X, "y": w.Wheel.Y, "deltaX": w.Wheel.DX, "deltaY": w.Wheel.DY,
@@ -465,7 +466,7 @@ func (v *viewer) back() bool {
 
 // press acts like a real key. A date field, a checkbox and some sites ignore text
 // that comes without one.
-func (v *viewer) press(k key, then func() bool) bool {
+func (v *viewer) press(k key) bool {
 	event := params{"key": k.Name, "code": k.Name, "windowsVirtualKeyCode": keys[k.Name], "type": "rawKeyDown"}
 	modifiers := 0
 	if k.Shift {
@@ -508,7 +509,7 @@ func (v *viewer) press(k key, then func() bool) bool {
 	}
 	delete(event, "text")
 	event["type"] = "keyUp"
-	return v.input("Input.dispatchKeyEvent", event, then)
+	return v.page("Input.dispatchKeyEvent", event)
 }
 
 func (v *viewer) point(m mouse) bool {
@@ -649,7 +650,7 @@ func (b *browser) hearing(heard chan<- answer, final <-chan int, done <-chan str
 	defer close(heard)
 	last := 0
 	for {
-		a, ok := b.receive()
+		a, ok := b.receive(true)
 		if !ok {
 			return
 		}
