@@ -221,17 +221,16 @@ test("a script that asks for a person ends there", async () => {
   ]);
 });
 
+const at = (id, second, busy = true) => ({
+  ...tab(id, busy),
+  lastUsed: `2026-12-25T00:00:0${second}.000Z`,
+});
 test("the owner sees the tab that the script uses", async () => {
-  const at = (id, second, busy = true) => ({
-    ...tab(id, busy),
-    lastUsed: `2026-12-25T00:00:0${second}.000Z`,
-  });
   // A script works in 7, opens 8, goes back to 7 and opens 9. The owner's own
   // tab 5 was used later than all, and an earlier script still records tab 6.
   const others = [at(5, 9, false), at(6, 8)];
   const both = [at(7, 4), at(8, 3)];
-  const used = [[], [at(7, 1), at(8, 2)], both, [...both, at(9, 5)]];
-  const lists = used.map((tabs) => [...others, ...tabs]);
+  const lists = [[], [at(7, 1), at(8, 2)], both, [...both, at(9, 5)]];
   const shown = [];
   let last;
   const fixture = setup((name, args) => {
@@ -239,7 +238,7 @@ test("the owner sees the tab that the script uses", async () => {
       shown.push(args.tab);
       return { content: [] };
     }
-    if (name === "tabs") last = lists.shift() ?? last;
+    if (name === "tabs") last = lists.length > 0 ? others.concat(lists.shift()) : last;
     if (name === "tabs" && lists.length === 0) setTimeout(() => fixture.stop.abort(), 20);
     if (fixture.stop.signal.aborted) last = [others[0]];
     return name === "tabs" ? { content: [], structuredContent: { tabs: last } } : undefined;
