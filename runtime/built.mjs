@@ -420,14 +420,17 @@ test("the owner sees and uses the screen of Chrome in the image", limit, async (
 await handoff("Type something");`;
   const asked = await use("execute", { task, operation, script }, true);
   const path = new URL(asked.takeover).pathname;
-  const connect = async (rest) => {
+  const connect = async (rest, first = null) => {
     const { origin } = new URL(asked.takeover);
     const { webSocket } = await visit(path + rest, { upgrade: "websocket", origin });
     webSocket.binaryType = "arraybuffer";
+    const message = first && heard(webSocket, first);
     webSocket.accept();
+    await message;
     return webSocket;
   };
-  const page = await connect("/live");
+  // Selkies starts beside the browser and takes longer than the script.
+  const page = await connect("/live", (text) => JSON.parse(text).screen !== null);
   const state = (fits) => heard(page, (text) => fits(JSON.parse(text)));
   // The files in the image are the recorded ones.
   const { files } = JSON.parse(
