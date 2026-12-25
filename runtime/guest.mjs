@@ -145,6 +145,20 @@ export function openMountKill(container, signal) {
   return container.exec(["/usr/bin/pkill", "-KILL", "-x", "tigrisfs"], { ...quiet, signal });
 }
 
+// Ends with 1 if the directory has no mount. The mount itself is not asked.
+export function openFind(container, name, signal) {
+  signal.throwIfAborted();
+  const argv = ["/usr/bin/grep", "-qF", ` /files/${name} `, "/proc/self/mounts"];
+  return container.exec(argv, { ...quiet, signal });
+}
+
+// Look for a name that no mount has. It ends as soon as the mount answers.
+export function openLook(container, name, signal) {
+  signal.throwIfAborted();
+  const path = `/files/${name}/.${crypto.randomUUID()}`;
+  return container.exec(["/usr/bin/stat", path], { ...quiet, signal });
+}
+
 export function openReport(container, signal) {
   signal.throwIfAborted();
   return container.exec([...guest, "files"], { ...quiet, stdout: "pipe", signal });
