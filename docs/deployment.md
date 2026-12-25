@@ -62,11 +62,13 @@ The private Worker reaches sites through its `NETWORK` binding, the account's
 default Workers VPC network. Every deployment with the binding needs
 [Connectivity Directory Admin](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/).
 On 2026-12-25 at 03:17 UTC (12:17 JST) the owner chose to give the token this
-permission from now on, and to remove it if the test below fails.
+permission from now on, and to remove it if the test below failed. It
+[passed](research/lustret-files.md#refusing-private-destinations) the same day.
 
 The same network leads to the owner's private hosts and devices. The relay
-refuses them. After the first deployment with the binding, run the
-[test plan](research/lustret-files.md#refusing-private-destinations) with
-synthetic names. If a private host is reachable, remove the binding, deploy,
+refuses them. After a change to that check, to the binding or to the account's
+private ranges, repeat the
+[test](research/lustret-files.md#refusing-private-destinations) with synthetic
+names. If a private host is reachable, remove the binding, deploy,
 have the permission removed and tell the owner. A sign-in to a real site needs
 its own approval.

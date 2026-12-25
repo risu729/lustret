@@ -346,16 +346,37 @@ written in the name, such as `10-0-0-1.nip.io` or `fd00--1.nip.io`.
 4. Open a name whose answer changes between a public and a private address. Wait
    more than 30 seconds and longer than the answer may be cached between two
    requests, because the guest keeps idle connections that long. Repeat until
-   both the public site and 403 were seen.
+   both the public site and 403 were seen. A name that changes back after a few
+   seconds may never show the private address.
 5. Open addresses without a name, and the owner's own hosts. The answer must be
    403. Chrome does not use the proxy for loopback and link-local addresses.
    They lead to the guest itself, which has no other way to a network.
 6. Open public sites over IPv4 and IPv6, also sites behind Cloudflare. Workers
    may not
    [connect to Cloudflare's addresses](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/)
-   directly, and the documentation does not say whether the binding may.
+   directly, but the binding may.
 7. Read the log for the time of the test. It must list no connection from
-   Lustret to a refused address.
+   Lustret to a refused address. Its connections have the on-ramp `workers_vpc`.
+
+The test passed on 2026-12-25 from 05:17 to 05:29 UTC (14:17 to 14:29 JST) with
+release `7aee02c`:
+
+| Step | Result |
+| --- | --- |
+| 1 | Every private range of the account that day is refused |
+| 2 | Names of both forms opened public servers |
+| 3 | 403 for 13 names, among them a real tunnel host and addresses of the private, shared, loopback, link-local, metadata, device and Cloudflare ranges. `ERR_TUNNEL_CONNECTION_FAILED` over HTTPS for the tunnel host |
+| 4 | Two names with opposite answers, asked again after 127 seconds. One went from 200 to 403, the other from 403 to 200 |
+| 5 | 403 for a private IPv4 and IPv6 address and two of the owner's hosts. No connection for loopback, link-local and metadata addresses |
+| 6 | Four sites opened over HTTPS, among them `www.cloudflare.com` and one with only IPv6 |
+| 7 | Only public addresses, all through the exit `internet` |
+
+An earlier run of step 4 used names that change back after five seconds. All
+eight plain requests reached the public server, so it showed no refusal.
+
+The answers of plain HTTP sites had a `Cf-Team` header, which probably comes
+from Gateway's HTTP proxy. The test covers the ranges of that day and no
+sign-in.
 
 An earlier version of this plan first connected a second Worker to a listener on
 the private side, to show that the binding reaches it. The table makes that
