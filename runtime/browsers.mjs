@@ -44,6 +44,8 @@ export function ownerBrowsers(storage, clock = Date.now) {
     profile TEXT PRIMARY KEY, snapshot TEXT NOT NULL, number INTEGER NOT NULL,
     first INTEGER NOT NULL
   )`);
+  // The profiles that have lost logins, until an agent has been told.
+  sql.exec("CREATE TABLE IF NOT EXISTS lost_profiles (name TEXT PRIMARY KEY)");
   // What the owner can see of each task. state is empty once that is nothing.
   sql.exec(`CREATE TABLE IF NOT EXISTS shown_tasks (
     task TEXT PRIMARY KEY, version INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -119,21 +121,26 @@ export function ownerBrowsers(storage, clock = Date.now) {
           now,
         );
         const [saved] = sql.exec("SELECT * FROM profiles WHERE name = ?", profile).toArray();
-        if (!(now - saved.saved_at < kept)) return { snapshot: null };
         const { snapshot } = saved;
+        const expired = snapshot !== null && now - saved.saved_at >= kept;
+        const untold = sql.exec("SELECT 1 FROM lost_profiles WHERE name = ?", profile).toArray();
+        const news = (expired || untold.length > 0) && { lost: true };
+        if (snapshot === null || expired) return { snapshot: null, ...news };
         const [missed] = sql
           .exec("SELECT * FROM missed_copies WHERE profile = ? AND snapshot = ?", profile, snapshot)
           .toArray();
         const optional = missed?.number >= triesLimit && now - missed.first >= triesTime;
-        return { snapshot, ...(optional && { optional }) };
+        return { snapshot, ...(optional && { optional }), ...news };
       });
     },
     // Only after the guest of this run has stopped. A run that was used replaces
     // the saved copy, also with null if there was no clean save. A crash after a
     // logout can therefore never bring the earlier login back. Repeating this is
     // safe and cannot affect a later run.
-    // missed is whether the browser could not start with the saved copy.
-    release(run, { used, snapshot, scripts, missed = false }) {
+    // missed is whether the browser could not start with the saved copy. heard is
+    // false if the logins were lost and no agent knows, and null if the task does
+    // not know that itself.
+    release(run, { used, snapshot, scripts, missed = false, heard = true }) {
       storage.transactionSync(() => {
         const now = clock();
         sql.exec("DELETE FROM ended_runs WHERE at < ?", now - remembered);
@@ -159,6 +166,9 @@ export function ownerBrowsers(storage, clock = Date.now) {
           );
         if (!used || !held?.profile) return;
         sql.exec("DELETE FROM missed_copies WHERE profile = ?", held.profile);
+        if (snapshot === null || heard === false)
+          sql.exec("INSERT OR IGNORE INTO lost_profiles VALUES (?)", held.profile);
+        else if (heard) sql.exec("DELETE FROM lost_profiles WHERE name = ?", held.profile);
         sql.exec(
           "UPDATE profiles SET last_used = ?, snapshot = ?, saved_at = ? WHERE name = ?",
           now,

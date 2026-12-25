@@ -555,9 +555,14 @@ for (const [when, faults] of Object.entries({
     assert.deepEqual(begun, []);
   });
 
-test("a failure once Chrome may run is not a reason to repeat", async () => {
-  const { start } = setup({ begin: () => Promise.reject(new Error("synthetic")) });
-  await assert.rejects(start(crashed), { message: "Unavailable browser" });
+const failing = (launch) =>
+  setup({ begin: () => Promise.reject(new Error("synthetic")) }).start(launch);
+test("a Chrome that does not start keeps the saved copy too", async () => {
+  await assert.rejects(failing(crashed), { reason: "logins_unavailable" });
+  // Without a copy, or without a need for it, there is nothing to wait for.
+  const final = { message: "Unavailable browser" };
+  await assert.rejects(failing({ kind: "fresh" }), final);
+  await assert.rejects(failing({ ...crashed, optional: true }), final);
 });
 
 test("a lost lease or a container that still runs starts nothing", async () => {

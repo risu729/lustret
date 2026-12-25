@@ -97,16 +97,17 @@ is in [move.mjs](../../runtime/move.mjs).
    ended with 0 and both sides have the same names, kinds, modes, sizes and
    links. A copy with Chrome's lock is refused, because Chrome did not close it.
    Only then the directory gets the name that Chrome uses.
-4. The old copy stays recorded until Chrome is about to start with the new
-   directory. If the task is lost before that, its next start tries again.
+4. The old copy stays recorded until the first script or the owner's takeover is
+   sent to Chrome. If the task is lost before that, the next start tries again.
 5. A failed or late move leaves nothing behind. It is tried once more, with
    another object. Both tries together may take 150 seconds, because the start
    of a restored browser has four minutes in total.
-6. If that fails too, or the new Container ends before Chrome starts, the call
+6. If that fails too, or the new Container or Chrome ends before that, the call
    is refused with `logins_unavailable`. Nothing ran, the old copy stays, and
    the same operation ID can be used again. Only when a named profile could not
    be opened three times and for an hour, the browser starts without the saved
-   logins, because the old copy may never start again. The first result of a
+   logins, because the old copy may never start again. If it can move after all,
+   it counts as used as soon as Chrome is about to start. The first result of a
    script then has `loginsLost`. The old copy still stays until that result, a
    site reset or the owner's takeover. The next save then replaces it. A task
    without a name ends as usual, a day after its last use.
@@ -115,8 +116,14 @@ An alarm stops the second Container after three minutes, also if the object of
 the task was lost. It holds a copy of its own, so it cannot change the profile.
 
 Until 2026-12-25 the limit was one minute, and the browser started without the
-logins at once. On that day a synthetic profile lost everything like this. These
-are the times on Cloudflare from the call to the first line of the script:
+logins at once. On that day a synthetic profile lost everything like this.
+
+Until later on that day, the old copy counted as used as soon as Chrome was
+about to start. A synthetic profile had moved in 22 seconds, its browser ended
+within the next 9, and the profile started empty without a word. Now a profile
+that had logins and starts without them always gives `loginsLost`.
+
+These are the times on Cloudflare from the call to the first line of the script:
 
 | Start | Time |
 | --- | ---: |

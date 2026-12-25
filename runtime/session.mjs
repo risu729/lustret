@@ -128,6 +128,9 @@ export function session({
   // browsers object still has to hear of that.
   let postponed = null;
   let missed = false;
+  // Whether the agent still has to hear that the profile has lost its logins. An
+  // earlier instance did not leave that behind.
+  let untold = null;
   const keptFor = (id) => (kept?.id === id ? kept.result : null);
   // The records are gone, and their tables with them.
   let cleaned = false;
@@ -213,9 +216,11 @@ export function session({
     const [scripts = { number: 0, time: 0 }] = sql
       .exec("SELECT number, time FROM scripts")
       .toArray();
-    const state = { used: row.used === 1, snapshot: row.copy, scripts, missed };
+    const heard = untold === null ? null : !untold;
+    const state = { used: row.used === 1, snapshot: row.copy, scripts, missed, heard };
     await limited(() => browsers.release(row.held, state));
     missed = false;
+    untold = null;
     sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
     sql.exec("DELETE FROM scripts");
     rest();
@@ -266,8 +271,8 @@ export function session({
       return signIn ? { tab, title, signIn } : { tab, title };
     });
 
-  // If Chrome never starts, the named profile keeps its saved copy. It also
-  // does until the agent knows that the copy could not be used, or until
+  // The named profile keeps its saved copy until something is sent to the browser.
+  // It also does until the agent knows that the copy could not be used, or until
   // something else than a script acts in the empty browser.
   const use = () => sql.exec("UPDATE session SET used = 1");
 
@@ -285,7 +290,9 @@ export function session({
     function begin(emptied = false) {
       lease.throwIfAborted();
       owned.emptied = emptied;
-      if (!emptied) use();
+      if (emptied) untold = true;
+      // A copy that was given up does not get another try if Chrome fails with it.
+      if (!emptied && copy?.optional) use();
       return storage.sync();
     }
     function changed() {
@@ -313,7 +320,7 @@ export function session({
     // not ready before its first operation, so there it also ends the task.
     if (stopping.signal.aborted)
       return finish(coordinator.interrupted(scope, id, profile.revision), null);
-    if (owned.emptied && !script) use();
+    if (!owned.emptied || !script) use();
     const { revision } = coordinator.dispatch(scope, id, profile.revision).profile;
     const gone = Promise.withResolvers();
     const leave = () => gone.reject(new Error("Lost browser"));
@@ -349,11 +356,10 @@ export function session({
     const idle = waits ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
     const result = { text, truncated, screenshots };
     if (text !== undefined) {
-      if (owned.emptied) {
-        use();
-        result.loginsLost = true;
-        owned.emptied = false;
-      }
+      if (owned.emptied) use();
+      if (untold) result.loginsLost = true;
+      owned.emptied = false;
+      untold = false;
       kept = { id, result };
     }
     return finish(ended, result, idle);
@@ -462,9 +468,10 @@ export function session({
         };
         sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
+        const { lost = false, ...copy } = taken;
+        untold = lost;
         if (scope.profile !== null)
-          admitted.copy =
-            taken.snapshot === null ? { kind: "fresh" } : { kind: "restore", ...taken };
+          admitted.copy = copy.snapshot === null ? { kind: "fresh" } : { kind: "restore", ...copy };
         const { kind } = admitted.copy ?? admitted.launch;
         run.startLimit = kind === "restore" ? restoreLimit : startLimit;
       }
@@ -502,6 +509,8 @@ export function session({
       function saved(...args) {
         const state = coordinator.saved(...args);
         if (scope.profile !== null) sql.exec("UPDATE session SET copy = ?", args[2]);
+        // A first call that was cancelled has sent nothing.
+        if (!owned.emptied) use();
         return state;
       }
       await saveIdle({
@@ -942,6 +951,8 @@ export function session({
         const late = browser
           ? stoppedAt !== null && now - stoppedAt >= operation.stopLimit
           : age >= run.startLimit;
+        // A copy with which no browser ever gets ready has to be given up as well.
+        if (late && !browser) missed = true;
         if (late) return abandon(run);
       } else if (run.savingAt !== null) {
         waitUntil(run.save);

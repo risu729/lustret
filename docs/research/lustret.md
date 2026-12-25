@@ -438,12 +438,12 @@ Only one task at a time can use it. See the
 One private [Durable Object per owner](../../runtime/browsers.mjs) counts the
 running browsers and holds the saved copy of every named profile. The first
 script of a task borrows the profile under a new random ID. The profile returns
-only after the guest is confirmed stopped. If a browser had started, its new
-copy replaces the earlier one, also if there is none. A crash after a logout
-therefore cannot bring the earlier login back. A timeout alone never returns a
-profile. A repeated or late message cannot affect a later run. A copy
-that Cloudflare may already have deleted starts a fresh profile under the same
-name.
+only after the guest is confirmed stopped. If a script or the owner has used the
+browser, its new copy replaces the earlier one, also if there is none. A crash
+after a logout therefore cannot bring the earlier login back. A timeout alone
+never returns a profile. A repeated or late message cannot affect a later run. A
+copy that Cloudflare may already have deleted starts a fresh profile under the
+same name.
 
 An idle save returns the profile as well. The task keeps its ID and borrows the
 newest copy again for its next script. Another task can use the profile in
@@ -451,7 +451,8 @@ between. `close_session` stops a running script, saves the profile and then ends
 the task. Without a confirmed stop within 30 seconds nothing is saved.
 
 The owner accepted two consequences on 2026-12-23. After a crash the
-previous saved copy stays unused, so sites may need a new login. After an
+previous saved copy stays unused, so sites may need a new login. The next first
+result then has `loginsLost`. After an
 unconfirmed shutdown the profile stays unavailable until the controller
 verifies that the guest stopped. After an image update the runtime
 [moves the profile](profile-updates.md) into the new image.

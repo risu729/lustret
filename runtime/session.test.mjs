@@ -895,6 +895,28 @@ test("a saved copy has four minutes to start and stays if that is not enough", a
   assert.equal(started(three)[0].kind, "restore");
 });
 
+test("a copy that is late again and again is given up", async (t) => {
+  const one = setup(t, { profile: "shop" });
+  await one.execute(one.first);
+  await one.call("close_session");
+  async function late() {
+    const next = setup(t, {
+      profile: "shop",
+      pool: one.pool,
+      start: () => aborted(next.lease).then(failed),
+    });
+    const running = next.execute(next.first);
+    await next.reached("start");
+    await next.until(next.at + 4 * minute);
+    assert.deepEqual(await running, { refused: "no_task" });
+  }
+  await late();
+  await late();
+  await late();
+  one.at += 60 * minute;
+  assert.deepEqual(one.pool.take("1", "shop"), { snapshot: "private-handle", optional: true });
+});
+
 test("a copy that was given up is told to the guest", async (t) => {
   const one = setup(t, { profile: "shop" });
   await one.execute(one.first);
@@ -1053,6 +1075,72 @@ test("a task that gives no answer delays the refusal by five seconds", async (t)
   t.mock.timers.tick(5000);
   assert.deepEqual(await waiting, { refused: "profile_in_use", use: "unknown", freeAt: null });
 });
+
+test("a Chrome that does not start costs a named profile nothing", async (t) => {
+  const one = setup(t, { profile: "shop" });
+  await one.execute(one.first);
+  await one.call("close_session");
+  const two = setup(t, { profile: "shop", pool: one.pool, start: notYet });
+  assert.deepEqual(await two.execute(two.first), unavailable);
+  two.faults.start = null;
+  assert.equal((await two.execute(two.first)).result.loginsLost, undefined);
+  await two.call("close_session");
+  // Neither does another failure, which ends the task.
+  const three = setup(t, { profile: "shop", pool: one.pool, start: failed });
+  assert.deepEqual(await three.execute(three.first), { refused: "no_task" });
+  // A copy that was given up is not tried for ever.
+  const { take } = one.pool;
+  one.pool.take = (...args) => ({ ...take(...args), optional: true });
+  const four = setup(t, { profile: "shop", pool: one.pool, start: failed });
+  assert.deepEqual(await four.execute(four.first), { refused: "no_task" });
+  one.pool.take = take;
+  const five = setup(t, { profile: "shop", pool: one.pool });
+  const { next, result } = await five.execute(five.first);
+  assert.deepEqual(started(five), [{ kind: "fresh" }]);
+  assert.equal(result.loginsLost, true);
+  assert.equal((await five.execute(next)).result.loginsLost, undefined);
+});
+
+// The first thing in a browser that started without the logins of its profile.
+const beforeScripts = {
+  async "a takeover"(state) {
+    const screen = visit(state);
+    const ready = screen.heard((message) => message.hands?.ready);
+    screen.ask({ start: true });
+    await ready;
+    const returned = screen.heard((message) => message.note === "returned");
+    screen.ask({ return: true });
+    await returned;
+  },
+  "a cleared site": (state) =>
+    state.call("clear_site_data", {
+      operation: state.first,
+      site: "example.com",
+      confirm: "example.com",
+    }),
+};
+for (const [what, act] of Object.entries(beforeScripts))
+  for (const [how, snapshots] of Object.entries({ lost: [], unusable: ["outdated"] }))
+    test(`after ${what} in place of a ${how} copy the agent still hears of it`, async (t) => {
+      const shared = { profile: "shop", clear: async () => ({ cleared: true, tabs: [page(1)] }) };
+      const one = setup(t, { ...shared, snapshot: () => snapshots[0] });
+      await one.execute(one.first);
+      if (how === "lost") {
+        one.crash();
+        await turn();
+        await turn();
+      } else await one.call("close_session");
+      const two = setup(t, { ...shared, pool: one.pool, run: asking });
+      await act(two);
+      await two.call("close_session");
+      const three = setup(t, { ...shared, pool: one.pool });
+      const { result } = await three.execute(three.first);
+      assert.deepEqual(started(three), [{ kind: "restore", snapshot: "private-handle" }]);
+      assert.equal(result.loginsLost, true);
+      await three.call("close_session");
+      const four = setup(t, { ...shared, pool: one.pool });
+      assert.equal((await four.execute(four.first)).result.loginsLost, undefined);
+    });
 
 test("a refused operation gives a named copy back unused", async (t) => {
   const state = setup(t, work());
@@ -1288,7 +1376,7 @@ test("closing gives up on a script that does not stop", async (t) => {
   assert.deepEqual(await closing, { closed: true });
   assert.deepEqual(await running, { refused: "no_task" });
   assert(!state.names().includes("snapshot"));
-  assert.deepEqual(state.pool.take("1", "work"), { snapshot: null });
+  assert.deepEqual(state.pool.take("1", "work"), { snapshot: null, lost: true });
 });
 
 test("a copy reaches the named profile even if the first try fails", async (t) => {
@@ -1312,7 +1400,7 @@ test("a crash keeps no copy of a named profile", async (t) => {
   state.crash();
   await turn();
   await turn();
-  assert.deepEqual(state.pool.take("1", "work"), { snapshot: null });
+  assert.deepEqual(state.pool.take("1", "work"), { snapshot: null, lost: true });
 });
 
 const asking = () =>

@@ -91,7 +91,7 @@ const result = v.strictObject({
     }),
     limits.images,
   ),
-  // The saved copy of the profile could not be used, so the browser started empty.
+  // The browser started without the logins that the profile had.
   loginsLost: v.optional(v.literal(true)),
 });
 const page = v.strictObject({ tab, title: shortened(256), signIn: v.optional(signIn) });

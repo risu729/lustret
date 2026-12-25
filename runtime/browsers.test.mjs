@@ -53,7 +53,12 @@ test("one run holds a named profile and gets its last copy once", (t) => {
   assert.deepEqual(fresh.take("4", "work"), { refused: "profile_in_use", holder: null });
   // Without a clean save the earlier copy stays unused.
   fresh.release("3", saved(null));
-  assert.deepEqual(fresh.take("4", "work"), { snapshot: null });
+  assert.deepEqual(fresh.take("4", "work"), { snapshot: null, lost: true });
+  // The next one hears of it too, until there is a copy again.
+  fresh.release("4", unused);
+  assert.deepEqual(fresh.take("5", "work"), { snapshot: null, lost: true });
+  fresh.release("5", saved("newer"));
+  assert.deepEqual(fresh.take("6", "work"), { snapshot: "newer" });
 });
 
 test("a run from before tasks were recorded keeps its profile", (t) => {
@@ -73,7 +78,7 @@ test("a copy that Cloudflare may have deleted is not used", (t) => {
   state.browsers.take("1", "work");
   state.browsers.release("1", saved("copy"));
   state.at += 29 * day;
-  assert.deepEqual(state.browsers.take("2", "work"), { snapshot: null });
+  assert.deepEqual(state.browsers.take("2", "work"), { snapshot: null, lost: true });
 });
 
 test("an unused copy goes back with its age", (t) => {
@@ -86,7 +91,7 @@ test("an unused copy goes back with its age", (t) => {
   assert.deepEqual(state.browsers.take("3", "work"), { snapshot: "copy" });
   state.browsers.release("3", unused);
   state.at += day;
-  assert.deepEqual(state.browsers.take("4", "work"), { snapshot: null });
+  assert.deepEqual(state.browsers.take("4", "work"), { snapshot: null, lost: true });
 });
 
 test("a copy that never works is given up after some tries and an hour", (t) => {
