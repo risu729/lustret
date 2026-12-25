@@ -107,7 +107,7 @@ function offered({ message, running, refused, freeAt }) {
   );
 }
 function begin(message) {
-  ({ address, title: titled } = message);
+  ({ address, title: titled = null } = message);
   typed ||= message.typed;
   at("open").textContent = `${address} を開く`;
   acting = true;
@@ -144,15 +144,14 @@ function look(tab) {
   send({ tab });
 }
 // The browser names its tabs in another way than the agent's tools do. The title
-// can have changed since, but the origin rarely has.
+// can have changed since, but the origin rarely has. The browser shortens a long
+// title.
 function askedIn(tabs) {
   if (titled === null) return;
-  const from = address === null ? null : new URL(address).origin;
-  const same = tabs.filter(({ origin }) =>
-    from === null ? !/^https?:/u.test(origin) : origin === from,
-  );
-  // The browser shortens a long title.
-  return same.find((tab) => tab.title === [...titled].slice(0, 256).join("")) ?? same[0];
+  const named = tabs.filter(({ title }) => title === [...titled].slice(0, 256).join(""));
+  if (address === null) return named[0];
+  const has = (tab) => tab.origin === new URL(address).origin;
+  return named.find(has) ?? tabs.find(has);
 }
 // The browser sends this before the first frame of another tab, too. tab is empty
 // while it changes. heard counts the wishes for a tab that it knew.
