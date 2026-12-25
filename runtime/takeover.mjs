@@ -95,12 +95,17 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
       return true;
     },
     // One new connection of the page that acts to Selkies. heard returns whether
-    // a message may pass.
+    // a message may pass. A file that moves is use too, and acts if the owner
+    // sends it.
     join(id) {
       if (!ready() || hand.id !== id) return null;
       const { signal } = hand.link;
       return {
         closing: signal,
+        moved(sent) {
+          usedAt = clock();
+          acted ||= sent;
+        },
         heard(message) {
           if (signal.aborted) return false;
           const input = inputOf(message);

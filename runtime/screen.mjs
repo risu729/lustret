@@ -56,12 +56,12 @@ export function keepScreen({ open, changed, waitUntil }) {
       restarts = 0;
       return current !== null || (opening ?? start());
     },
-    // Resolves once the old one has ended, and fails if it might still run. The
-    // new one comes later.
+    // Fails if the old one might still run. Resolves once the new one has
+    // started or failed: without it, a file dialog of a script would stay open.
     async renew() {
       await end();
       restarts = 0;
-      start();
+      await start();
     },
     async stop() {
       stopped = true;

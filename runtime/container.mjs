@@ -71,11 +71,12 @@ export function containerGuest({ container, image, instance, prepare, record, le
       await Promise.race([lost.promise, ready()]).finally(() =>
         signal.removeEventListener("abort", lose),
       );
-      const browser = await startBrowser({ container, lease: signal, waitUntil });
       const open = () => openDesk({ container, signal });
       const screen = keepScreen({ open, changed, waitUntil });
-      // Its start takes seconds, and the agent does not need it.
-      screen.ready();
+      // Chrome leaves its file dialogs to Selkies only if that runs already. A
+      // browser without it still serves the agent.
+      const attend = () => screen.ready();
+      const browser = await startBrowser({ container, lease: signal, waitUntil, attend });
       return {
         ...browser,
         screen,

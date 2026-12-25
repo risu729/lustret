@@ -13,7 +13,7 @@ UPDATES = "1 upgraded, 1 newly installed, 0 to remove and 0 not upgraded."
 STUBS = r"""
 dpkg() { echo "$ARCH"; }
 dpkg-query() {
-    [[ $* == *' apt fonts-noto-cjk google-chrome-stable openssl xvfb' ]] || return 1
+    [[ $* == *' apt dbus-daemon fonts-noto-cjk google-chrome-stable openssl xvfb' ]] || return 1
     printf '%s\n' "$INSTALLED"
 }
 apt-get() {

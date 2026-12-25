@@ -11,7 +11,9 @@ import (
 	"syscall"
 
 	"github.com/risu729/lustret/guest/supervisor/internal/browse"
+	"github.com/risu729/lustret/guest/supervisor/internal/bus"
 	"github.com/risu729/lustret/guest/supervisor/internal/receipt"
+	"github.com/risu729/lustret/guest/supervisor/internal/share"
 )
 
 const (
@@ -36,8 +38,9 @@ var desk = []string{
 	// The screen keeps the size that sites have seen.
 	"--manual-width", "1920", "--manual-height", "1080", "--framerate", "10,8-30",
 	"--use-cpu", "true", "--audio-enabled", "false", "--microphone-enabled", "false",
-	"--webcam-enabled", "false", "--gamepad-enabled", "false", "--file-transfers", "none",
-	"--printing-enabled", "false", "--enable-sharing", "false",
+	"--webcam-enabled", "false", "--gamepad-enabled", "false", "--printing-enabled", "false", "--enable-sharing", "false",
+	// Without a page that acts, Selkies cancels a file dialog at once.
+	"--file-transfers", "upload,download", "--file-dialogs", "true", "--file-manager-path", share.Output,
 }
 
 func command(args []string) (program, id string) {
@@ -107,8 +110,14 @@ func launch(args []string) {
 	case supervisorPath, filesPath:
 		_ = syscall.Exec(program, []string{program}, env) //nolint:gosec // G204: one of two fixed programs.
 	case deskPath:
+		// Selkies deletes what an earlier one left here. A site can still need a
+		// file that the owner chose then.
+		own, err := os.MkdirTemp("/tmp", "lustret-desk-")
+		if err != nil {
+			return
+		}
 		// The build checks that the supervisor's screen gets this number.
-		env = append(env, "DISPLAY=:0", "HOME=/tmp", "XDG_RUNTIME_DIR=/tmp",
+		env = append(env, bus.Variable, "DISPLAY=:0", "HOME="+own, "XDG_RUNTIME_DIR="+own,
 			"SELKIES_BASIC_AUTH_USER=lustret", "SELKIES_BASIC_AUTH_PASSWORD="+args[1],
 			"SELKIES_BASIC_AUTH_VIEWONLY_PASSWORD="+args[2])
 		_ = syscall.Exec(deskPath, desk, env) //nolint:gosec // G204: a fixed program with fixed arguments. command validates the passwords.

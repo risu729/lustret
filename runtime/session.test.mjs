@@ -80,10 +80,18 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       return {
         closing: closing.signal,
         ended: gone.promise,
-        ask: async (path, headers, act) => ({
-          status: 101,
-          webSocket: socket({ send: (message) => passed.push([act, message]) }),
-        }),
+        async ask(path, { act, headers, method, signal } = {}) {
+          if (method) {
+            passed.push([act, method, path]);
+            state.moving = signal;
+            return { status: 200, body: new Blob(["synthetic"]).stream() };
+          }
+          assert.equal(headers.Upgrade, "websocket");
+          return {
+            status: 101,
+            webSocket: socket({ send: (message) => passed.push([act, message]) }),
+          };
+        },
         async end() {
           log.push("end desk");
           await faults.endDesk?.();
@@ -1373,6 +1381,32 @@ test("the owner acts instead of the agent and gives the browser back", async (t)
   const names = state.names();
   assert(names.indexOf("quiet") < names.indexOf("end desk"));
   assert(names.indexOf("end desk") < names.lastIndexOf("quiet"));
+});
+
+test("only the owner who acts moves files, and that is use of the browser", async (t) => {
+  const { state, screen } = await takeOver(t);
+  const { hand } = screen.now().hands;
+  const until = state.at + 1000;
+  const move = (by, method, path = "/api/upload") =>
+    state.task.desk(path, { hand: by, until, sent: { method, headers: {}, body: null } });
+  assert.equal(await move(null, "GET", "/api/files/a"), null);
+  assert.equal(await move(crypto.randomUUID(), "POST"), null);
+  assert.deepEqual(state.desk.passed, []);
+  await state.until(state.at + 9 * minute);
+  const answer = await move(hand, "GET", "/api/files/a");
+  assert.equal(await answer.text(), "synthetic");
+  await state.until(state.at + 9 * minute);
+  assert.equal(screen.now().control, "you");
+  await move(hand, "POST");
+  assert.deepEqual(state.desk.passed, [
+    [true, "GET", "/api/files/a"],
+    [true, "POST", "/api/upload"],
+  ]);
+  assert.equal(state.moving.aborted, false);
+  screen.ask({ return: true });
+  assert.equal(state.moving.aborted, true);
+  await screen.heard((message) => message.screen === 2 && message.startable);
+  assert.equal(await move(hand, "GET", "/api/files/a"), null);
 });
 
 for (const profile of [null, "shop"])

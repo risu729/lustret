@@ -222,8 +222,9 @@ async function connected(t, { pateat = false } = {}) {
   // What a client does with a link. It sends no login.
   const send = (url, init) => server.dispatchFetch(url, init);
   // What the owner's page asks. A path that starts a WebSocket needs its origin.
-  const visit = (path, headers = {}) =>
+  const visit = (path, headers = {}, init = {}) =>
     send(`https://${settings.MCP_HOST}${path}`, {
+      ...init,
       headers: { "cf-access-jwt-assertion": jwt, ...headers },
     });
   // What the synthetic vault was asked.
@@ -410,18 +411,13 @@ const heard = (socket, fits) =>
     socket.addEventListener("message", ({ data }) => fits(data) && resolve(data));
   });
 
-test("the owner sees and uses the screen of Chrome in the image", limit, async (t) => {
+// A page of the owner in the browser of a task whose script asks for a person.
+async function helped(t, script) {
   const { use, visit } = await connected(t);
   const { task, next: operation } = await use("open_session", {});
-  // Any click in the page reaches the field.
-  const script = `await page.evaluate(() => {
-  document.body.innerHTML = "<textarea style='position:fixed;inset:0;width:100%'></textarea>";
-});
-await handoff("Type something");`;
   const asked = await use("execute", { task, operation, script }, true);
-  const path = new URL(asked.takeover).pathname;
+  const { origin, pathname: path } = new URL(asked.takeover);
   const connect = async (rest, first = null) => {
-    const { origin } = new URL(asked.takeover);
     const { webSocket } = await visit(path + rest, { upgrade: "websocket", origin });
     webSocket.binaryType = "arraybuffer";
     const message = first && heard(webSocket, first);
@@ -432,13 +428,6 @@ await handoff("Type something");`;
   // Selkies starts beside the browser and takes longer than the script.
   const page = await connect("/live", (text) => JSON.parse(text).screen !== null);
   const state = (fits) => heard(page, (text) => fits(JSON.parse(text)));
-  // The files in the image are the recorded ones.
-  const { files } = JSON.parse(
-    await readFile(new URL("../mcp/desk.json", import.meta.url), "utf8"),
-  );
-  const served = await Promise.all(Object.keys(files).map((file) => visit(`${path}/look${file}`)));
-  assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
-
   const picture = async (kind) => {
     const socket = await connect(`/${kind}/api/websockets`);
     const pictures = heard(socket, (data) => data instanceof ArrayBuffer);
@@ -446,32 +435,100 @@ await handoff("Type something");`;
     assert((await pictures).byteLength > 1000);
     return socket;
   };
+  async function act() {
+    const ready = state(({ hands }) => hands?.ready);
+    page.send(JSON.stringify({ start: true }));
+    const { hand } = JSON.parse(await ready).hands;
+    return { hand, screen: await picture(`act/${hand}`) };
+  }
+  // Run a script in the same tab after the owner has left.
+  async function goOn(after) {
+    const left = state(({ note, startable }) => note === "returned" && startable);
+    page.send(JSON.stringify({ return: true }));
+    await left;
+    const { next, tabs } = await use("status", { task });
+    const { tab } = tabs.at(-1);
+    return (await use("execute", { task, operation: next, tab, script: after })).result.text;
+  }
+  return { use, visit, task, origin, path, state, picture, act, goOn };
+}
+const click = ["m,900,600,1,0", "m,900,600,0,0"];
+
+test("the owner sees and uses the screen of Chrome in the image", limit, async (t) => {
+  // Any click in the page reaches the field.
+  const script = `await page.evaluate(() => {
+  document.body.innerHTML = "<textarea style='position:fixed;inset:0;width:100%'></textarea>";
+});
+await handoff("Type something");`;
+  const { use, visit, task, path, state, picture, act, goOn } = await helped(t, script);
+  // The files in the image are the recorded ones.
+  const { files } = JSON.parse(
+    await readFile(new URL("../mcp/desk.json", import.meta.url), "utf8"),
+  );
+  const served = await Promise.all(Object.keys(files).map((file) => visit(`${path}/look${file}`)));
+  assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
+
   // Somebody who only looks types nothing.
   const looking = await picture("look");
-  for (const input of ["m,900,600,1,0", "m,900,600,0,0", "kd,120", "ku,120"]) looking.send(input);
+  for (const input of [...click, "kd,120", "ku,120"]) looking.send(input);
 
-  const ready = state(({ hands }) => hands?.ready);
-  page.send(JSON.stringify({ start: true }));
-  const { hand } = JSON.parse(await ready).hands;
-  const screen = await picture(`act/${hand}`);
+  const { hand, screen } = await act();
   const typed = state(({ hands }) => hands?.typed);
-  for (const input of ["m,900,600,1,0", "m,900,600,0,0", "kd,104", "ku,104", "kd,105", "ku,105"])
-    screen.send(input);
+  for (const input of [...click, "kd,104", "ku,104", "kd,105", "ku,105"]) screen.send(input);
   await typed;
-  const left = state(({ note, startable }) => note === "returned" && startable);
   // Nothing tells when Chrome has the last key.
   await sleep(1000);
-  page.send(JSON.stringify({ return: true }));
-  await left;
-  const after = await use("status", { task });
-  const { result } = await use("execute", {
-    task,
-    operation: after.next,
-    tab: after.tabs.at(-1).tab,
-    script: `return page.evaluate(() => document.querySelector("textarea").value);`,
-  });
-  assert.equal(result.text, "hi");
+  const value = await goOn(`return page.evaluate(() => document.querySelector("textarea").value);`);
+  assert.equal(value, "hi");
   assert.equal((await visit(`${path}/act/${hand}/`)).status, 404);
+  await use("close_session", { task });
+});
+
+test("the owner moves files through the screen, and no script waits for that", limit, async (t) => {
+  const { use, visit, task, origin, path, act, goOn } = await helped(
+    t,
+    `await page.evaluate(() => {
+  document.body.innerHTML = "<input type=file style='position:fixed;inset:0;width:100%;height:100%'>";
+  window.cancelled = new Promise((resolve) => {
+    document.querySelector("input").addEventListener("cancel", resolve, { once: true });
+  });
+});
+await page.click("input");
+await page.evaluate(async () => { await window.cancelled; });
+await page.screenshot({ path: "/files/out/a b.png" });
+await handoff("Choose a file");`,
+  );
+  const { hand, screen } = await act();
+  const files = `${path}/act/${hand}/api`;
+  const saved = await visit(`${files}/files/a%20b.png`);
+  assert.equal(saved.headers.get("content-type"), "application/octet-stream");
+  assert.deepEqual([...new Uint8Array(await saved.arrayBuffer())].slice(1, 4), [80, 78, 71]);
+
+  const asked = heard(screen, (data) => /"ask".*"file_dialog"/u.test(data));
+  for (const input of click) screen.send(input);
+  const [dialog] = /[0-9a-f]{32}/u.exec(await asked);
+  const send = async (rest, body, headers = {}) => {
+    const answer = await visit(files + rest, { origin, ...headers }, { method: "POST", body });
+    assert.equal(answer.status, 200, await answer.text());
+  };
+  await send(`/file-dialog/${dialog}/upload`, "synthetic", { "x-upload-path": "c%20d.txt" });
+  await send(
+    `/file-dialog/${dialog}/answer`,
+    JSON.stringify({ action: "open", paths: ["c d.txt"] }),
+  );
+  await send("/upload", "from outside", { "x-upload-path": "e.txt" });
+  const list = await (await visit(`${files}/file-manager/browse`)).json();
+  assert.deepEqual(list.entries.map(({ name }) => name).toSorted(), ["a b.png", "e.txt"]);
+  // Nothing tells when the page has the file.
+  await sleep(1000);
+  // The site can still read it after Selkies has started anew.
+  const text = await goOn(`return page.evaluate(async () => {
+  const [file] = document.querySelector("input").files;
+  return [file.name, await file.text()].join();
+});`);
+  assert.equal(text, "c d.txt,synthetic");
+  const { files: kept } = await use("status", { task });
+  assert.deepEqual(kept.map(({ name }) => name).toSorted(), ["a b.png", "e.txt"]);
   await use("close_session", { task });
 });
 

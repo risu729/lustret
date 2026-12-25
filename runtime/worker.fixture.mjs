@@ -28,7 +28,11 @@ export class Task extends worker.Task {
         const screen = keepScreen({
           changed,
           open: async () => ({
-            async ask(path, headers, act) {
+            async ask(path, { act, method, headers, body } = {}) {
+              if (method)
+                return new Response(
+                  `${method} ${path} ${headers["x-upload-path"]} ${await new Response(body).text()}`,
+                );
               if (!headers) return new Response(`Screen ${path}`);
               if (path !== "/socket") return new Response(null, { status: 400 });
               const { 0: client, 1: server } = new WebSocketPair();
@@ -73,11 +77,15 @@ export class Task extends worker.Task {
 
 export default {
   async fetch(request, env, { exports }) {
-    if (request.method === "GET") {
-      const { pathname, search } = new URL(request.url);
+    const { pathname, search } = new URL(request.url);
+    if (pathname !== "/") {
       const [, name, ...path] = pathname.split("/");
+      const { method, body } = request;
+      const sent = ["upgrade", "x-upload-path"].filter((header) => request.headers.has(header));
       return env[name].fetch(`https://runtime.internal/${path.join("/")}${search}`, {
-        headers: request.headers.has("upgrade") ? { Upgrade: "websocket" } : {},
+        method,
+        headers: Object.fromEntries(sent.map((header) => [header, request.headers.get(header)])),
+        body,
       });
     }
     const [binding, name, args] = await request.json();

@@ -41,11 +41,15 @@ const looking = new Set(["SETTINGS", "START_VIDEO", "STOP_VIDEO", "REQUEST_KEYFR
 export const watches = (message) =>
   typeof message === "string" && looking.has(/^\w*/u.exec(message)[0]);
 
+// The files that Selkies moves for a page that acts. The public Worker decides
+// which requests it passes on.
+export const movesFiles = (path) => /^\/api\/(?:files|file-|upload)/u.test(path);
+
 // Start Selkies in the container of a browser. Resolves to null if it does not
 // start, and fails if it might still run. ask passes on one request with a
 // password that only this side knows, and only with act can that page act.
 // closing aborts once the screen has to end, and ended resolves if Selkies ends
-// by itself.
+// by itself. ask rejects once its own signal aborts, too.
 export async function openDesk({ container, signal, limit = startLimit }) {
   const passwords = { act: secret(), look: secret() };
   const stopping = new AbortController();
@@ -58,26 +62,28 @@ export async function openDesk({ container, signal, limit = startLimit }) {
       () => false,
     );
   const guest = container.getTcpPort(port);
-  const request = (path, headers, until, password = passwords.look) =>
+  const request = (path, until, { password = passwords.look, headers, ...init } = {}) =>
     guest.fetch(`http://desk.internal${path}`, {
+      ...init,
       headers: { ...headers, Authorization: `Basic ${btoa(`lustret:${password}`)}` },
       redirect: "manual",
       signal: until,
     });
   let next = 0;
-  async function ask(path, headers, act = false) {
-    if (headers?.Upgrade) {
+  async function ask(path, { act = false, signal: until, ...init } = {}) {
+    if (init.headers?.Upgrade) {
       const wait = Math.max(0, next - Date.now());
       next = Date.now() + wait + spacing;
       await sleep(wait);
     }
-    return request(path, headers, closing, act ? passwords.act : passwords.look);
+    const ends = until ? AbortSignal.any([closing, until]) : closing;
+    return request(path, ends, { ...init, password: act ? passwords.act : passwords.look });
   }
   // Selkies answers this path without the password too.
   async function silent() {
     const patience = AbortSignal.timeout(1000);
     try {
-      const { body } = await request("/api/status", {}, patience);
+      const { body } = await request("/api/status", patience);
       await body?.cancel();
       return false;
     } catch {

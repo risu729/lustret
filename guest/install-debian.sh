@@ -8,7 +8,7 @@ source /debian.sh
 refresh_debian /debian-ca.crt
 change_debian_packages --with-new-pkgs upgrade
 printf '%s\n' 'repo_add_once="false"' 'repo_reenable_on_distupgrade="false"' >/etc/default/google-chrome
-change_debian_packages install /deb/chrome.deb fonts-noto-cjk openssl xvfb
+change_debian_packages install /deb/chrome.deb dbus-daemon fonts-noto-cjk openssl xvfb
 rm -f /etc/cron.daily/google-chrome
 test ! -e /etc/apt/sources.list.d/google-chrome.sources
 select_debian_ca

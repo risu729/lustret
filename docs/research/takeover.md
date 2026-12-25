@@ -98,10 +98,10 @@ the guest, so the runtime ends such a script within about a second and sets
 After the return, the agent can read every field of the page. A script that it
 ran before the takeover can also leave a listener in the page and collect a
 password while it is typed. The trial did both. Files that the owner downloads
-appear among the files of the task. Refusing `execute` during the takeover does
-not change this. Loading the page again before the takeover removes listeners
-but also what the agent had filled in, and the site itself can keep data for
-later.
+or sends appear among the files of the task, and scripts can read a file that
+the owner chose for a page. Refusing `execute` during the takeover does not
+change this. Loading the page again before the takeover removes listeners but
+also what the agent had filled in, and the site itself can keep data for later.
 
 So a takeover suits a confirmation, a choice or a CAPTCHA. Do not offer it for
 passwords, codes or card numbers, and say so to the owner. If they are needed,
@@ -251,7 +251,23 @@ which was removed once Selkies had worked on Cloudflare.
   reaches the guest when the page gets the focus. In a local check it was empty
   again after Selkies had ended. So the Selkies of a takeover ends before the
   agent goes on, and a new one starts for watching.
-  Sound, printing and file transfers are off for now.
+  Sound and printing are off for now.
+- **Files.** Selkies takes over the file dialogs of Chrome through the
+  [desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html)
+  on a D-Bus session bus. A click on a file field asks the owner who acts for a
+  file of their own computer or of the task. Without such a page, also while a
+  script runs, Selkies cancels the dialog at once and the page gets a `cancel`
+  event. Chrome looks for the portal only when it starts, so Selkies starts
+  first, which took 0.1 seconds in a local container. If Selkies does not come
+  back after a crash, Chrome opens a dialog of its own, which the owner can
+  close but no script. The panel "Files" of Selkies shows `/files/out`, where
+  the downloads of the task are. The owner can take them from there or add
+  files.
+- **Requests for files.** The public Worker passes on
+  [seven kinds of requests](../../mcp/desk.mjs) of a page that acts, with parts
+  of up to 64 MiB, and sending needs the page's own origin. The guest could
+  answer with a page that runs with the owner's login. So a file always arrives
+  as a download in a sandbox and everything else as JSON.
 - **Closing Chrome.** The owner can now close the last tab, and Chrome then
   ends. That counts as a lost browser: the task ends, and a named profile keeps
   its last copy, without the logins of this takeover. The page says so before
@@ -271,11 +287,13 @@ Local runs on 2026-12-25, with JPEG, ten frames per second and half a CPU:
 An open `select`, a confirmation, tabs and the address bar worked, and the
 events in the page were trusted. 「山田太郎」 arrived through a composition. It
 is typed again at each step of the composition, with Backspace in between. On
-the emulated screen of a phone the picture is small, and no button for the
-keyboard was found. Date pickers, file choosers, a real phone and Safari were
-not tried, and neither was Cloudflare.
+the emulated screen of a phone the picture is small, and Selkies shows a button
+for the keyboard in the bottom right corner. Choosing a file for a page and
+downloading one worked in Chromium. Date pickers, a real phone and Safari were
+not tried.
 [The image's test](../../runtime/built.mjs) goes through both Workers to Selkies
-in the image, compares its files with the record and types into a page.
+in the image, compares its files with the record, types into a page, chooses a
+file for one and reads it after the takeover.
 
 ## Open questions for the owner
 

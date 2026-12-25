@@ -31,7 +31,7 @@ type relay struct {
 	env     []string
 	child   *exec.Cmd
 	exited  chan struct{}
-	screen  *display
+	helpers []*helper
 }
 
 func newRelay() *relay {
@@ -123,8 +123,8 @@ func (r *relay) stop() bool {
 
 // clean leaves files of other users alone: the runtime keeps its own there.
 func (r *relay) clean() bool {
-	if r.screen != nil {
-		r.screen.stop()
+	for _, h := range r.helpers {
+		h.stop()
 	}
 	entries, err := os.ReadDir(r.scratch)
 	if err != nil {

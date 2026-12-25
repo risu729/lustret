@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/risu729/lustret/guest/supervisor/internal/bus"
 	"github.com/risu729/lustret/guest/supervisor/internal/share"
 )
 
@@ -35,8 +36,9 @@ const (
 // Set from the verified Chrome package at build time.
 var product string
 
-// Nobody sees or answers a prompt outside the page. This denies permissions, and
-// the image's policies switch off file dialogs, printing and the translation.
+// A script cannot answer a prompt outside the page. This denies permissions, the
+// image's policies switch off printing and the translation, and Selkies answers the
+// file dialogs.
 func chrome(ctx context.Context, screen string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, binary,
 		"--no-first-run", "--no-default-browser-check",
@@ -46,7 +48,7 @@ func chrome(ctx context.Context, screen string) *exec.Cmd {
 		"--proxy-server=http://"+proxyAddress, "about:blank")
 	cmd.Dir = home
 	cmd.Env = []string{
-		"DISPLAY=" + screen, "HOME=" + home, "LANG=C.UTF-8", "PATH=/usr/bin:/bin", "TZ=Asia/Tokyo",
+		bus.Variable, "DISPLAY=" + screen, "HOME=" + home, "LANG=C.UTF-8", "PATH=/usr/bin:/bin", "TZ=Asia/Tokyo",
 	}
 	return cmd
 }
@@ -352,16 +354,44 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 	}
 }
 
+// Chrome looks only once, at its start, for a program that takes over its file
+// dialogs. So the controller starts Selkies first, which needs the screen.
+func attended(ctx context.Context, input *bufio.Reader, output io.Writer) bool {
+	if _, err := io.WriteString(output, "screen\n"); err != nil {
+		return false
+	}
+	line := make(chan string, 1)
+	go func() {
+		text, _ := input.ReadString('\n')
+		line <- text
+	}()
+	select {
+	case <-ctx.Done():
+		return false
+	case text := <-line:
+		return text == "open\n"
+	}
+}
+
 func run(ctx context.Context) bool {
 	const limit = 15 * time.Second
-	screen, name := openDisplay(xvfb(ctx), limit)
+	screen, number := openHelper(xvfb(ctx), displayNumber, limit)
 	if screen == nil {
 		return false
 	}
 	defer screen.stop()
+	dialogs, _ := openHelper(sessionBus(ctx), busAddress, limit)
+	if dialogs == nil {
+		return false
+	}
+	defer dialogs.stop()
+	input := bufio.NewReaderSize(os.Stdin, 512)
+	if !attended(ctx, input, os.Stdout) {
+		return false
+	}
 	driver := newRelay()
-	driver.screen = screen
-	return supervise(chrome(ctx, name), profile, driver, os.Stdin, os.Stdout, limit)
+	driver.helpers = []*helper{dialogs, screen}
+	return supervise(chrome(ctx, ":"+number), profile, driver, input, os.Stdout, limit)
 }
 
 func main() {
