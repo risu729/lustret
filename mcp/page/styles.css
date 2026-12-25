@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@source "./";
+
+@custom-variant dark (&:is(.dark *));
+/* A phone, also when it lies on its side. */
+@custom-variant small {
+  @media (width < 600px), (height < 480px) {
+    @slot;
+  }
+}
+
+/* The names of shadcn/ui with the colors of Pateat's design system on a dark page.
+   you is the color of what the owner has to do, and primary that of the AI. */
+:root {
+  color-scheme: dark;
+  --background: #0e1316;
+  --foreground: #e4ebf0;
+  --card: #161d21;
+  --card-foreground: #e4ebf0;
+  --popover: #161d21;
+  --popover-foreground: #e4ebf0;
+  --primary: #5cc7ad;
+  --primary-foreground: #04201a;
+  --muted: #11171a;
+  --muted-foreground: #9fb0bc;
+  --border: #2a353c;
+  --input: #5c6b76;
+  --ring: #7fd8c2;
+  --you: #f2c14e;
+  --you-foreground: #241a00;
+  --you-muted: #33280d;
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-you: var(--you);
+  --color-you-foreground: var(--you-foreground);
+  --color-you-muted: var(--you-muted);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+@theme {
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo,
+    sans-serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}

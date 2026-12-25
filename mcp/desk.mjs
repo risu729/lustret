@@ -102,7 +102,7 @@ export async function deskTransfer(path, request, ask) {
 export async function deskPage(path, ask, env) {
   if (path === "/") {
     const { version, inline } = env.DESK;
-    const page = await deskFile(`/desk/${version}/index.html`, env);
+    const page = await assetFile(`/desk/${version}/index.html`, env);
     page.headers.set("Content-Security-Policy", policy(env.MCP_HOST, inline));
     return page;
   }
@@ -113,8 +113,8 @@ export async function deskPage(path, ask, env) {
   return Response.json(await answer.json());
 }
 
-// A file that this page loads. Its path has the version, so it never changes.
-export async function deskFile(path, env) {
+// A file of this Worker's assets.
+export async function assetFile(path, env) {
   const { status, headers, body } = await env.ASSETS.fetch(`https://${env.MCP_HOST}${path}`);
   if (status !== 200) return new Response(null, { status: 404 });
   return new Response(body, {

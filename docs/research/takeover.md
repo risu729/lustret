@@ -152,7 +152,7 @@ person. The owner decided this on 2026-12-25. A running script has to end first.
    three. After that it saves the profile and stops as usual, so a waiting task
    costs nothing.
 2. Every reply of a task that needs a person contains the link to the
-   [page](../../mcp/page/page.js) of the task, `/task/` and the task ID on the
+   [page](../../mcp/page/stage.ts) of the task, `/task/` and the task ID on the
    host of the MCP endpoint. The same login of the owner protects both, which
    the owner chose on 2026-12-24, and the link holds no key. Opening the page
    alone changes nothing. A request of the agent appears at once on every open
@@ -231,7 +231,7 @@ watched, and 0.4 % and about 44 MB without a page.
 
 ### The panel
 
-Selkies fills the page. A small [panel](../../mcp/page/panel.js) over it has the
+Selkies fills the page. A small [panel](../../mcp/page/panel.ts) over it has the
 state, the request and the buttons. The owner chose its design on 2026-12-25.
 While the owner acts, only the request, a link to the list and "Give back" are
 left, in 300 × 46 pixels. The panel can be dragged or moved with the arrow keys
@@ -282,7 +282,7 @@ which was removed once Selkies had worked on Cloudflare.
   keeps them. Until 2026-12-25 every opened task and every takeover loaded them
   again out of the guest.
 - **Change of the frame.** A page that acts needs another connection than one
-  that watches. Its frame [loads behind the other one](../../mcp/page/screen.js)
+  that watches. Its frame [loads behind the other one](../../mcp/page/screen.ts)
   until Selkies has its first picture, for at most eight seconds. The last
   picture also stays while Selkies starts again after a takeover.
 - **Input.** The runtime reads the type of each message from the page, so that
