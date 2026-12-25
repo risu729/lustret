@@ -74,7 +74,7 @@ function frame(path, screen) {
   if (key === shown) return;
   shown = key;
   // Selkies reads the clipboard when it gets the focus.
-  at("desk").allow = `${hand ? "clipboard-read; clipboard-write; " : ""}fullscreen`;
+  at("desk").allow = `${path === "look" ? "" : "clipboard-read; clipboard-write; "}fullscreen`;
   if (key === null) at("desk").removeAttribute("src");
   else at("desk").src = `${location.pathname}/${path}/`;
   show("desk", key !== null);

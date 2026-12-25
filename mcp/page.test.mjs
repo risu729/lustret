@@ -102,6 +102,9 @@ test("the page shows the browser and offers a start only between scripts", () =>
   assert.equal(page.at("message").textContent, "Solve it");
   page.at("start").click();
   assert.deepEqual(page.sockets[0].sent, ['{"start":true}']);
+  page.say({ ...acting, screen: 2, hands: { ...hands, ready: false } });
+  assert.equal(page.at("desk").src, "/task/1/look/");
+  assert.equal(page.at("desk").allow, "fullscreen");
   page.say(acting);
   assert.equal(page.at("desk").src, "/task/1/act/h1/");
   assert.match(page.at("desk").allow, /clipboard-read/u);
