@@ -53,6 +53,11 @@ await new Promise((resolve) => {
 });
 const { port } = site.address();
 pages.set("/", shop(port));
+pages.set(
+  "/around",
+  page(`<title>Around</title><iframe src="http://pay.localhost:${port}/fields"
+style="position:absolute;left:20px;top:30px;width:400px;height:300px;border:10px solid"></iframe>`),
+);
 const origin = `http://shop.localhost:${port}`;
 
 let at = Date.now();
@@ -203,14 +208,8 @@ async function fields(where, script, x, y) {
   await until(() => seen.includes("hello world"));
   console.log("A list, a date, a double click and Ctrl+A worked in", where);
 }
-const inner = `<iframe src="http://pay.localhost:${port}/fields" style="position:absolute;left:20px;top:30px;width:400px;height:300px;border:10px solid"></iframe>`;
 await fields("a scrolled page", `await page.goto("${origin}/fields")`, 0, 0);
-await fields(
-  "a scrolled frame of another site",
-  `await page.evaluate((inner) => { document.body.innerHTML = inner; scrollTo(0, 0); }, ${JSON.stringify(inner)})`,
-  30,
-  40,
-);
+await fields("a scrolled frame of another site", `await page.goto("${origin}/around")`, 30, 40);
 await giveBack(owner);
 await execute(`await page.goto("${origin}/"); await handoff("Go on, please")`, tab);
 owner = await connect();
