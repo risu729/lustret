@@ -50,22 +50,21 @@ settings again.
 | `OWNER_SUBJECT` | The only user | public |
 | `BLOCKED_HOSTS` | The owner's hosts, which Chrome may not open | private |
 
-The token can edit these two Workers, write Containers in the account and change
-routes in the zone of the two hosts. Cloudflare has no narrower permission for
-the last two.
+The token can edit these two Workers, write Containers in the account, bind
+Workers to any network of the account and change routes in the zone of the two
+hosts. Cloudflare has no narrower permission for the last three.
 
-## Without sites
+## Sites
 
-The private Worker has no `NETWORK` binding yet, so its relay answers every
-connection to a site with 502. Chrome, profiles, scripts on blank pages and
-files work. The binding needs
-[Connectivity Directory Admin](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/),
-which could also reach the owner's private network. Before adding it:
+The private Worker reaches sites through its `NETWORK` binding, the account's
+default Workers VPC network. Every deployment with the binding needs
+[Connectivity Directory Admin](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/).
+On 2026-12-25 at 03:17 UTC (12:17 JST) the owner chose to give the token this
+permission from now on, if the following test passes.
 
-1. Get the owner's approval for the permission.
-2. Add `NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" })` to the
-   [configuration](../runtime/cloudflare.config.ts), and take the binding from
-   it in the [whole-task test](../runtime/built.mjs).
-3. Run every step of the
-   [test plan](research/lustret-files.md#refusing-private-destinations) with
-   synthetic names before a real site is opened.
+The same network leads to the owner's private hosts and devices. The relay
+refuses them. After the first deployment with the binding, run the
+[test plan](research/lustret-files.md#refusing-private-destinations) with
+synthetic names. If a private host is reachable, remove the binding, deploy,
+have the permission removed and tell the owner. A sign-in to a real site needs
+its own approval.

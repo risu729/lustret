@@ -39,7 +39,10 @@ const (
 // An error names the site. Chrome learns of it from the status.
 var silent = log.New(io.Discard, "", 0)
 
-var errWindow = errors.New("more data than the window allows")
+var (
+	errWindow  = errors.New("more data than the window allows")
+	errRefused = errors.New("the runtime refuses this destination")
+)
 
 // tunnel carries the bytes of one TCP connection over one WebSocket. A binary
 // message holds data. A text message holds the number of bytes passed on.
@@ -205,8 +208,12 @@ func passOn(r *http.Response) error {
 	return nil
 }
 
-func reportFailure(w http.ResponseWriter, r *http.Request, _ error) {
+func reportFailure(w http.ResponseWriter, r *http.Request, err error) {
 	announceClose(r, w.Header())
+	if errors.Is(err, errRefused) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	w.WriteHeader(http.StatusBadGateway)
 }
 
@@ -244,7 +251,10 @@ func newNetwork(address string, client *http.Client) *network {
 			DisableCompression: true,
 			IdleConnTimeout:    30 * time.Second,
 			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-				site, _, err := n.dial(ctx, address)
+				site, status, err := n.dial(ctx, address)
+				if status == http.StatusForbidden {
+					return nil, errRefused
+				}
 				if err != nil {
 					return nil, err
 				}

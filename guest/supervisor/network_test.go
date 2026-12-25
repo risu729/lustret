@@ -294,7 +294,7 @@ func TestProxyReportsRefusalsAndFailures(t *testing.T) {
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	for host, want := range map[string]string{"own.example.com": "Forbidden", "gone.example.com": "Bad Gateway"} {
+	for host, want := range map[string]int{"own.example.com": http.StatusForbidden, "gone.example.com": http.StatusBadGateway} {
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+host+"/", http.NoBody)
 		if err != nil {
 			t.Fatal(err)
@@ -303,10 +303,10 @@ func TestProxyReportsRefusalsAndFailures(t *testing.T) {
 		if err == nil {
 			_ = response.Body.Close()
 		}
-		if err == nil || !strings.Contains(err.Error(), want) {
+		if err == nil || !strings.Contains(err.Error(), http.StatusText(want)) {
 			t.Fatalf("%s: %v", host, err)
 		}
-		if status, _ := fetch(t, client, "http://"+host+"/", nil); status != http.StatusBadGateway {
+		if status, _ := fetch(t, client, "http://"+host+"/", nil); status != want {
 			t.Fatalf("%s: status %d", host, status)
 		}
 	}

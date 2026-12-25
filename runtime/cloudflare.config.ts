@@ -20,8 +20,9 @@ export default defineConfig({
     // Logs would record the links to files, which need no login.
     observability: { enabled: false },
     env: {
-      // NETWORK, the way to the sites, is not deployed yet. Without it the relay
-      // answers 502 and Chrome opens no site.
+      // The way to the sites, and also to the owner's private hosts. The relay
+      // refuses those.
+      NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" }),
       // The code uses ctx.exports. With this binding the deployment reads the ID
       // of the class from the new version, which its token may read. Otherwise
       // it asks for the list of all classes in the account.

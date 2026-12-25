@@ -312,22 +312,38 @@ Two rules outside the Worker were considered on 2026-12-24:
   reaches the owner's devices or public sites. It stays an option as a second
   barrier.
 
-Test on Cloudflare with synthetic public names and a listener on the private
-side, before any real site is opened:
+Unit tests cover aliases and names with both a public and a private address.
+Test the rest on Cloudflare before any real site is opened. The relay answers
+403 for a destination that it refuses and 502 for one that it tried and could
+not reach. Chrome gets the same status for a request over plain HTTP, and
+`network.start()` and `network.stop()` in an `execute` script show it. The relay
+runs the same check for HTTPS, but Chrome then reports both cases as
+`ERR_TUNNEL_CONNECTION_FAILED`. Use a public wildcard DNS service that returns
+the address written in the name, such as `10.0.0.1.nip.io`.
 
-1. Run a small Worker locally with the same binding set to `remote`. Connect it
-   to the address of a private tunnel route and of a device, on ports 80 and
-   443. The listener must get the connection. Otherwise the next step proves
-   nothing.
-2. Open names with those addresses in Chrome, also through an alias and beside a
-   public address. The listener must get no connection.
-3. Change a name from a public to a private address while Chrome uses it, and
-   repeat.
-4. Chrome must open public sites over IPv4 and IPv6, also sites behind
-   Cloudflare. Workers may not
+1. Open a name that points to a public address. It must open. Otherwise a
+   refusal proves nothing about names of this form.
+2. Open names of the same form that point to an address of each refused range,
+   over HTTP and HTTPS. Every plain request must give 403, and never a page or
+   502. 502 means that the name had no answer or that the relay tried to
+   connect.
+3. Open a name whose answer changes between a public and a private address many
+   times. Each request must give 403 or the public site.
+4. Open the addresses themselves and the owner's own hosts. The answer must be
+   403.
+5. Open public sites over IPv4 and IPv6, also sites behind Cloudflare. Workers
+   may not
    [connect to Cloudflare's addresses](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/)
-   directly, and the documentation does not say whether the binding may. The
-   owner's devices must still reach their private hosts.
+   directly, and the documentation does not say whether the binding may.
+6. Read the account's Gateway network log for the time of the test. It must list
+   the connections to the public sites and none from Lustret to a refused
+   address.
+
+An earlier version of this plan first connected a second Worker to a listener on
+the private side, to show that the binding reaches it. The 403 and the log make
+that unnecessary: they show that no connection was tried, whether or not
+something listens there. That test would also have needed the deployment token
+outside a release.
 
 Keep Gateway's TLS decryption off for this traffic. With it Gateway would read
 what the browser exchanges with a site. Gateway's logs can still hold each
