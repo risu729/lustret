@@ -18,12 +18,14 @@ const unanswered = Symbol("unanswered");
 // A process that has ended already.
 const quick = (code, text = "") => ({ exitCode: code, stdout: new Response(text).body });
 
+const named = (argv) => /^\/files\/(in|out)$/u.exec(argv.at(-1))[1];
+
 // What the guest does with the files of the task. report prints the complete
-// ones. The mount ends once it is unmounted.
+// ones. A mount ends once it is unmounted.
 function filesystem({ report = () => "", unmount = () => 0 }) {
   const steps = [];
   const recorded = [];
-  const mounted = Promise.withResolvers();
+  const mounted = { in: Promise.withResolvers(), out: Promise.withResolvers() };
   return {
     steps,
     recorded,
@@ -31,19 +33,21 @@ function filesystem({ report = () => "", unmount = () => 0 }) {
     exec(argv) {
       if (argv.includes("/usr/local/bin/tigrisfs")) {
         assert(argv.includes("--clear-groups"));
-        steps.push("mount");
-        return { exitCode: mounted.promise };
+        const name = named(argv);
+        assert.equal(argv.at(-2), `files:${name}`);
+        steps.push(`mount ${name}`);
+        return { exitCode: mounted[name].promise };
       }
       if (argv[0] === "/usr/bin/pkill") {
         steps.push("kill");
-        mounted.resolve(137);
+        for (const { resolve } of Object.values(mounted)) resolve(137);
         return quick(0);
       }
       if (argv.at(-1).includes("exec rm -rf")) return quick(0);
       if (argv[0] === "/usr/bin/umount") {
-        steps.push(["unmount", ...argv.slice(1, -1)].join(" "));
+        steps.push(["unmount", ...argv.slice(1, -1), named(argv)].join(" "));
         const code = unmount(argv);
-        if (code === 0) mounted.resolve(0);
+        if (code === 0) mounted[named(argv)].resolve(0);
         return quick(code);
       }
       if (argv.at(-1) !== "files") return null;
@@ -151,7 +155,7 @@ test("the files are mounted before Chrome and reported on request", async () => 
   let text = "";
   const { files, start } = setup({ report: () => text });
   const browser = await start();
-  assert.deepEqual(files.steps, ["mount", "report"]);
+  assert.deepEqual(files.steps, ["mount in", "mount out", "report"]);
   text = '{"name":"a b.txt","bytes":3}\n{"name":"c","bytes":0}\n';
   await browser.report();
   // A report that fails changes nothing and hides no outcome.
@@ -179,7 +183,7 @@ test("the mount is gone before Chrome is asked to close", async () => {
   closing(browser);
   await turn();
   await turn();
-  assert.deepEqual(files.steps, ["report", "unmount"]);
+  assert.deepEqual(files.steps, ["report", "unmount in", "unmount out"]);
   lease.abort();
 });
 
@@ -205,8 +209,34 @@ test("a storage that does not answer holds up neither replies nor a save", async
   closing(browser);
   await turn();
   await turn();
-  assert.deepEqual(files.steps, ["report", "unmount", "kill", "unmount --lazy"]);
+  assert.deepEqual(files.steps, [
+    "report",
+    "unmount in",
+    "unmount out",
+    "kill",
+    "unmount --lazy in",
+    "unmount --lazy out",
+  ]);
   assert.equal(supervisor.aborted, false);
+});
+
+test("only a busy mount is detached", async () => {
+  const { files, lease, start } = setup({
+    unmount: (argv) => (named(argv) === "in" && !argv.includes("--lazy") ? 32 : 0),
+  });
+  const browser = await start();
+  files.steps.length = 0;
+  closing(browser);
+  await turn();
+  await turn();
+  assert.deepEqual(files.steps, [
+    "report",
+    "unmount in",
+    "unmount out",
+    "kill",
+    "unmount --lazy in",
+  ]);
+  lease.abort();
 });
 
 test("Chrome does not start without the mount", async () => {

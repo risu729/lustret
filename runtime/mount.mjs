@@ -1,4 +1,4 @@
-import { openMount, openMountKill, openReport, openUnmount } from "./guest.mjs";
+import { directories, openMount, openMountKill, openReport, openUnmount } from "./guest.mjs";
 
 const mountLimit = 15_000;
 // Most files are stored when a script ends. A later report finds the others.
@@ -22,8 +22,12 @@ async function within(limit, work) {
 // Mount the files of the task in a started container. record gets the name and
 // size of every complete file that the storage has confirmed to the guest.
 export async function mountFiles({ container, signal, record }) {
-  const process = await openMount(container, signal);
-  const exited = process.exitCode.catch(ignore);
+  const mounts = await Promise.all(
+    Object.keys(directories).map(async (name) => {
+      const { exitCode } = await openMount(container, name, signal);
+      return { name, exited: exitCode.catch(ignore) };
+    }),
+  );
 
   async function read() {
     const guest = await openReport(container, signal);
@@ -54,8 +58,8 @@ export async function mountFiles({ container, signal, record }) {
     }
   }
 
-  async function unmount(...options) {
-    const guest = await openUnmount(container, signal, options);
+  async function unmount(name, ...options) {
+    const guest = await openUnmount(container, name, signal, options);
     if ((await guest.exitCode) !== 0) throw new Error("Unavailable files");
   }
   const kill = async () => (await openMountKill(container, signal)).exitCode;
@@ -70,15 +74,19 @@ export async function mountFiles({ container, signal, record }) {
     // a lost login.
     async close() {
       if (!late) await report(lastReportLimit).catch(ignore);
-      try {
-        await within(unmountLimit, unmount());
-        // It still writes what is left, such as an unfinished download.
-        await within(unmountLimit, exited).catch(() => within(unmountLimit, kill()));
-      } catch {
-        // Busy or stuck.
-        await within(unmountLimit, kill());
-        await within(unmountLimit, unmount("--lazy"));
-      }
+      const tried = await Promise.allSettled(
+        mounts.map(({ name }) => within(unmountLimit, unmount(name))),
+      );
+      const left = mounts.filter((_, index) => tried[index].status === "rejected");
+      // The others still write what is left, such as an unfinished download.
+      const ended = mounts.filter((each) => !left.includes(each)).map(({ exited }) => exited);
+      const stuck = await within(unmountLimit, Promise.all(ended)).then(
+        () => false,
+        () => true,
+      );
+      if (!left.length && !stuck) return;
+      await within(unmountLimit, kill());
+      await Promise.all(left.map(({ name }) => within(unmountLimit, unmount(name, "--lazy"))));
     },
   };
 }

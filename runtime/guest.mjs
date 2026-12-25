@@ -70,7 +70,11 @@ export function openView(container, id, signal) {
 // The mount needs root until it has opened /dev/fuse. It then changes to a user
 // of its own, so that nothing beside Chrome can stop or read it. It holds no
 // real storage key: the runtime answers on this name, for this task only.
-const mount = [
+// Only a client adds files to in/, and they must show up soon. Only this mount
+// writes below out/, so what it knows stays true. browse looks for a new file
+// about ten times around every write, and each time costs two calls otherwise.
+export const directories = { in: "1s", out: "24h" };
+const mount = (name) => [
   "/usr/bin/setpriv",
   "--clear-groups",
   "--",
@@ -96,8 +100,7 @@ const mount = [
   "--part-sizes=8:10000",
   "--multipart-copy-threshold=5000",
   "--memory-limit=256",
-  // An upload must show up soon after it ends.
-  "--stat-cache-ttl=1s",
+  `--stat-cache-ttl=${directories[name]}`,
   "--file-mode=0600",
   "--dir-mode=0700",
   "--uid=10001",
@@ -106,24 +109,24 @@ const mount = [
   "--setgid=10003",
   "-o",
   "allow_other,default_permissions,nosuid,nodev,noexec",
-  "files",
-  "/files",
+  `files:${name}`,
+  `/files/${name}`,
 ];
 
 const quiet = { user: "0:0", cwd: "/", stdout: "ignore", stderr: "ignore" };
 
-export function openMount(container, signal) {
+export function openMount(container, name, signal) {
   signal.throwIfAborted();
-  return container.exec(mount, { ...quiet, signal });
+  return container.exec(mount(name), { ...quiet, signal });
 }
 
 // The mount then writes what is left and exits.
-export function openUnmount(container, signal, options) {
+export function openUnmount(container, name, signal, options) {
   signal.throwIfAborted();
-  return container.exec(["/usr/bin/umount", ...options, "/files"], { ...quiet, signal });
+  return container.exec(["/usr/bin/umount", ...options, `/files/${name}`], { ...quiet, signal });
 }
 
-// Every call that waits for the mount then fails at once. The end of an exec's
+// Ends every mount. Every call that waits for one then fails at once. The end of an exec's
 // signal did not stop the mount in a local trial.
 export function openMountKill(container, signal) {
   signal.throwIfAborted();

@@ -284,7 +284,7 @@ type companion interface {
 // Without the mount a download would stay in a Container that nobody keeps.
 func (b *browser) keepDownloads(deadline time.Time) bool {
 	params := map[string]string{"behavior": "deny"}
-	if share.Mounted(share.Root, "/") {
+	if share.Mounted(share.Output, share.Root) {
 		params = map[string]string{"behavior": "allow", "downloadPath": share.Output}
 	}
 	return b.call("Browser.setDownloadBehavior", params, &struct{}{}, deadline)

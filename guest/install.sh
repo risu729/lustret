@@ -12,8 +12,8 @@ as_guest=("${drop[@]}" --reuid guest --regid guest -- env HOME=/tmp/out)
 install -D -m 0555 /checked/browse /opt/lustret/browse
 install -m 0555 /supervisor /pateat /role /view /opt/lustret/
 install -m 0555 /report /opt/lustret/files
-# The runtime mounts the files of the task here.
-install -d -m 0755 /files
+# The runtime mounts the files of the task on the last two.
+install -d -m 0755 /files /files/in /files/out
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
 install -D -m 0444 /websocket-license /usr/share/doc/coder-websocket/LICENSE
 install -D -m 0555 /scripts/browse.sh /usr/local/bin/browse
