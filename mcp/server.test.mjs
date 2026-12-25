@@ -443,6 +443,15 @@ test("Only a completed operation without an error counts as a success", async (t
   assert.ok(!(await use("status", { task })).isError);
 });
 
+test("Status returns the result of a script whose reply came too late", async (t) => {
+  const reply = { ...examples.status[1], result: ran.result };
+  const { use } = await connected(t, async () => reply);
+  const { isError, content } = await use("status", { task, operation });
+  assert.ok(!isError);
+  assert.equal(JSON.parse(content[0].text).result.text, "Order 42");
+  assert.deepEqual(content.slice(1), [{ type: "image", ...image }]);
+});
+
 test("A long page title does not hide the reply", async (t) => {
   const { use } = await connected(t, async () => ({
     ...ran,

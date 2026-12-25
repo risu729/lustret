@@ -81,6 +81,17 @@ export const signIn = v.strictObject({
   // How many more items match.
   more: v.optional(count()),
 });
+const result = v.strictObject({
+  text: v.pipe(v.string(), v.maxLength(limits.text)),
+  truncated: v.boolean(),
+  screenshots: list(
+    v.strictObject({
+      mimeType: v.picklist(["image/png", "image/jpeg", "image/webp"]),
+      data: v.pipe(v.string(), v.maxLength(limits.image), v.base64()),
+    }),
+    limits.images,
+  ),
+});
 const page = v.strictObject({ tab, title: shortened(256), signIn: v.optional(signIn) });
 // Once an operation is admitted, every reply about it is a receipt.
 const receipt = {
@@ -120,26 +131,16 @@ export const outputs = {
     ...receipt,
     tabs: list(page),
     files: list(file),
-    // Null when this call did not see the operation end, also for a replay.
-    result: v.nullable(
-      v.strictObject({
-        text: v.pipe(v.string(), v.maxLength(limits.text)),
-        truncated: v.boolean(),
-        screenshots: list(
-          v.strictObject({
-            mimeType: v.picklist(["image/png", "image/jpeg", "image/webp"]),
-            data: v.pipe(v.string(), v.maxLength(limits.image), v.base64()),
-          }),
-          limits.images,
-        ),
-      }),
-    ),
+    // Null if the operation has not ended with one or the runtime no longer has it.
+    result: v.nullable(result),
   }),
   status: v.strictObject({
     ...receipt,
     browser: v.picklist(["not_started", "running", "stopped"]),
     tabs: list(page),
     files: list(file),
+    // Only if the call names an operation.
+    result: v.optional(v.nullable(result)),
   }),
   cancel: v.strictObject(receipt),
   close_session: v.strictObject({ closed: v.literal(true) }),

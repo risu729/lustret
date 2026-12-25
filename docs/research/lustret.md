@@ -159,7 +159,9 @@ incomplete. Choices made there, all open to change:
 - For a call that names a task, any other error or malformed reply is withheld
   and reported as an operation that may have run.
 - The Worker answers after 45 seconds at the latest. The agent then calls
-  `status` or `cancel`.
+  `status` or `cancel`. If `status` names the last operation, it also returns
+  the result of its script. The task's object keeps that in memory only, until
+  the next operation. A restart of the object loses it.
 
 On the private side a Durable Object must own an admitted operation
 independently of the call, because Cloudflare can stop the work of a call whose

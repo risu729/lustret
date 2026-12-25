@@ -104,6 +104,10 @@ export function session({
   let run = null;
   // A start that has not settled can still bring a container up.
   let starting = false;
+  // The result of the last script, for a caller that no longer got the reply. It
+  // is stored nowhere, and the next operation replaces it.
+  let kept = null;
+  const keptFor = (id) => (kept?.id === id ? kept.result : null);
   // The records are gone, and their tables with them.
   let cleaned = false;
 
@@ -247,7 +251,9 @@ export function session({
     if (message !== undefined)
       sql.exec("INSERT OR REPLACE INTO takeover VALUES (1, ?, ?, 0)", message, address);
     const idle = personNeeded ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
-    return finish(ended, { text, truncated, screenshots }, idle);
+    const result = { text, truncated, screenshots };
+    if (text !== undefined) kept = { id, result };
+    return finish(ended, result, idle);
   }
 
   async function own(owned, scope, admitted, send, idleLimit) {
@@ -314,10 +320,11 @@ export function session({
             ...receipt(admitted),
             tabs: openTabs(),
             files: files.list(),
-            result: null,
+            result: keptFor(operation),
           },
         };
       // No wait between admission and these lines.
+      kept = null;
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
@@ -448,6 +455,7 @@ export function session({
         browser,
         tabs: browser === "running" ? openTabs() : [],
         files: files.list(),
+        ...(operation && { result: keptFor(operation) }),
       };
     },
     async cancel({ operation }) {
