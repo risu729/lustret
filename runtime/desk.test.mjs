@@ -95,6 +95,21 @@ test("the screen is ready once Selkies takes the password, and ends for good", a
   assert.equal(new Set([...other.passwords, ...state.passwords]).size, 4);
 });
 
+test("Selkies never gets two connections at once, but every request for a file", async () => {
+  const state = guest([200]);
+  const { ask } = await state.open();
+  const at = [];
+  const start = performance.now();
+  const connect = async (path) => {
+    await ask(path, { Upgrade: "websocket" });
+    at.push([path, performance.now() - start]);
+  };
+  await Promise.all([connect("/a"), connect("/b"), ask("/c")]);
+  assert.deepEqual(state.asked.slice(1), ["/c", "/a", "/b"]);
+  assert(at[0][1] < 300 && at[1][1] > 700, String(at));
+  state.lease.abort();
+});
+
 test("a Selkies that does not start leaves no screen", async () => {
   const died = guest([0]);
   died.ended.resolve(1);

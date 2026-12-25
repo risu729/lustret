@@ -5,6 +5,9 @@ const port = 8082;
 const startLimit = 15_000;
 const endLimit = 5000;
 const poll = 200;
+// Selkies closes a connection that starts less than half a second after the last
+// one from the same address, and all of them come from this object.
+const spacing = 750;
 const ignore = () => {};
 const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 // The page then sends no compressed messages, which inputOf could not read.
@@ -61,8 +64,15 @@ export async function openDesk({ container, signal, limit = startLimit }) {
       redirect: "manual",
       signal: until,
     });
-  const ask = (path, headers, act = false) =>
-    request(path, headers, closing, act ? passwords.act : passwords.look);
+  let next = 0;
+  async function ask(path, headers, act = false) {
+    if (headers?.Upgrade) {
+      const wait = Math.max(0, next - Date.now());
+      next = Date.now() + wait + spacing;
+      await sleep(wait);
+    }
+    return request(path, headers, closing, act ? passwords.act : passwords.look);
+  }
   // Selkies answers this path without the password too.
   async function silent() {
     const patience = AbortSignal.timeout(1000);
