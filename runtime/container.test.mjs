@@ -22,10 +22,10 @@ const named = (argv) => /^\/files\/(in|out)$/u.exec(argv.at(-1))[1];
 
 // What the guest does with the files of the task. report prints the complete
 // ones. A mount ends once it is unmounted.
-function filesystem({ report = () => "", unmount = () => 0 }) {
+function filesystem({ report = () => "", unmount = () => 0, look = () => 1, mount = () => true }) {
   const steps = [];
   const recorded = [];
-  const mounted = { in: Promise.withResolvers(), out: Promise.withResolvers() };
+  const mounted = {};
   return {
     steps,
     recorded,
@@ -36,7 +36,15 @@ function filesystem({ report = () => "", unmount = () => 0 }) {
         const name = named(argv);
         assert.equal(argv.at(-2), `files:${name}`);
         steps.push(`mount ${name}`);
+        mounted[name] = Promise.withResolvers();
+        mounted[name].attached = mount(name);
+        if (!mounted[name].attached) mounted[name].resolve(1);
         return { exitCode: mounted[name].promise };
+      }
+      if (argv[0] === "/usr/bin/stat") {
+        const [, name] = /^\/files\/(in|out)\/\.[0-9a-f-]{36}$/u.exec(argv[1]);
+        steps.push(`look ${name}`);
+        return { exitCode: look(name) };
       }
       if (argv[0] === "/usr/bin/pkill") {
         steps.push("kill");
@@ -46,9 +54,15 @@ function filesystem({ report = () => "", unmount = () => 0 }) {
       if (argv.at(-1).includes("exec rm -rf")) return quick(0);
       if (argv[0] === "/usr/bin/umount") {
         steps.push(["unmount", ...argv.slice(1, -1), named(argv)].join(" "));
-        const code = unmount(argv);
-        if (code === 0) mounted[named(argv)].resolve(0);
+        const mounting = mounted[named(argv)];
+        const code = mounting.attached ? unmount(argv) : 32;
+        if (code === 0) mounting.resolve(0);
+        mounting.attached &&= code !== 0;
         return quick(code);
+      }
+      if (argv[0] === "/usr/bin/grep") {
+        const [, name] = /^ \/files\/(in|out) $/u.exec(argv[2]);
+        return quick(mounted[name].attached ? 0 : 1);
       }
       if (argv.at(-1) !== "files") return null;
       steps.push("report");
@@ -56,6 +70,16 @@ function filesystem({ report = () => "", unmount = () => 0 }) {
       // Not even an abort ends a process that waits for the storage.
       if (text === unanswered)
         return { exitCode: new Promise(() => {}), stdout: new ReadableStream() };
+      if (text instanceof Promise)
+        return {
+          exitCode: text.then(() => 0),
+          stdout: new ReadableStream({
+            async start(output) {
+              output.enqueue(new TextEncoder().encode(await text));
+              output.close();
+            },
+          }),
+        };
       return quick(text === null ? 1 : 0, text ?? "");
     },
   };
@@ -218,6 +242,113 @@ test("a storage that does not answer holds up neither replies nor a save", async
     "unmount --lazy out",
   ]);
   assert.equal(supervisor.aborted, false);
+});
+
+// Lets a script run while time passes in the steps of the runtime's own timers.
+async function wait(t, seconds) {
+  for (let left = seconds; left > 0; left -= 5) {
+    t.mock.timers.tick(5000);
+    // oxlint-disable-next-line no-await-in-loop -- Time passes in order.
+    for (let turns = 10; turns > 0; turns -= 1) await turn();
+  }
+}
+
+for (const [what, look, expected] of [
+  ["that answers stays", () => 1, []],
+  [
+    "that no longer answers during a script is replaced",
+    (name) => (name === "out" ? new Promise(() => {}) : 1),
+    ["kill", "unmount --lazy in", "unmount --lazy out", "mount in", "mount out"],
+  ],
+])
+  test(`a mount ${what}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { files, lease, outputs, start } = setup({ look });
+    const browser = await start();
+    files.steps.length = 0;
+    const script = assert.rejects(
+      browser.run({ script: "1", tab: 1 }, new AbortController().signal),
+    );
+    await wait(t, 15);
+    assert.deepEqual(files.steps, []);
+    await wait(t, 80);
+    assert.deepEqual(
+      files.steps.filter((step) => !step.startsWith("look")),
+      expected,
+    );
+    lease.abort();
+    outputs.at(-1).close();
+    await script;
+    // Nothing looks at the mounts between two scripts.
+    files.steps.length = 0;
+    await wait(t, 60);
+    assert.deepEqual(files.steps, []);
+  });
+
+test("a script that has to stop does not wait long for a silent mount", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { files, lease, outputs, start } = setup({ look: () => new Promise(() => {}) });
+  const browser = await start();
+  const stop = new AbortController();
+  const script = assert.rejects(browser.run({ script: "1", tab: 1 }, stop.signal));
+  await wait(t, 5);
+  files.steps.length = 0;
+  stop.abort();
+  await wait(t, 5);
+  assert.deepEqual(files.steps, ["look in", "look out"]);
+  await wait(t, 10);
+  assert.equal(files.steps.at(-1), "mount out");
+  lease.abort();
+  outputs.at(-1).close();
+  await script;
+});
+
+test("a report that ran during a kill does not count", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let text = "";
+  const { files, start } = setup({
+    report: () => text,
+    unmount: (argv) => (argv.includes("--lazy") ? 0 : 32),
+  });
+  const browser = await start();
+  const cut = Promise.withResolvers();
+  text = cut.promise;
+  const late = browser.report();
+  await wait(t, 20);
+  await late;
+  closing(browser);
+  await wait(t, 5);
+  assert(files.steps.includes("kill"));
+  cut.resolve('{"name":"a","bytes":1}\n');
+  await wait(t, 5);
+  assert.deepEqual(files.recorded, [[]]);
+});
+
+test("a mount that does not come back is tried again, and the profile is saved", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let broken = false;
+  let tries = 0;
+  const { lease, outputs, start } = setup({
+    look: () => (broken ? new Promise(() => {}) : 1),
+    mount(name) {
+      if (!broken || name === "in") return true;
+      tries += 1;
+      return false;
+    },
+  });
+  const browser = await start();
+  broken = true;
+  const script = assert.rejects(browser.run({ script: "1", tab: 1 }, new AbortController().signal));
+  await wait(t, 140);
+  assert(tries > 1);
+  outputs.at(-1).close();
+  await script;
+  const closed = browser.close();
+  closed.catch(() => {});
+  await wait(t, 20);
+  // It now waits for the supervisor, and no longer for the files.
+  assert.equal(await settled(closed), false);
+  lease.abort();
 });
 
 test("only a busy mount is detached", async () => {

@@ -74,7 +74,10 @@ export function containerGuest({ container, image, instance, prepare, record, le
       return {
         ...browser,
         async run(input, stop) {
-          const outcome = await runScript({ container, lease: signal, input, stop });
+          const outcome = await files.during(
+            runScript({ container, lease: signal, input, stop }),
+            stop,
+          );
           // The outcome of the script is known, whatever happens to its files. A
           // caller that stopped it does not wait for them.
           if (!outcome.stopped) await files.report().catch(ignore);
