@@ -35,6 +35,10 @@ The owner's infrastructure repository declares the last two, the `production`
 environment and both public hosts. A release names no host, and cf 1.4.0 then
 leaves the attached ones as they are.
 
+`MCP_HOST` and `FILES_HOST` must equal the attached hosts. The public Worker
+answers 404 on any other host, and a release does not notice the difference.
+After a change of a host, change the setting and run the workflow by hand.
+
 ## Settings
 
 The `production` environment holds `CLOUDFLARE_API_TOKEN`,
