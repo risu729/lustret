@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -18,15 +17,6 @@ const endpoint = new URL(`https://${conf.MCP_HOST}/mcp`);
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const keys = () => async () => publicKey;
 const now = Math.floor(Date.now() / 1000);
-const [html, style] = await Promise.all(
-  ["html", "css"].map((kind) => readFile(new URL(`page/page.${kind}`, import.meta.url), "utf8")),
-);
-const names = ["main", "page", "panel", "screen", "list", "tasks"];
-const texts = await Promise.all(
-  names.map((name) => readFile(new URL(`page/${name}.js`, import.meta.url), "utf8")),
-);
-const scripts = Object.fromEntries(names.map((name, index) => [name, texts[index]]));
-const page = { html, style, scripts };
 
 function token(extra = {}, key = privateKey) {
   return new SignJWT({
@@ -126,7 +116,7 @@ async function connected(t, call) {
   await client.connect(
     new StreamableHTTPClientTransport(endpoint, {
       requestInit: { headers: { "cf-access-jwt-assertion": jwt } },
-      fetch: (url, init) => serve(new Request(url, init), env, { page, resolveKeys: keys }),
+      fetch: (url, init) => serve(new Request(url, init), env, { resolveKeys: keys }),
     }),
   );
   t.after(() => client.close());
@@ -163,7 +153,6 @@ test("The host for files only passes on links", async () => {
         ...env,
         ...extra,
       },
-      { page },
     );
   const { headers } = await get(env.FILES_HOST);
   assert.deepEqual(
@@ -223,7 +212,7 @@ test("Only the owner's Access assertion reaches the transport", async () => {
     [request(jwt, new URL(`/task/${task}/other`, endpoint), { method: "GET" }), 404],
     [request(null, new URL(`/task/${task}`, endpoint), { method: "GET" }), 401],
     [request(null, new URL(`/task/${task}/live`, endpoint), { method: "GET" }), 401],
-    [request(null, new URL("/task/page.js", endpoint), { method: "GET" }), 401],
+    [request(null, new URL("/assets/index-a1.js", endpoint), { method: "GET" }), 401],
     [request(null, new URL("/desk/1.2.3/a.js", endpoint), { method: "GET" }), 401],
     [request(null), 401],
     [request("broken"), 401],
@@ -244,7 +233,7 @@ test("Only the owner's Access assertion reaches the transport", async () => {
   ];
   await Promise.all(
     rejected.map(async ([sent, status]) => {
-      const response = await serve(sent, conf, { page, resolveKeys: keys });
+      const response = await serve(sent, conf, { resolveKeys: keys });
       assert.equal(response.status, status);
       assert.equal(response.headers.get("cache-control"), "no-store");
       assert.equal(await response.text(), "");
@@ -258,42 +247,53 @@ test("Only the owner's Access assertion reaches the transport", async () => {
       ["ACCESS_ISSUER", "http://owner-test.cloudflareaccess.com"],
       ["ACCESS_AUDIENCE", ""],
     ].map(async ([name, value]) => {
-      const response = await serve(
-        request(jwt),
-        { ...conf, [name]: value },
-        { page, resolveKeys: keys },
-      );
+      const response = await serve(request(jwt), { ...conf, [name]: value }, { resolveKeys: keys });
       assert.equal(response.status, 503);
     }),
   );
 });
 
 test("The owner's page is served without anything about the task", async () => {
-  const env = { ...conf, RUNTIME: { fetch: () => assert.fail("The runtime was called") } };
+  const known = new Set(["/page/index.html", "/assets/index-a_1.js"]);
+  const env = {
+    ...conf,
+    RUNTIME: { fetch: () => assert.fail("The runtime was called") },
+    ASSETS: {
+      async fetch(url) {
+        const { pathname } = new URL(url);
+        return new Response(pathname, { status: known.has(pathname) ? 200 : 404 });
+      },
+    },
+  };
   const get = async (path) =>
     serve(request(await token(), new URL(path, endpoint), { method: "GET" }), env, {
-      page,
       resolveKeys: keys,
     });
   const served = await get(`/task/${task}`);
-  assert.equal(await served.text(), html);
+  assert.equal(await served.text(), "/page/index.html");
   const policy = served.headers.get("content-security-policy");
   for (const part of ["default-src 'none'", "frame-ancestors 'none'", "script-src 'self'"])
     assert(policy.split("; ").includes(part));
   assert(policy.includes(`connect-src wss://${conf.MCP_HOST};`));
   assert.equal(served.headers.get("cache-control"), "no-store");
-  assert.equal(await (await get("/task/page.css")).text(), style);
-  // Everything that the page and its scripts name is there.
-  assert.deepEqual(html.match(/"\/[^"]+"/gu), ['"/task/page.css"', '"/task/main.js"']);
-  for (const [name, text] of Object.entries(scripts)) {
-    // oxlint-disable-next-line no-await-in-loop -- A few local requests.
-    assert.equal(await (await get(`/task/${name}.js`)).text(), text);
-    for (const [, other] of text.matchAll(/ from "\.\/(\w+)\.js"/gu)) assert(names.includes(other));
-  }
   for (const path of ["/", "/profile/shopping"])
     // oxlint-disable-next-line no-await-in-loop -- Two local requests.
-    assert.equal(await (await get(path)).text(), html);
-  for (const path of ["/profile/", "/profile/a/b", "/profile/A", "/profile", "/other"])
+    assert.equal(await (await get(path)).text(), "/page/index.html");
+  // The name of a built file changes with it, so a browser can keep the file.
+  const script = await get("/assets/index-a_1.js");
+  assert.equal(await script.text(), "/assets/index-a_1.js");
+  assert.match(script.headers.get("cache-control"), /^private, .*immutable$/u);
+  const old = await get("/assets/index-b.js");
+  assert.deepEqual([old.status, old.headers.get("cache-control")], [404, "no-store"]);
+  for (const path of [
+    "/profile/",
+    "/profile/a/b",
+    "/profile/A",
+    "/profile",
+    "/other",
+    "/page/index.html",
+    "/task/x",
+  ])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
     assert.equal((await get(path)).status, 404, path);
 });
@@ -319,7 +319,7 @@ test("Only the owner's page can open a connection to a task", async () => {
         headers,
       }),
       env,
-      { page, resolveKeys: keys },
+      { resolveKeys: keys },
     );
   const { origin } = endpoint;
   const upgrade = "websocket";
@@ -364,7 +364,6 @@ test("The screen's files never come from the guest", async () => {
       request(await token(), new URL(path, `${endpoint.origin}/task/${task}/`), { method }),
       env,
       {
-        page,
         resolveKeys: keys,
       },
     );
@@ -427,7 +426,7 @@ test("An older protocol version cannot start or call anything", async () => {
         headers: { ...headers, ...(version ? { "mcp-protocol-version": version } : {}) },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
-      const response = await serve(sent, env, { page, resolveKeys: keys });
+      const response = await serve(sent, env, { resolveKeys: keys });
       assert.equal(response.status, 400);
       assert.ok((await response.json()).error);
     }),
@@ -680,5 +679,5 @@ test("A request body has a limit that fits the longest script", async (t) => {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ padding: "a".repeat(512 * 1024) }),
   });
-  assert.equal((await serve(sent, env, { page, resolveKeys: keys })).status, 413);
+  assert.equal((await serve(sent, env, { resolveKeys: keys })).status, 413);
 });

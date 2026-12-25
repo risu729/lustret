@@ -497,9 +497,13 @@ test("the owner sees and uses the screen of Chrome in the image", limit, async (
 await handoff("Type something");`;
   const { use, visit, task, path, state, picture, act, goOn } = await helped(t, script);
   // Selkies' page and the files that it loads are of the release in the image.
-  const frame = await (await visit(`${path}/look/`)).text();
-  const files = [...frame.matchAll(/"(\/desk\/[^"]+)"/gu)].map(([, file]) => file);
-  assert(files.length > 5);
+  const pages = await Promise.all([visit(path), visit(`${path}/look/`)]);
+  const texts = await Promise.all(pages.map((one) => one.text()));
+  const [own, desk] = texts.map((text) =>
+    [...text.matchAll(/"(\/(?:assets|desk)\/[^"]+)"/gu)].map(([, file]) => file),
+  );
+  assert.deepEqual([own.length, desk.length > 5], [2, true]);
+  const files = [...own, ...desk];
   const served = await Promise.all(files.map((file) => visit(file)));
   assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
   assert.equal((await visit(`${path}/look/api/status`)).status, 200);

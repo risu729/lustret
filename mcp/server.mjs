@@ -2,7 +2,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import * as v from "valibot";
 import { authorize } from "./access.mjs";
-import { deskFile, deskPage, deskTransfer, socket } from "./desk.mjs";
+import { assetFile, deskPage, deskTransfer, socket } from "./desk.mjs";
 import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 
 // Answer before the Portal ends the request at 60 seconds. Status reports what
@@ -214,46 +214,44 @@ const listPath = "/live";
 const profilePath = /^\/profile\/[a-z0-9-]{1,64}$/u;
 // Selkies' page itself is only there for a task, where it has its policy.
 const deskPath = /^\/desk\/[\w./-]+(?<!\.html)$/u;
+// What the build made for the owner's pages, with a digest in each name but that of
+// the licenses.
+const builtPath = /^\/assets\/[\w-]+\.\w+$/u;
+const isFile = (path) => deskPath.test(path) || builtPath.test(path);
 const isPage = (path) =>
   path === "/" ||
   path === listPath ||
   path.startsWith("/task/") ||
   profilePath.test(path) ||
-  deskPath.test(path);
+  isFile(path);
 
-// The page is the same for every task. Its script asks for the task.
-function pageFiles(host, { html, style, scripts }) {
+// One page for every address. Its script asks the runtime what to show.
+async function ownerPage(env) {
+  const page = await assetFile("/page/index.html", env);
   const policy = [
     "default-src 'none'",
     "script-src 'self'",
     "style-src 'self'",
     "img-src data:",
-    `connect-src wss://${host}`,
+    `connect-src wss://${env.MCP_HOST}`,
     "frame-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
   ].join("; ");
-  return {
-    page: [html, "text/html; charset=utf-8", policy],
-    "/task/page.css": [style, "text/css; charset=utf-8", policy],
-    ...Object.fromEntries(
-      Object.entries(scripts).map(([name, script]) => [
-        `/task/${name}.js`,
-        [script, "text/javascript; charset=utf-8", policy],
-      ]),
-    ),
-  };
+  page.headers.set("Content-Security-Policy", policy);
+  page.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  return page;
 }
 
 // The page where the owner acts in the browser of a task, and its connection to
 // the runtime. The caller has checked the login, which ends at until.
-async function serveTakeover(request, env, page, until) {
+async function serveTakeover(request, env, until) {
   const { pathname, origin } = new URL(request.url);
-  if (deskPath.test(pathname)) {
+  if (isFile(pathname)) {
     if (request.method !== "GET") return respond(405, null, "GET");
     try {
-      const file = await deskFile(pathname, env);
+      const file = await assetFile(pathname, env);
       const response = respond(file.status, file);
       if (file.ok) response.headers.set("Cache-Control", "private, max-age=31536000, immutable");
       return response;
@@ -299,20 +297,16 @@ async function serveTakeover(request, env, page, until) {
       return respond(500);
     }
   }
-  const file = pathname.startsWith("/task/") && !task ? pathname : "page";
-  const found = pageFiles(env.MCP_HOST, page)[file];
-  if (!found) return respond(404);
-  const [body, type, policy] = found;
-  const headers = {
-    "Content-Type": type,
-    "Content-Security-Policy": policy,
-    "Cross-Origin-Opener-Policy": "same-origin",
-    "Cross-Origin-Resource-Policy": "same-origin",
-  };
-  return respond(200, new Response(body, { headers }));
+  if (pathname.startsWith("/task/") && !task) return respond(404);
+  try {
+    const page = await ownerPage(env);
+    return respond(page.status, page);
+  } catch {
+    return respond(500);
+  }
 }
 
-export async function serve(request, env, { page, resolveKeys }) {
+export async function serve(request, env, { resolveKeys } = {}) {
   const url = new URL(request.url);
   if (
     env.FILES_HOST &&
@@ -332,7 +326,7 @@ export async function serve(request, env, { page, resolveKeys }) {
   if (origin !== null && origin !== url.origin) return respond(403);
   const { status, until } = await authorize(request, env, resolveKeys);
   if (status !== 200) return respond(status);
-  if (url.pathname !== "/mcp") return serveTakeover(request, env, page, until);
+  if (url.pathname !== "/mcp") return serveTakeover(request, env, until);
   if (request.method !== "POST") return respond(405);
   const handler = createMcpHandler(() => makeServer(privateWorker(env), env.MCP_HOST), {
     logger: {},

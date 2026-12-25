@@ -96,6 +96,7 @@ node managed/fetch.mjs "${directory}/release"
 description = "Build the public Worker and validate its upload without credentials."
 dir = "mcp"
 run = """
+tsc -p page
 rm -rf release
 node desk-files.mjs release
 vite build --mode production

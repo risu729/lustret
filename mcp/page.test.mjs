@@ -1,57 +1,31 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { facts, hours, list, rows } from "./page/list.js";
-import { page as task } from "./page/page.js";
-import { lasted } from "./page/tasks.js";
+import { watch } from "./page/live.ts";
+import { movable } from "./page/panel.ts";
+import { browserTime, facts, hours, rows } from "./page/rows.ts";
+import { open } from "./page/stage.ts";
+import { lasted } from "./page/tasks.ts";
 
-const html = await readFile(new URL("page/page.html", import.meta.url), "utf8");
-
-function element(hidden = false) {
+// An element with as much as the scripts of the pages use.
+function element() {
   const listeners = {};
-  const classes = new Set();
   return {
-    hidden,
-    textContent: "",
     children: [],
     style: {},
-    classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
-    has: (name) => classes.has(name),
-    append(...children) {
-      this.children.push(...children);
-    },
     prepend(child) {
       this.children.unshift(child);
       child.remove = () => this.children.splice(this.children.indexOf(child), 1);
     },
-    replaceChildren(...children) {
-      this.children = children;
-    },
-    contains(other) {
-      return other === this;
-    },
     setPointerCapture() {},
-    getBoundingClientRect() {
-      return { x: this.x, y: this.y, left: 0, width: this.width, height: this.height };
-    },
     addEventListener: (name, listener) => {
       listeners[name] = listener;
     },
     send: (name, event = {}) => listeners[name]({ preventDefault() {}, ...event }),
-    click: () => listeners.click({ detail: 0 }),
   };
 }
 
-const pixels = (text) => Number(text.replace("px", ""));
-const pointer = ([clientX, clientY]) => ({ clientX, clientY, pointerId: 1, target: null });
-
-// One of the owner's pages with synthetic elements, connections and time.
-function open(show, pathname, { width = 1280, height = 720, stored = {} } = {}) {
-  const elements = new Map();
-  for (const [tag, id] of html.matchAll(/<[^>]*\bid="(\w+)"[^>]*>/gu))
-    elements.set(id, element(/\shidden\b/u.test(tag)));
-  const at = (id) => elements.get(id);
-  const panel = Object.assign(at("panel"), { width: 300, height: 46 });
+// A window with synthetic connections and time.
+function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
   const sockets = [];
   class WebSocket {
     static OPEN = 1;
@@ -77,67 +51,57 @@ function open(show, pathname, { width = 1280, height = 720, stored = {} } = {}) 
       this.#listeners.close({ reason });
     }
   }
-  const page = { reloads: 0, address: pathname, later: [], intervals: [], sockets, at, stored };
-  const listeners = {};
-  const storage = {
-    getItem: (key) => stored[key] ?? null,
-    setItem: (key, value) => {
-      stored[key] = value;
-    },
-    removeItem: (key) => {
-      delete stored[key];
-    },
-  };
-  const location = {
-    origin: "https://lustret.example",
-    pathname,
-    reload: () => (page.reloads += 1),
-  };
+  const page = { reloads: 0, later: [], intervals: [], sockets };
   page.window = {
     WebSocket,
-    location,
+    location: { origin: "https://lustret.example", pathname, reload: () => (page.reloads += 1) },
     innerWidth: width,
     innerHeight: height,
-    document: { getElementById: at, createElement: () => element() },
-    history: { replaceState: (_state, _title, address) => (page.address = address) },
-    localStorage: storage,
-    sessionStorage: storage,
+    document: { createElement: () => element() },
+    localStorage: {
+      getItem: (key) => stored[key] ?? null,
+      setItem: (key, value) => {
+        stored[key] = value;
+      },
+    },
     ResizeObserver: class {
       constructor(resized) {
         page.resized = resized;
       }
       observe() {}
+      disconnect() {}
     },
-    addEventListener: (name, listener) => {
-      listeners[name] = listener;
-    },
+    addEventListener() {},
     setTimeout: (work) => page.later.push(work),
+    clearTimeout: () => page.later.pop(),
     setInterval: (work, time) => page.intervals.push([work, time]),
     clearInterval() {},
   };
-  show(page.window);
+  const live = watch(page.window);
   const lists = () => sockets.filter(({ url }) => url.endsWith("example/live"));
-  const tasks = () => sockets.filter(({ url }) => url.includes("/task/"));
+  const list = (...all) => lists().at(-1).say({ browsers: 5, profiles: [], tasks: all });
+  return Object.assign(page, { live, lists, list });
+}
+
+// The page of one browser.
+function show(page, place, name) {
+  const desk = element();
+  const tasks = () => page.sockets.filter(({ url }) => url.includes("/task/"));
+  const { live, window } = page;
+  const draw = (view) => (page.view = view);
+  const stage = open(window, { live, place, name, desk, draw, moved: (to) => (page.moved = to) });
   return Object.assign(page, {
-    lists,
+    desk,
+    stage,
     tasks,
-    // Where the panel is now, measured from the left and the top.
-    place() {
-      const { left, right, top, bottom } = panel.style;
-      panel.x =
-        left === "auto" ? page.window.innerWidth - pixels(right) - panel.width : pixels(left);
-      panel.y =
-        top === "auto" ? page.window.innerHeight - pixels(bottom) - panel.height : pixels(top);
-      return [panel.x, panel.y];
-    },
+    status: () => page.view.shown.status ?? page.view.shown.title,
     // The frames of the screen, from the back to the front.
-    frames: () => at("desk").children.map(({ src }) => src),
+    frames: () => desk.children.map(({ src }) => src),
     // Time passes until the screen behind has its first picture, or without one.
     paint({ after = 0, painted = true } = {}) {
       const { now } = Date;
       const line = { classList: { contains: () => painted } };
-      for (const frame of at("desk").children)
-        frame.contentDocument = { getElementById: () => line };
+      for (const frame of desk.children) frame.contentDocument = { getElementById: () => line };
       Date.now = () => now() + after;
       try {
         page.intervals.findLast(([, time]) => time === 100)[0]();
@@ -145,15 +109,11 @@ function open(show, pathname, { width = 1280, height = 720, stored = {} } = {}) 
         Date.now = now;
       }
     },
-    status: () => at(at("panel").hidden ? "title" : "status").textContent,
-    shown: (...ids) => ids.filter((id) => !at(id).hidden),
-    list: (...all) => lists().at(-1).say({ browsers: 5, profiles: [], tasks: all }),
     say: (state) => tasks().at(-1).say(state),
   });
 }
-const openTask = (options) => open((window) => task(window, "task", "1"), "/task/1", options);
-const openProfile = (options) =>
-  open((window) => task(window, "profile", "shop"), "/profile/shop", options);
+const openTask = () => show(browser("/task/1"), "task", "1");
+const openProfile = () => show(browser("/profile/shop"), "profile", "shop");
 
 const idle = {
   profile: "shop",
@@ -175,20 +135,18 @@ test("the owner watches a script and takes over between two of them", () => {
   const page = openTask();
   page.say(working);
   assert.deepEqual(page.frames(), ["/task/1/look/"]);
-  assert.equal(page.at("desk").children[0].allow, "fullscreen");
+  assert.equal(page.desk.children[0].allow, "fullscreen");
   assert.equal(page.status(), "Script running");
-  assert.deepEqual([page.at("start").hidden, page.at("start").disabled], [false, true]);
-  assert.deepEqual(page.shown("cover", "border", "more", "finish", "warning"), ["cover"]);
+  assert.deepEqual([page.view.shown.start, page.view.shown.ready], ["plain", false]);
   // A click on the screen says why nothing happens, until something changes.
-  page.at("cover").click();
-  assert.match(page.at("note").textContent, /when the script ends/u);
+  page.stage.touch();
+  assert.match(page.view.shown.note, /when the script ends/u);
   page.say(idle);
-  assert.deepEqual([page.status(), page.at("more").hidden], ["Waiting for AI", true]);
-  assert.equal(page.at("start").disabled, false);
+  assert.deepEqual([page.status(), page.view.shown.note], ["Waiting for AI", null]);
+  assert.equal(page.view.shown.ready, true);
   page.say({ ...idle, request });
-  assert.deepEqual([page.status(), page.at("message").textContent], ["AI needs you", "Solve it"]);
-  assert.deepEqual(page.shown("source", "noted", "stop"), ["source"]);
-  page.at("start").click();
+  assert.deepEqual([page.status(), page.view.message], ["AI needs you", "Solve it"]);
+  page.stage.start();
   assert.deepEqual(page.tasks()[0].sent, ['{"start":true}']);
   page.say({ ...acting, hands: { ...hands, ready: false } });
   assert.equal(page.status(), "Getting ready");
@@ -196,38 +154,34 @@ test("the owner watches a script and takes over between two of them", () => {
   // The screen to act on loads behind the other one.
   page.say({ ...acting, request });
   assert.deepEqual(page.frames(), ["/task/1/act/h1/", "/task/1/look/"]);
-  assert.match(page.at("desk").children[0].allow, /clipboard-read/u);
+  assert.match(page.desk.children[0].allow, /clipboard-read/u);
   page.paint({ painted: false });
-  assert.deepEqual([page.status(), page.at("desk").inert], ["Getting ready", true]);
+  assert.deepEqual([page.status(), page.view.shown.finish], ["Getting ready", undefined]);
   page.paint();
   assert.deepEqual(page.frames(), ["/task/1/act/h1/"]);
-  assert.equal(page.at("desk").inert, false);
-  // Only the request and the button are left while the owner acts.
-  const ids = ["cover", "border", "about", "task", "start", "finish", "more", "warning"];
-  assert.deepEqual(page.shown(...ids), ["border", "task", "finish"]);
-  assert.equal(page.at("asked").textContent, "Solve it");
-  page.at("task").click();
-  assert.equal(page.at("task").ariaExpanded, "true");
+  assert.deepEqual([page.status(), page.view.shown.finish], ["You are in control", true]);
+  assert.equal(page.view.shown.start, undefined);
 });
 
 test("the owner gives the browser back and can stop it at once", () => {
   const page = openTask();
   page.say({ ...acting, hands: { ...hands, typed: true, lost: "https://shop.example/a?b" } });
-  assert.match(page.at("warned").textContent, /text you leave here/u);
-  assert.equal(page.at("open").textContent, "Open shop.example");
-  page.at("open").click();
-  page.at("finish").click();
+  assert.match(page.view.warned, /text you leave here/u);
+  assert.equal(page.view.lost, "https://shop.example/a?b");
+  page.stage.reopen();
+  page.stage.finish();
   page.say({ ...idle, note: "returned" });
-  assert.deepEqual([page.status(), page.at("stop").disabled], ["Given back", false]);
-  assert.match(page.at("note").textContent, /^Tell the AI to continue\. .* 3 min\.$/u);
-  page.at("stop").click();
+  assert.deepEqual([page.status(), page.view.shown.stop], ["Given back", true]);
+  assert.deepEqual([page.view.warned, page.view.lost], [null, null]);
+  assert.match(page.view.shown.note, /^Tell the AI to continue\. .* 3 min\.$/u);
+  page.stage.stop();
   assert.deepEqual(page.tasks()[0].sent, ['{"open":true}', '{"return":true}', '{"stop":true}']);
   page.say({ ...idle, browser: "saving", startable: false, note: "returned" });
   assert.equal(page.status(), "Saving the browser");
   page.say({ ...idle, browser: "stopped", screen: null, note: "returned" });
-  assert.deepEqual([page.status(), page.at("desk").hidden], ["Browser stopped", true]);
+  assert.deepEqual([page.status(), page.view.screen], ["Browser stopped", false]);
   page.say({ ...idle, note: "late" });
-  assert.match(page.at("note").textContent, /^No input/u);
+  assert.match(page.view.shown.note, /^No input/u);
 });
 
 test("the last picture stays until the next screen is there", () => {
@@ -235,7 +189,7 @@ test("the last picture stays until the next screen is there", () => {
   page.say(acting);
   const back = { ...idle, note: "returned" };
   page.say({ ...back, screen: null });
-  assert.deepEqual([page.frames(), page.at("desk").hidden], [["/task/1/act/h1/"], false]);
+  assert.deepEqual([page.frames(), page.view.screen], [["/task/1/act/h1/"], true]);
   page.say({ ...back, screen: 2 });
   assert.deepEqual(page.frames(), ["/task/1/look/", "/task/1/act/h1/"]);
   // Selkies can start once more before that.
@@ -246,17 +200,17 @@ test("the last picture stays until the next screen is there", () => {
   page.paint();
   assert.deepEqual(page.frames(), ["/task/1/look/"]);
   page.paint({ after: 10_000 });
-  assert.deepEqual([page.frames(), page.at("desk").hidden], [[], true]);
+  assert.deepEqual([page.frames(), page.view.screen], [[], false]);
 });
 
 test("no two screens of one takeover are there at once", () => {
   const page = openTask();
   page.say(acting);
-  const [first] = page.at("desk").children;
+  const [first] = page.desk.children;
   page.say({ ...acting, screen: null });
   page.say({ ...acting, screen: 2 });
   assert.deepEqual(page.frames(), ["/task/1/act/h1/"]);
-  assert.notEqual(page.at("desk").children[0], first);
+  assert.notEqual(page.desk.children[0], first);
   assert.equal(page.status(), "You are in control");
 });
 
@@ -266,20 +220,22 @@ test("a page that acted comes back with its hand and starts nothing", () => {
   const [first] = page.tasks();
   first.close();
   // Nothing that needs the connection is left.
-  assert.equal(page.status(), "Reconnecting");
-  assert.deepEqual(page.shown("start", "finish", "open", "stop", "border"), []);
-  assert.equal(page.at("desk").inert, true);
+  assert.deepEqual(page.view.shown, {
+    status: "Reconnecting",
+    who: "nobody",
+    note: "Input is off until it reconnects.",
+    faded: true,
+  });
   const frames = page.frames();
   page.later.shift()();
   assert.equal(page.tasks()[1].url, "wss://lustret.example/task/1/live/h1");
   page.say(acting);
-  assert.deepEqual([page.frames(), page.at("desk").inert], [frames, false]);
+  assert.deepEqual([page.frames(), page.view.shown.finish], [frames, true]);
 
   page.tasks()[1].close();
   page.later.shift()();
   page.say({ ...idle, startable: false, control: "other" });
   assert.deepEqual([page.status(), page.tasks()[2].sent], ["On another screen", []]);
-  assert.equal(page.at("desk").inert, true);
   // A picture that never comes does not keep the old one there.
   page.paint({ after: 10_000, painted: false });
   assert.deepEqual(page.frames(), ["/task/1/look/"]);
@@ -292,17 +248,17 @@ test("a browser that did not start says why", () => {
   const page = openTask();
   const stopped = { ...idle, browser: "stopped", screen: null };
   page.say({ ...stopped, request });
-  assert.deepEqual([page.status(), page.at("told").textContent], ["AI needs you", "Solve it"]);
+  assert.deepEqual([page.status(), page.view.shown.urgent], ["AI needs you", true]);
   page.say({ ...stopped, note: { refused: "profile_in_use", freeAt: Date.now() } });
-  assert.match(page.at("text").textContent, /uses "shop"\. Free at about \d\d:\d\d\.$/u);
-  assert.equal(page.at("boot").textContent, "Retry");
-  page.at("boot").click();
+  assert.match(page.view.shown.text, /uses "shop"\. Free at about \d\d:\d\d\.$/u);
+  assert.equal(page.view.shown.button, "Retry");
+  page.stage.start();
   assert.deepEqual(page.tasks()[0].sent, ['{"start":true}']);
   // Once a browser runs, that is what counts.
   page.say({ ...working, note: { refused: "profile_in_use" } });
   assert.equal(page.status(), "Script running");
   page.say({ over: true, note: { refused: "no_task" } });
-  assert.deepEqual([page.status(), page.at("boot").hidden], ["Not in use", true]);
+  assert.deepEqual([page.status(), page.view.shown.button], ["Not in use", null]);
 });
 
 test("the page gives up after some lost connections", () => {
@@ -313,8 +269,8 @@ test("the page gives up after some lost connections", () => {
   }
   page.tasks().at(-1).close();
   assert.equal(page.later.length, 0);
-  assert.deepEqual([page.at("boot").hidden, page.status()], [false, "No connection"]);
-  page.at("boot").click();
+  assert.deepEqual([page.view.shown.button, page.status()], ["Reload", "No connection"]);
+  page.stage.start();
   assert.equal(page.reloads, 1);
 });
 
@@ -330,24 +286,20 @@ test("the page of a profile follows whichever task uses it", () => {
   page.list(own);
   page.say(working);
   assert.deepEqual(page.frames(), ["/task/1/look/"]);
-  // It stays while nothing else runs, and says that another task waits.
+  // It stays while nothing else runs.
   page.list({ ...waiting, task: "2" }, waiting);
   assert.equal(page.tasks().length, 1);
-  assert.deepEqual(
-    [page.at("mark").hidden, page.at("all").title],
-    [false, "Profiles, 1 needs you"],
-  );
   assert.equal(page.window.document.title, "AI needs you – Lustret");
 
   page.list({ ...own, task: "2" }, waiting);
   assert.equal(page.tasks()[1].url, "wss://lustret.example/task/2/live");
   assert.equal(page.tasks()[0].readyState, 3);
-  assert.deepEqual(page.frames(), []);
+  assert.deepEqual(page.frames(), ["/task/2/look/"]);
   page.say({ ...idle, request });
-  assert.equal(page.at("message").textContent, "Solve it");
+  assert.equal(page.view.message, "Solve it");
   // Not even a late message of the first task changes that.
   page.tasks()[0].say({ over: true, note: null });
-  assert.equal(page.at("message").textContent, "Solve it");
+  assert.equal(page.view.message, "Solve it");
 
   // A page that is left alone keeps the request and the button, and wakes no task.
   const stopped = { ...idle, browser: "stopped", screen: null, request };
@@ -356,8 +308,8 @@ test("the page of a profile follows whichever task uses it", () => {
   page.tasks()[1].close("idle");
   page.list({ ...waiting, task: "2" }, { ...own, profile: null });
   assert.deepEqual([page.later.length, page.tasks().length], [0, 2]);
-  assert.deepEqual(page.shown("told", "boot"), ["told", "boot"]);
-  page.at("boot").click();
+  assert.deepEqual([page.view.message, page.view.shown.button], ["Solve it", "Take over"]);
+  page.stage.start();
   assert.deepEqual(page.tasks()[2].sent, []);
   page.say(stopped);
   assert.deepEqual(page.tasks()[2].sent, ['{"start":true}']);
@@ -365,7 +317,7 @@ test("the page of a profile follows whichever task uses it", () => {
   assert.equal(page.tasks()[2].sent.length, 1);
   // A press counts only until the connection is lost.
   page.tasks()[2].close("idle");
-  page.at("boot").click();
+  page.stage.start();
   page.tasks()[3].close();
   page.later.shift()();
   page.say(stopped);
@@ -376,8 +328,53 @@ test("the page of a profile follows whichever task uses it", () => {
   assert.equal(page.tasks().length, 6);
 });
 
-test("a page left alone learns that its task has ended", () => {
+test("the screen loads before the task has told its state", () => {
+  const page = browser("/profile/shop");
+  page.list({ ...own, state: "idle" });
+  show(page, "profile", "shop");
+  assert.deepEqual([page.frames(), page.status()], [["/task/1/look/"], "Connecting"]);
+  assert.equal(page.view.screen, true);
+  // It can still be starting, so nothing of it is seen until then.
+  const [frame] = page.desk.children;
+  assert.equal(frame.style.visibility, "hidden");
+  page.say(idle);
+  assert.equal(frame.style.visibility, "");
+  assert.deepEqual([page.desk.children, page.status()], [[frame], "Waiting for AI"]);
+  // Another start of Selkies has another screen.
+  page.say({ ...idle, screen: 2 });
+  assert.equal(page.desk.children.length, 2);
+  // So has one that starts only now.
+  const late = browser("/task/1");
+  late.list(own);
+  show(late, "task", "1");
+  const [early] = late.desk.children;
+  late.say({ ...working, screen: null });
+  late.say(working);
+  assert.deepEqual([late.desk.children.length, late.desk.children.includes(early)], [1, false]);
+  // A browser that somebody acts in or that stops shows nothing before that.
+  for (const state of ["starting", "away", "owner", "saving"]) {
+    const other = browser("/task/1");
+    other.list({ ...own, state });
+    show(other, "task", "1");
+    assert.deepEqual([other.frames(), other.view.shown.title], [[], "Connecting"]);
+  }
+});
+
+test("a page that the owner leaves ends its connection", () => {
   const page = openTask();
+  page.list(own);
+  page.say(acting);
+  page.stage.close();
+  assert.deepEqual([page.tasks()[0].readyState, page.frames()], [3, []]);
+  assert.equal(page.later.length, 0);
+  const { view } = page;
+  page.list({ ...own, state: "away" });
+  page.tasks()[0].say(idle);
+  assert.deepEqual([page.view, page.tasks().length], [view, 1]);
+});
+
+test("a page left alone learns that its task has ended", () => {
+  const page = openProfile();
   page.list(waiting);
   page.say({ ...idle, screen: null, request });
   page.tasks()[0].close("idle");
@@ -385,12 +382,17 @@ test("a page left alone learns that its task has ended", () => {
   assert.equal(page.tasks().length, 1);
   page.list({ ...own, task: "2" });
   page.say({ over: true, note: null });
-  assert.equal(page.tasks()[2].url, "wss://lustret.example/task/2/live");
-  // Neither task comes back, whatever the list still has.
-  page.list({ ...own, task: "2" }, waiting);
-  page.say({ over: true, note: null });
-  page.list({ ...own, task: "2" }, waiting);
-  assert.equal(page.tasks().length, 3);
+  assert.equal(page.tasks()[1].url, "wss://lustret.example/task/2/live");
+  // The task does not come back, whatever the list still has.
+  page.list({ ...own, task: "2" });
+  assert.deepEqual([page.tasks().length, page.status()], [2, "Not in use"]);
+
+  const task = openTask();
+  task.list(waiting);
+  task.say({ ...idle, screen: null, request });
+  task.tasks()[0].close("idle");
+  task.list();
+  assert.equal(task.tasks()[1].url, "wss://lustret.example/task/1/live");
 });
 
 test("a page without any connection offers to load it again", () => {
@@ -400,15 +402,30 @@ test("a page without any connection offers to load it again", () => {
     page.lists().at(-1).close();
     page.later.shift()();
   }
-  assert.deepEqual([page.at("boot").hidden, page.status()], [false, "No connection"]);
+  assert.deepEqual([page.view.shown.button, page.status()], ["Reload", "No connection"]);
   page.list();
-  assert.deepEqual([page.at("boot").hidden, page.status()], [true, "Not in use"]);
+  assert.deepEqual([page.view.shown.button, page.status()], [null, "Not in use"]);
+});
+
+test("a page that the owner opens after a long loss connects at once", () => {
+  const page = browser("/profile/shop");
+  page.list(waiting);
+  for (let left = 7; left > 0; left -= 1) {
+    page.lists().at(-1).close();
+    if (left > 1) page.later.shift()();
+  }
+  show(page, "profile", "other");
+  assert.deepEqual([page.lists().length, page.later.length], [8, 0]);
+  assert.equal(page.status(), "Connecting");
+  page.list(waiting);
+  assert.equal(page.status(), "Not in use");
 });
 
 test("a page finds its task again after a long loss", () => {
   const page = openProfile();
   page.list(own);
   page.say(acting);
+  page.paint();
   for (let left = 6; left > 0; left -= 1) {
     page.tasks().at(-1).close();
     page.later.shift()?.();
@@ -419,7 +436,7 @@ test("a page finds its task again after a long loss", () => {
   page.list({ ...own, state: "away" });
   assert.equal(page.tasks().at(-1).url, "wss://lustret.example/task/1/live/h1");
   page.say(acting);
-  assert.equal(page.at("finish").hidden, false);
+  assert.equal(page.view.shown.finish, true);
   // Neither side of a lost connection may know of it.
   const before = page.tasks().length;
   page.lists()[1].close();
@@ -429,76 +446,103 @@ test("a page finds its task again after a long loss", () => {
   assert.equal(page.tasks()[before - 1].readyState, 3);
 });
 
-test("the page of a task goes on to the next task of its profile", () => {
+test("the page of a task goes on as the page of its profile", () => {
   const page = openTask();
   const next = { ...own, task: "2" };
   page.say(acting);
   page.list(next, own);
   page.say(idle);
-  assert.equal(page.tasks().length, 1);
+  assert.deepEqual([page.tasks().length, page.moved], [1, undefined]);
   page.say({ over: true, note: null });
-  assert.equal(page.tasks()[1].url, "wss://lustret.example/task/2/live");
-  assert.equal(page.address, "/profile/shop");
+  assert.deepEqual([page.tasks().length, page.moved], [1, "shop"]);
   // The list can have the first task for a while. That is no way back.
-  page.say(idle);
-  page.list(next, { ...own, running: false });
-  assert.equal(page.tasks().length, 2);
+  page.stage.close();
+  page.list(own);
+  show(page, "profile", "shop");
+  assert.deepEqual([page.tasks().length, page.status()], [1, "Not in use"]);
+  page.list(next, own);
+  assert.equal(page.tasks()[1].url, "wss://lustret.example/task/2/live");
 
   const unnamed = openTask();
   unnamed.say({ ...idle, profile: null });
   unnamed.say({ over: true, note: null });
   unnamed.list({ ...next, profile: null });
   assert.deepEqual([unnamed.tasks().length, unnamed.status()], [1, "Ended"]);
+  assert.equal(unnamed.moved, undefined);
 });
 
 test("the list's button goes on with a takeover once", () => {
-  const stored = { take: "/task/1" };
-  const page = openTask({ stored });
+  const page = browser("/task/1");
+  page.live.wanted = "/task/1";
+  show(page, "task", "1");
   page.say({ ...idle, startable: false, control: "away" });
   page.say({ ...idle, startable: false, control: "away" });
   assert.deepEqual(page.tasks()[0].sent, ['{"start":true}']);
-  assert.deepEqual(stored, {});
-  const other = openTask({ stored: { take: "/task/2" } });
+  assert.equal(page.live.wanted, null);
+  const other = browser("/task/1");
+  other.live.wanted = "/task/2";
+  show(other, "task", "1");
   other.say({ ...idle, control: "away" });
   assert.deepEqual(other.tasks()[0].sent, []);
 });
 
+const pixels = (text) => Number(text.replace("px", ""));
+const pointer = ([clientX, clientY]) => ({ clientX, clientY, pointerId: 1, target: null });
+
+function panelOf(page, clicked) {
+  const [grip, handle] = [element(), element()];
+  const panel = Object.assign(element(), { width: 300, height: 46 });
+  const place = () => {
+    const { left, right, top, bottom } = panel.style;
+    const { innerWidth, innerHeight } = page.window;
+    return [
+      left === "auto" ? innerWidth - pixels(right) - panel.width : pixels(left ?? "0px"),
+      top === "auto" ? innerHeight - pixels(bottom) - panel.height : pixels(top ?? "0px"),
+    ];
+  };
+  panel.getBoundingClientRect = () => {
+    const [x, y] = place();
+    return { x, y, width: panel.width, height: panel.height };
+  };
+  movable(page.window, { panel, grip, handle, clicked });
+  return { panel, grip, handle, place };
+}
+
 test("the panel keeps clear of what Selkies has at the edges", () => {
   const stored = {};
-  const page = openTask({ stored });
+  const page = browser("/task/1", { stored });
+  let clicks = 0;
+  const { panel, grip, handle, place } = panelOf(page, () => (clicks += 1));
   const drag = (from, to) => {
-    page.place();
-    page.at("grip").send("pointerdown", pointer(from));
-    page.at("grip").send("pointermove", pointer(to));
-    page.at("grip").send("pointerup", pointer(to));
-    return page.place();
+    grip.send("pointerdown", pointer(from));
+    grip.send("pointermove", pointer(to));
+    grip.send("pointerup", pointer(to));
+    return place();
   };
   page.resized();
-  const first = page.place();
+  const first = place();
   assert.equal(first[0], 1280 - 300 - 24);
   // Less than a few pixels is a click.
   assert.deepEqual(drag(first, [first[0] + 2, first[1]]), first);
-  assert.equal(stored.panel, undefined);
+  assert.deepEqual([stored.panel, clicks], [undefined, 1]);
   assert.deepEqual(drag(first, [-500, -500]), [20, 8]);
   assert.deepEqual(drag([20, 8], [2000, 2000]), [1280 - 300 - 8, 720 - 76 - 46]);
   // Beside the corner the panel can go down to the edge.
-  assert.deepEqual(drag(page.place(), [300, 2000]), [300, 720 - 46 - 8]);
-  page.at("move").send("keydown", { key: "ArrowRight" });
-  assert.deepEqual(page.place(), [324, 720 - 46 - 8]);
+  assert.deepEqual(drag(place(), [300, 2000]), [300, 720 - 46 - 8]);
+  handle.send("keydown", { key: "ArrowRight" });
+  assert.deepEqual([place(), clicks], [[324, 720 - 46 - 8], 1]);
   // A panel that grows opens toward the middle, and a new page finds its place.
-  Object.assign(page.at("panel"), { height: 200 });
+  panel.height = 200;
   page.resized();
-  assert.deepEqual(page.place(), [324, 720 - 200 - 8]);
-  const again = openTask({ stored, width: 390, height: 700 });
+  assert.deepEqual(place(), [324, 720 - 200 - 8]);
+  const again = browser("/task/1", { stored, width: 390, height: 700 });
+  const small = panelOf(again);
   again.resized();
-  assert.deepEqual(again.place(), [390 - 300 - 8, 700 - 46 - 60]);
+  assert.deepEqual(small.place(), [390 - 300 - 8, 700 - 46 - 60]);
 });
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
-const openList = () => open(list, "/");
-const textOf = ({ textContent, children, hidden }) =>
-  hidden ? [] : textContent === "" ? children.flatMap(textOf) : [textContent];
 
 test("the first page lists every profile and every other task", () => {
   const now = Date.now();
@@ -508,24 +552,17 @@ test("the first page lists every profile and every other task", () => {
   ];
   const tasks = [
     { ...own, since: now - 5 * minute - 1 },
-    {
-      task: "7",
-      profile: null,
-      state: "away",
-      running: true,
-      since: now,
-      until: now + 4.5 * minute,
-    },
+    { ...own, task: "7", profile: null, state: "away", since: now, until: now + 4.5 * minute },
     { ...waiting, task: "3", since: now },
   ];
   const [left, shop, old] = rows({ profiles, tasks });
   assert.deepEqual(
-    [left.name, left.state, left.detail(now), left.action, left.href, left.stops],
-    ["Unnamed", "You left", "Back to the AI in 4 min", "Take over", "/task/7", "7"],
+    [left.name, left.state, left.detail(now), left.action, left.named, left.id, left.stops],
+    ["Unnamed", "You left", "Back to the AI in 4 min", "Take over", false, "7", "7"],
   );
   assert.deepEqual(
-    [shop.state, shop.detail(now), shop.login, shop.stops, shop.busy, shop.href],
-    ["Script running", "For 5 min", "In use", "1", true, "/profile/shop"],
+    [shop.state, shop.detail(now), shop.login, shop.stops, shop.busy, shop.named, shop.id],
+    ["Script running", "For 5 min", "In use", "1", true, true, "shop"],
   );
   assert.deepEqual(
     [old.state, old.detail(now), old.login, old.stops],
@@ -539,70 +576,26 @@ test("the first page lists every profile and every other task", () => {
   );
 });
 
-test("the list stops a browser once and goes on with a takeover", () => {
-  const page = openList();
-  const profiles = [{ name: "shop", lastUsed: 0, keptUntil: null }];
-  const say = (...tasks) => page.lists()[0].say({ browsers: 5, profiles, tasks });
-  say();
-  assert.equal(page.at("running").textContent, "0 of 5 browsers running");
-  assert.deepEqual(page.shown("empty", "filled", "offline"), ["filled"]);
-  const [, first] = [page.lists()[0].sent.shift(), page.at("rows").children[0]];
-  const [
-    ,
-    ,
-    ,
-    ,
-    {
-      children: [stop, opens],
-    },
-  ] = first.children;
-  assert.equal(stop.hidden, true);
-  say({ ...own, state: "idle", since: Date.now() });
-  // The same elements stay, so that the focus does too.
-  assert.equal(page.at("rows").children[0], first);
-  assert.deepEqual([stop.hidden, stop.disabled, opens.textContent], [false, false, "Watch"]);
-  page.lists()[0].sent = [];
-  page.lists()[0].readyState = 0;
-  stop.click();
-  assert.deepEqual([stop.disabled, page.lists()[0].sent], [false, []]);
-  page.lists()[0].readyState = 1;
-  stop.click();
-  assert.deepEqual(page.lists()[0].sent, ['{"stop":"1"}']);
-  assert.equal(stop.disabled, true);
-  // A script was faster.
-  say({ ...own, since: 0 });
-  say({ ...own, state: "idle", since: 0 });
-  assert.equal(stop.disabled, false);
-  stop.click();
-  say({ ...own, state: "saving", since: 0 });
-  assert.equal(stop.hidden, true);
-  say({ ...own, state: "away", since: 0, until: Date.now() + minute });
-  opens.click();
-  assert.equal(page.stored.take, "/profile/shop");
-  opens.send("click", { ctrlKey: true });
-  assert.equal(page.stored.take, undefined);
-  page.lists()[0].close();
-  assert.equal(page.at("offline").hidden, false);
-});
-
 test("the list shows the statistics of 30 days", () => {
-  const page = openList();
-  page.list({ task: "7", profile: null, state: "idle", running: true, since: 0, until: null });
-  assert.match(page.lists()[0].sent[0], /^\{"statistics":-?\d+\}$/u);
+  const page = browser("/");
+  page.list(own);
+  assert.equal(page.live.send({ statistics: -540 }), true);
   const start = Date.parse("2026-11-26T00:00:00Z") + new Date().getTimezoneOffset() * minute;
   const days = Array(30).fill(0);
   days[1] = 90 * minute;
   days[29] = 30 * minute;
   const all = { tasks: 3, scripts: 4, scriptTime: 34_000, asked: 2, taken: 1, owner: 5 * minute };
   page.lists()[0].say({ statistics: { start, days, uses: [["7", 90 * minute]], ...all } });
-  assert.equal(page.at("total").textContent, "2.0 h");
-  assert.equal(page.at("cost").textContent, "Browser time, about $0.08");
-  assert.deepEqual([page.at("from").textContent, page.at("to").textContent], ["Nov 26", "Dec 25"]);
-  assert.match(page.at("chart").ariaLabel, /highest 1\.5 h on November 27$/u);
-  assert(textOf(page.at("rows").children[0]).includes("1.5 h"));
-  Object.assign(page.at("chart"), { width: 300 });
-  page.at("chart").send("pointermove", { clientX: 15 });
-  assert.equal(page.at("day").textContent, "Nov 27: 1.5 h");
+  const { statistics, all: tasks } = page.live.get();
+  assert.equal(tasks.tasks.length, 1);
+  const { total, cost, label, days: dated } = browserTime(statistics);
+  assert.deepEqual([total, cost], ["2.0 h", "Browser time, about $0.08"]);
+  assert.match(label, /highest 1\.5 h on November 27$/u);
+  assert.deepEqual(
+    [dated.at(0).at, dated.at(-1).at].map((at) => new Date(at).getDate()),
+    [26, 25],
+  );
+  assert.equal(browserTime({ start, days: Array(30).fill(0) }).label, "No browser has run");
   assert.deepEqual(Object.fromEntries(facts(all)), {
     Tasks: "3",
     Scripts: "4",
@@ -616,16 +609,19 @@ test("the list shows the statistics of 30 days", () => {
 });
 
 test("a silent end of the list is noticed", () => {
-  const page = openList();
+  const page = browser("/");
   const [ask] = page.intervals.find(([, time]) => time === 20_000);
   ask();
   assert.deepEqual(page.lists()[0].sent, ["ping"]);
   page.lists()[0].say("pong");
   ask();
   ask();
-  assert.equal(page.later.length, 1);
+  assert.deepEqual([page.later.length, page.live.get().losses], [1, 1]);
+  assert.equal(page.live.send({ stop: "1" }), false);
   page.later.shift()();
-  assert.equal(page.lists().length, 2);
+  page.list();
+  const { losses, returns } = page.live.get();
+  assert.deepEqual([page.lists().length, losses, returns], [2, 0, 1]);
   page.lists()[1].close("login");
   assert.equal(page.reloads, 1);
 });

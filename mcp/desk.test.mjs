@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deskFile, deskPage, deskTransfer } from "./desk.mjs";
+import { assetFile, deskPage, deskTransfer } from "./desk.mjs";
 
 const host = "mcp.example.test";
 const env = {
@@ -23,7 +23,7 @@ test("the page comes from the assets with a policy of its own", async () => {
     assert(policy.includes(part));
   assert(policy.includes(`connect-src 'self' blob: wss://${host}`));
   assert(policy.some((part) => /^script-src .*'sha256-synthetic'/u.test(part)));
-  assert.equal((await deskFile("/desk/1.2.2/index.html", env)).status, 404);
+  assert.equal((await assetFile("/desk/1.2.2/index.html", env)).status, 404);
   assert.equal((await deskPage("/index.html", assert.fail, env)).status, 404);
 });
 

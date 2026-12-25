@@ -1,0 +1,143 @@
+// What the page of a task shows in each state that the runtime can tell.
+export interface Refusal {
+  refused: string;
+  freeAt?: number;
+}
+export interface Hands {
+  ready: boolean;
+  typed: boolean;
+  sent: boolean;
+  // The address of a page that the owner had open before the browser stopped.
+  lost: string | null;
+  // Names this page while it acts. With it the page goes on by itself after a lost
+  // connection, unless another page acts by then.
+  hand: string;
+}
+// The state of a task as the runtime tells it. After over nothing else counts.
+export interface State {
+  over?: boolean;
+  profile?: string | null;
+  browser?: "starting" | "running" | "saving" | "stopped";
+  working?: boolean;
+  since?: number | null;
+  request?: { message: string } | null;
+  startable?: boolean;
+  control?: "you" | "other" | "away" | null;
+  hands?: Hands;
+  // Which start of Selkies shows the browser.
+  screen?: number | null;
+  note?: string | Refusal | null;
+}
+
+// A card stands in the middle of a page that has no screen to show. button says
+// what its button does, and urgent that the AI waits for that.
+export interface Card {
+  title: string;
+  text: string;
+  button: string | null;
+  urgent: boolean;
+  ready: boolean;
+}
+export type Who = "you" | "ai" | "nobody";
+// The panel is over the screen. who is the one that acts or has to. start is the
+// start button, and ready whether the buttons work now.
+export interface Panel {
+  status: string;
+  who: Who;
+  active?: boolean;
+  timed?: boolean;
+  hint?: string;
+  note?: string | null;
+  start?: "plain" | "main";
+  ready?: boolean;
+  finish?: boolean;
+  stop?: boolean;
+  faded?: boolean;
+}
+
+const ends: Record<string, string> = {
+  returned: "Tell the AI to continue. The browser stops in 3 min.",
+  late: "No input, so it went back to the AI. The browser stops in 3 min.",
+  lost: "The screen was lost, so it went back to the AI. The browser stops in 3 min.",
+};
+const failed = "The screen did not load. Try again.";
+
+const time = (at: number) =>
+  new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+function refusal({ refused, freeAt }: Refusal, profile: string | null): [string, string] {
+  if (refused === "profile_in_use") {
+    const free = freeAt ? ` Free at about ${time(freeAt)}.` : "";
+    return ["Browser in use", `Another task uses "${profile}".${free}`];
+  }
+  if (refused === "too_many_browsers")
+    return ["No browser is free", "Stop one of them in Profiles, or try again later."];
+  if (refused === "logins_unavailable")
+    return ["The logins did not load", "Nothing is lost. Try again in a minute."];
+  if (refused === "saving") return ["Saving the browser", "Try again in a few seconds."];
+  return ["The browser did not start", "Try again."];
+}
+
+export const card = (
+  title: string,
+  text: string,
+  { button = null, urgent = false, ready = true }: Partial<Card> = {},
+): Card => ({ title, text, button, urgent, ready });
+const shows = (profile: string) => `The next use of "${profile}" shows here.`;
+export const unused = (profile: string) => card("Not in use", shows(profile));
+
+export function describe(state: State, profile: string | null): Card | Panel {
+  const { over, browser, working, request, startable = false, control, hands, note } = state;
+  if (over) return profile ? unused(profile) : card("Ended", "You can close this page.");
+  if (browser === "saving") return card("Saving the browser", "Logins are kept.");
+  if (browser === "starting")
+    return card("Starting the browser", control ? "You can act when it is ready." : "");
+  const button = "Take over";
+  if (browser === "stopped") {
+    if (note && typeof note === "object")
+      return card(...refusal(note, profile), { button: "Retry", ready: startable });
+    if (request)
+      return card("AI needs you", "The browser stopped. Logins come back, open pages do not.", {
+        button,
+        urgent: true,
+        ready: startable,
+      });
+    const next = profile ? shows(profile) : "The next script shows here.";
+    return card("Browser stopped", next, { button, ready: startable });
+  }
+  if (control === "you") {
+    if (!hands?.ready) return { status: "Getting ready", who: "you" };
+    return { status: "You are in control", who: "you", active: true, finish: true };
+  }
+  if (control === "other")
+    return { status: "On another screen", who: "you", start: "plain", ready: true };
+  if (control === "away") return { status: "You left", who: "you", start: "main", ready: true };
+  const start = { start: "plain", ready: startable } as const;
+  if (working)
+    return {
+      status: "Script running",
+      who: "ai",
+      active: true,
+      timed: true,
+      hint: "View only. Take over when the script ends.",
+      ...start,
+    };
+  const end = typeof note === "string" ? (ends[note] ?? null) : null;
+  const ended = note === "failed" ? failed : end;
+  if (request) return { status: "AI needs you", who: "you", note: ended, ...start, start: "main" };
+  if (end) return { status: "Given back", who: "ai", note: end, stop: true, ...start };
+  return {
+    status: "Waiting for AI",
+    who: "ai",
+    timed: true,
+    note: ended,
+    hint: "View only. Press Take over to use it.",
+    ...start,
+  };
+}
+
+export function warning({ typed, sent }: Hands) {
+  if (typed && sent) return "The AI can read text and files you leave here.";
+  if (typed) return "The AI can read text you leave here.";
+  return sent ? "The AI can read files you send here." : null;
+}
