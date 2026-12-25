@@ -312,8 +312,9 @@ Chrome's sandbox needs, so the test
 [turns it off](../../runtime/engine.mjs). It also gives the Containers the FUSE
 device and the right to mount. The Containers reach no real site. The
 check does not compare the contents of the saved profile, and it does not prove
-that the image runs in a Cloudflare Container. The
-[deployment](../deployment.md) leaves out the way to the sites for now.
+that the image runs in a Cloudflare Container. A
+[test on Cloudflare](lustret-files.md#refusing-private-destinations) covered the
+way to real sites.
 
 ## Isolation and recovery
 
