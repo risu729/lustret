@@ -100,14 +100,35 @@ is in [move.mjs](../../runtime/move.mjs).
 4. The old copy stays recorded until Chrome is about to start with the new
    directory. If the task is lost before that, its next start tries again.
 5. A failed or late move leaves nothing behind. It is tried once more, with
-   another object. Both tries together may take one minute, because a start has
-   two in total. After that the browser starts without the saved logins, as it
-   did after every update before, and the first result of a script has
-   `loginsLost`. The old copy stays until that result, a site reset or the
-   owner's takeover. The next save then replaces it.
+   another object. Both tries together may take 150 seconds, because the start
+   of a restored browser has four minutes in total.
+6. If that fails too, or the new Container ends before Chrome starts, the call
+   is refused with `logins_unavailable`. Nothing ran, the old copy stays, and
+   the same operation ID can be used again. Only when a named profile could not
+   be opened three times and for an hour, the browser starts without the saved
+   logins, because the old copy may never start again. The first result of a
+   script then has `loginsLost`. The old copy still stays until that result, a
+   site reset or the owner's takeover. The next save then replaces it. A task
+   without a name ends as usual, a day after its last use.
 
-An alarm stops the second Container after 90 seconds, also if the object of the
-task was lost. It holds a copy of its own, so it cannot change the profile.
+An alarm stops the second Container after three minutes, also if the object of
+the task was lost. It holds a copy of its own, so it cannot change the profile.
+
+Until 2026-12-25 the limit was one minute, and the browser started without the
+logins at once. On that day a synthetic profile lost everything like this. These
+are the times on Cloudflare from the call to the first line of the script:
+
+| Start | Time |
+| --- | ---: |
+| New profile | up to 16 s |
+| Saved profile, same image | about 6 s |
+| Move of a small profile | 54 s |
+| Move of 126 MB of site data | 56 s |
+| Move of a small profile, old image used 4 minutes before | 28 s |
+| Two moves at once, small and 126 MB | 48 s, and 69 s with the logins lost |
+
+So a large part of the time does not depend on the profile. We assume that
+Cloudflare fetches the old image then.
 
 Every image has its own ID for the browse extension. On 2026-12-25 UTC a trial
 with Chrome 159.0.8154.112 opened one profile with three such IDs in turn. Each

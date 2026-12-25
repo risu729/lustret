@@ -2,6 +2,7 @@ import { startBrowser } from "./browser-run.mjs";
 import { openDesk } from "./desk.mjs";
 import { mountFiles } from "./mount.mjs";
 import { moveProfile, profileLoan } from "./move.mjs";
+import { admitIf } from "./refusal.mjs";
 import { keepScreen } from "./screen.mjs";
 import { openPage, openTabs, quietTabs, runScript } from "./script.mjs";
 
@@ -64,19 +65,34 @@ export function containerGuest({ container, image, instance, prepare, record, le
             snapshot: id,
             waitUntil,
           }));
+        if (emptied && !launch.optional) throw new Error("Unavailable logins");
         await prepare({ container, signal });
         files = await mountFiles({ container, signal, record });
-        await begin(emptied);
       }
-      await Promise.race([lost.promise, ready()]).finally(() =>
-        signal.removeEventListener("abort", lose),
-      );
+      // Until Chrome starts, a failure costs nothing. A saved copy waits for the
+      // next try then, unless the caller can go on without it.
+      let begun = false;
+      function refuse(error) {
+        const final = begun || lease.aborted || launch.optional;
+        admitIf(final || id === undefined, "logins_unavailable");
+        throw error;
+      }
+      await Promise.race([lost.promise, ready()])
+        .finally(() => signal.removeEventListener("abort", lose))
+        .catch(refuse);
       const open = () => openDesk({ container, signal });
       const screen = keepScreen({ open, changed, waitUntil });
       // Chrome leaves its file dialogs to Selkies only if that runs already. A
-      // browser without it still serves the agent.
-      const attend = () => screen.ready();
-      const browser = await startBrowser({ container, lease: signal, waitUntil, attend });
+      // browser without it still serves the agent. Chrome starts right after this.
+      async function attend() {
+        await screen.ready();
+        signal.throwIfAborted();
+        begun = true;
+        await begin(emptied);
+      }
+      const browser = await startBrowser({ container, lease: signal, waitUntil, attend }).catch(
+        refuse,
+      );
       return {
         ...browser,
         screen,

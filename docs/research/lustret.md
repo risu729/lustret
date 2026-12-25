@@ -219,17 +219,16 @@ address of its page without the query.
   includes the image that it was made from. The saved copy names that image.
   After an image update the next start uses the new image and
   [moves the profile into it](profile-updates.md), so that no task keeps an
-  outdated Chrome. If that fails, the browser starts without its logins and the
-  first result says so with `loginsLost`.
+  outdated Chrome. If that fails, the call is refused and can be repeated.
 - A confirmed shutdown means that Cloudflare no longer reports the Container as
   running. A trial must check how that behaves when the connection to the
   Container fails.
 - Tab handles are random and die with the browser. Chrome can reuse its own tab
   numbers after a restart.
-- A start may take two minutes, a script ten and a save five. A script is then
-  stopped as with `cancel`. The other two end the task. A site reset cannot stop
-  and may go on for 90 seconds after a `cancel`. All limits here are proposals
-  to bound the cost.
+- A start may take two minutes, or four with a saved copy, a script ten and a
+  save five. A script is then stopped as with `cancel`. The other two end the
+  task. A site reset cannot stop and may go on for 90 seconds after a `cancel`.
+  All limits here are proposals to bound the cost.
 - One [browse client](../../runtime/script.mjs) runs per script. A script
   without a tab gets a new one. A script that calls
   [`handoff()`](runtime.md#running-a-whole-task) ends there within about a

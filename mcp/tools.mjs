@@ -178,6 +178,8 @@ export const refusals = {
   profile_in_use:
     "Another task is using this profile. Repeat this call later with the same operation ID, or open a session without the profile.",
   profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",
+  logins_unavailable:
+    "The saved logins of this profile could not be loaded this time, which can happen right after an update of Lustret. Nothing ran and nothing is lost. After a minute repeat the execute or clear_site_data call with the same operation ID, not status or cancel. Until then only a session without this profile can go on.",
   too_many_browsers: "All browsers are in use. Try later or close another task.",
   no_tab: "This tab is closed. Call status to list the open tabs.",
   no_space: "This task has written too much. Open another session for this file.",

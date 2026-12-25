@@ -4,9 +4,11 @@
 import { openProfile } from "./guest.mjs";
 
 const ignore = () => {};
-// The start of a task has two minutes in total.
-const moveLimit = 60_000;
-export const loanLimit = 90_000;
+// Right after an update both images have to be fetched first. The start of a
+// restored browser has four minutes in total.
+const moveLimit = 150_000;
+export const loanLimit = 180_000;
+const discardLimit = 10_000;
 
 async function finished(process) {
   if ((await process.exitCode) !== 0) throw new Error("Unavailable profile");
@@ -43,7 +45,7 @@ export function profileLoan(container, options) {
 }
 
 // Resolves to whether the whole profile is in place. If not, nothing of it is
-// left. lender gives a new lending object for each try.
+// left. Rejects if something might be. lender gives a new lending object for each try.
 export async function moveProfile({
   container,
   signal,
@@ -62,7 +64,7 @@ export async function moveProfile({
     const archive = await within(source.lend(snapshot));
     // From here on, end only after tar. It must not write while its files are
     // deleted.
-    const writing = await openProfile(container, "unpack", signal);
+    const writing = await within(openProfile(container, "unpack", signal));
     const sent = archive.pipeTo(writing.stdin, { signal: work }).catch((error) => {
       // A broken archive does not end tar.
       writing.kill(9);
@@ -84,7 +86,13 @@ export async function moveProfile({
       return true;
     } catch {
       signal.throwIfAborted();
-      await finished(await openProfile(container, "discard", signal));
+      const patience = AbortSignal.timeout(discardLimit);
+      const expired = Promise.withResolvers();
+      patience.addEventListener("abort", () => expired.reject(new Error("Late cleanup")));
+      await Promise.race([
+        openProfile(container, "discard", AbortSignal.any([signal, patience])).then(finished),
+        expired.promise,
+      ]);
     } finally {
       // The lending object also stops on its own, if this fails.
       waitUntil(source.endLoan().catch(ignore));

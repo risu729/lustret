@@ -448,23 +448,36 @@ test("a restore names the copy and no image", async () => {
   assert.deepEqual(calls[0][1], { containerSnapshot: { id: "copy" }, ...fixed });
 });
 
-test("a copy from another image is moved before anything else", async () => {
+// It cannot be started here. move.test.mjs moves real files.
+function outdated() {
   const asked = [];
   const begun = [];
-  // It cannot be started. move.test.mjs moves real files.
   const lender = () => ({
     async lend(id) {
-      asked.push([id, names()]);
+      asked.push([id, fixture.names()]);
       throw new Error("synthetic");
     },
     async endLoan() {
       asked.push("end");
     },
   });
-  const { calls, names, start } = setup({ lender, begin: async (emptied) => begun.push(emptied) });
-  await start({ kind: "restore", snapshot: `old sha256:${"b".repeat(64)}` });
+  const fixture = setup({ lender, begin: async (emptied) => begun.push(emptied) });
+  return { ...fixture, asked, begun };
+}
+const old = { kind: "restore", snapshot: `old sha256:${"b".repeat(64)}` };
+const tries = [["old", ["start"]], "end", ["old", ["start"]], "end"];
+
+test("a copy from another image is moved before anything else", async () => {
+  const { calls, names, start, asked, begun } = outdated();
+  await assert.rejects(start(old), { reason: "logins_unavailable" });
   assert.deepEqual(calls[0][1], { image, ...fixed });
-  assert.deepEqual(asked, [["old", ["start"]], "end", ["old", ["start"]], "end"]);
+  assert.deepEqual([asked, names(), begun], [tries, ["start"], []]);
+});
+
+test("a copy that was given up is not needed", async () => {
+  const { names, start, asked, begun } = outdated();
+  await start({ ...old, optional: true });
+  assert.deepEqual(asked, tries);
   assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
   assert.deepEqual(begun, [true]);
 });
@@ -515,6 +528,28 @@ test("a failed preparation never starts Chrome", async () => {
   });
   await assert.rejects(start(), { message: "synthetic" });
   assert.deepEqual(names(), ["start", "prepare"]);
+});
+
+const crashed = { kind: "restore", snapshot: copy };
+for (const [when, faults] of Object.entries({
+  "during the preparation": { prepare: () => new Promise(() => {}) },
+  "right before Chrome": {},
+}))
+  test(`a crash ${when} keeps the saved copy for the next try`, async () => {
+    const begun = [];
+    const fixture = setup({ ...faults, begin: async () => begun.push("begin") });
+    const starting = fixture.start(crashed);
+    if (faults.prepare) await turn();
+    // oxlint-disable-next-line no-await-in-loop -- One step after another.
+    else while (!fixture.names().includes("supervisor")) await Promise.resolve();
+    fixture.crash(new Error("synthetic"));
+    await assert.rejects(starting, { reason: "logins_unavailable" });
+    assert.deepEqual(begun, []);
+  });
+
+test("a failure once Chrome may run is not a reason to repeat", async () => {
+  const { start } = setup({ begin: () => Promise.reject(new Error("synthetic")) });
+  await assert.rejects(start(crashed), { message: "Unavailable browser" });
 });
 
 test("a lost lease or a container that still runs starts nothing", async () => {

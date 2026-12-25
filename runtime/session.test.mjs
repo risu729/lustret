@@ -4,6 +4,7 @@ import { setImmediate as turn } from "node:timers/promises";
 import * as v from "valibot";
 import { outputs, parseReply } from "../mcp/tools.mjs";
 import { ownerBrowsers } from "./browsers.mjs";
+import { Refusal } from "./refusal.mjs";
 import { keepScreen } from "./screen.mjs";
 import { session } from "./session.mjs";
 import { sqlite } from "./test-storage.mjs";
@@ -142,6 +143,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
   const guest = {
     async start({ launch, lease, begin, changed }) {
       log.push(["start", launch]);
+      state.lease = lease;
       await faults.prepare?.();
       await begin(launch.snapshot === "outdated");
       await faults.start?.(lease);
@@ -873,6 +875,41 @@ test("a start that never ends loses its browser after two minutes", async (t) =>
   assert.deepEqual(await running, { refused: "no_task" });
 });
 
+test("a saved copy has four minutes to start and stays if that is not enough", async (t) => {
+  const one = setup(t, { profile: "shop" });
+  await one.execute(one.first);
+  await one.call("close_session");
+  const two = setup(t, {
+    profile: "shop",
+    pool: one.pool,
+    prepare: () => aborted(two.lease).then(failed),
+  });
+  const running = two.execute(two.first);
+  await two.reached("start");
+  await two.until(two.at + 4 * minute - 1);
+  assert.equal((await two.call("status")).operation.phase, "accepted");
+  await two.until(two.at + 1);
+  assert.deepEqual(await running, { refused: "no_task" });
+  const three = setup(t, { profile: "shop", pool: one.pool });
+  await three.execute(three.first);
+  assert.equal(started(three)[0].kind, "restore");
+});
+
+test("a copy that was given up is told to the guest", async (t) => {
+  const one = setup(t, { profile: "shop" });
+  await one.execute(one.first);
+  await one.call("close_session");
+  const two = setup(t, { profile: "shop", pool: one.pool, prepare: notYet });
+  for (const _ of [1, 2, 3])
+    // oxlint-disable-next-line no-await-in-loop -- One try after another.
+    assert.deepEqual(await two.execute(two.first), unavailable);
+  one.at += 60 * minute;
+  two.faults.prepare = null;
+  await two.execute(two.first);
+  const copy = { kind: "restore", snapshot: "private-handle" };
+  assert.deepEqual(started(two), [copy, copy, copy, { ...copy, optional: true }]);
+});
+
 test("a script that does not stop loses its browser after 30 seconds", async (t) => {
   const limited = setup(t, { run: never });
   const lost = limited.execute(limited.first);
@@ -1040,6 +1077,57 @@ test("a copy that could not be used is reported with the first result", async (t
   const { result } = await state.call("status", { operation: first.next });
   assert.equal(result.loginsLost, true);
   assert.equal((await state.execute(second.next)).result.loginsLost, undefined);
+});
+
+const unavailable = { refused: "logins_unavailable" };
+const notYet = () => Promise.reject(new Refusal("logins_unavailable"));
+for (const profile of [null, "shop"])
+  test(`a copy that cannot move yet stays, with the profile ${profile}`, async (t) => {
+    const state = setup(t, { run: asking, profile });
+    const { next } = await state.execute(state.first);
+    await state.until(state.at + 12 * minute);
+    const copy = { kind: "restore", snapshot: "private-handle" };
+    state.faults.prepare = notYet;
+    assert.deepEqual(await state.execute(next), unavailable);
+    assert(free(state));
+    // Also for a caller that asks later.
+    assert.deepEqual(await state.call("status", { operation: next }), unavailable);
+    const now = await state.call("status");
+    assert.deepEqual([now.next, now.browser, now.operation.personNeeded], [next, "stopped", true]);
+    // The owner sees the request again.
+    const screen = visit(state);
+    const failure = screen.heard((message) => message.note?.refused);
+    screen.ask({ start: true });
+    assert.deepEqual((await failure).note, unavailable);
+    assert.deepEqual(screen.now().request, request);
+    state.reopen();
+    state.faults.prepare = null;
+    assert.equal((await state.execute(next)).operation.phase, "completed");
+    assert.deepEqual(started(state).slice(1), [copy, copy, copy]);
+  });
+
+test("a first call that cannot open the profile yet can be repeated", async (t) => {
+  const one = setup(t, { profile: "shop" });
+  await one.execute(one.first);
+  await one.call("close_session");
+  const two = setup(t, { profile: "shop", pool: one.pool, prepare: notYet });
+  assert.deepEqual(await two.execute(two.first), unavailable);
+  assert.equal((await two.call("status")).browser, "not_started");
+  two.faults.prepare = null;
+  assert.equal((await two.execute(two.first)).result.loginsLost, undefined);
+  // A close meanwhile ends the task and keeps the copy.
+  await two.call("close_session");
+  const held = Promise.withResolvers();
+  const three = setup(t, { profile: "shop", pool: one.pool, prepare: () => held.promise });
+  const running = three.execute(three.first);
+  await three.reached("start");
+  const closing = three.call("close_session");
+  held.reject(new Refusal("logins_unavailable"));
+  await closing;
+  assert.deepEqual(await running, { refused: "no_task" });
+  const four = setup(t, { profile: "shop", pool: one.pool });
+  await four.execute(four.first);
+  assert.equal(started(four)[0].kind, "restore");
 });
 
 // What the profile holds after act was the first thing in an empty browser.

@@ -69,7 +69,8 @@ export function temporaryTask(storage, clock = Date.now) {
           const { snapshot } = profile.resume(scope, state.revision);
           launch = { kind: "restore", snapshot };
         }
-        return { ...report(profile.status(scope), receipt), launch };
+        const { expiresAt } = state;
+        return { ...report(profile.status(scope), receipt), launch, expiresAt };
       });
     },
     // The caller has verified that the guest is ready for this task.
@@ -97,6 +98,16 @@ export function temporaryTask(storage, clock = Date.now) {
         requireTask(state.revision === revision);
         if (state.phase === "restoring") profile.restored(scope, revision);
         return report(profile.status(scope), receipt);
+      });
+    },
+    // The browser of this launch never started, and its guest is fenced. The
+    // operation and the launch are as they were before their admission.
+    postpone(scope, id, { launch, expiresAt, profile: { revision } }) {
+      return run(scope, () => {
+        ledger.withdraw(scope, id);
+        if (launch.kind === "restore") profile.postponed(scope, revision, { ...launch, expiresAt });
+        else profile.forget(scope, revision);
+        return null;
       });
     },
     reconcile(scope, id) {
