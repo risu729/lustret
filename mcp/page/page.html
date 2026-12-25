@@ -18,7 +18,7 @@
         <blockquote id="message"></blockquote>
         <p>
           依頼の文は AI
-          が書いたものです。操作を始めたら、画面の上に出るサイトの名前が正しいか確かめてください。
+          が書いたものです。操作を始めたら、アドレスバーでサイトが正しいか確かめてください。
         </p>
         <p>ブラウザのタブをすべて閉じると、タスクも終わり、この操作でしたログインは残りません。</p>
       </section>
@@ -26,15 +26,7 @@
     </main>
     <div id="acting" hidden>
       <header>
-        <span id="older">
-          <strong id="origin"></strong>
-          <select id="tabs" aria-label="タブ"></select>
-          <button id="back">戻る</button>
-          <button id="reload">再読み込み</button>
-          <button id="keyboard">キーボード</button>
-          <button id="zoom" aria-pressed="false">拡大</button>
-        </span>
-        <button id="fallback" hidden>映らないときは前の画面に切り替える</button>
+        <span id="connecting" hidden>接続し直しています。</span>
         <button id="finish" class="main">操作を終える</button>
       </header>
       <p id="lost" hidden>
@@ -45,19 +37,7 @@
         id="desk"
         title="AI のブラウザの画面"
         allow="clipboard-read; clipboard-write; fullscreen"
-        hidden
       ></iframe>
-      <div id="screen">
-        <img id="frame" alt="AI のブラウザの画面" draggable="false" />
-        <textarea
-          id="keys"
-          aria-label="AI のブラウザへの入力"
-          autocomplete="off"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-        ></textarea>
-      </div>
     </div>
     <dialog id="ending">
       <h2>操作を終える</h2>
@@ -70,24 +50,6 @@
         <button id="end">タスクを終える</button>
         <button id="return">AI に戻す</button>
         <button id="stay">操作を続ける</button>
-      </div>
-    </dialog>
-    <dialog id="field">
-      <p>サイトの入力欄</p>
-      <div id="options"></div>
-      <input id="value" autocomplete="off" aria-label="値" />
-      <div class="choices">
-        <button id="pick" class="main">決定</button>
-        <button id="skip">キャンセル</button>
-      </div>
-    </dialog>
-    <dialog id="asking">
-      <p>サイトからの確認</p>
-      <p id="question"></p>
-      <input id="answer" autocomplete="off" aria-label="答え" />
-      <div class="choices">
-        <button id="accept">OK</button>
-        <button id="dismiss">キャンセル</button>
       </div>
     </dialog>
   </body>

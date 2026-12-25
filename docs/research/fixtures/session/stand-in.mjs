@@ -28,7 +28,6 @@ const programs = {
   supervisor: ["/opt/lustret/supervisor", [], {}],
   browse: ["/opt/lustret/browse", ["mcp", "--tools", "execute"], browseEnvironment(relay)],
   files: ["/opt/lustret/files", [], {}],
-  view: ["/opt/lustret/view", [], {}],
 };
 
 // The disk is the profile directory only. The role check needs the real UID, so
@@ -93,13 +92,12 @@ export const container = {
       mounts.delete(argv.at(-1));
       return { exitCode: Promise.resolve(0) };
     }
-    const [role, ...given] = argv.slice(argv.indexOf("/opt/lustret/role") + 1);
+    const [role] = argv.slice(argv.indexOf("/opt/lustret/role") + 1);
     assert(argv.includes("/opt/lustret/role") && Object.hasOwn(programs, role));
-    assert.equal(given.length, role === "view" ? 1 : 0);
     assert.equal(mounts.size, 2, "Every program needs the task's files");
     const [file, args, env] = programs[role];
     if (role === "browse") tokens.add(relayToken());
-    const child = spawn(file, [...args, ...given], { env, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(file, args, { env, stdio: ["pipe", "pipe", "ignore"] });
     children.add(child);
     signal.addEventListener("abort", () => child.kill("SIGKILL"), { once: true });
     const { promise, resolve } = Promise.withResolvers();

@@ -430,7 +430,7 @@ await handoff("Type something");`;
   const page = await connect("/live");
   const active = heard(page, (text) => JSON.parse(text).state === "active");
   page.send(JSON.stringify({ start: true }));
-  assert.equal(JSON.parse(await active).desk, true);
+  await active;
 
   // The files in the image are the recorded ones.
   const { files } = JSON.parse(

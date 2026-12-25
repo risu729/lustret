@@ -190,13 +190,11 @@ async function askedForPerson(client, earlier, ended) {
       }
     : askedForPerson(client, earlier, ended);
 }
-const askedOutcome = ({ tab, message, address }, tabs) => ({
+const askedOutcome = ({ message, address }, tabs) => ({
   failed: false,
   personNeeded: true,
   message: message.slice(0, messageLimit).toWellFormed(),
   address,
-  // What the owner's page looks for. browse's own numbers mean nothing there.
-  title: tabs.find(({ id }) => id === tab)?.title ?? null,
   text: `The script asked for a person and was stopped there: ${message}`
     .slice(0, textLimit)
     .toWellFormed(),

@@ -3,9 +3,9 @@
 A task stops today when a person must act. This record evaluates for
 [issue 11](https://github.com/risu729/lustret/issues/11) whether the owner could
 act in the same page and give it back. The owner decided on 2026-12-24 to build
-it, and it works as described [below](#how-a-takeover-works). On 2026-12-25 the
-owner used it on Cloudflare and then decided to replace the screencast with
-[Selkies](#the-whole-screen-with-selkies).
+it, and it works as described [below](#how-a-takeover-works). It first used
+Chrome's screencast. On 2026-12-25 the owner used that on Cloudflare and then
+decided to replace it with [Selkies](#the-whole-screen-with-selkies).
 A public entry point, a permission or a paid resource needs its own decision.
 
 ## Ways to show and control the page
@@ -31,8 +31,9 @@ and connect to
 
 ## What was tested
 
-On 2026-12-24 UTC the [takeover trial](fixtures/session/takeover.mjs) ran Chrome
-Stable 159.0.8154.112 and browse 0.5.2 behind the
+On 2026-12-24 UTC the
+[takeover trial](https://github.com/risu729/lustret/blob/cbb3922e9587ec4256a2f977a5750d80e906bd73/docs/research/fixtures/session/takeover.mjs)
+ran Chrome Stable 159.0.8154.112 and browse 0.5.2 behind the
 [task session](../../runtime/session.mjs). It played the owner through a
 debugging port on loopback, which only the trial's build of the supervisor
 opens. The Container is simulated by local processes. Three of three runs
@@ -71,14 +72,18 @@ so a moving page could need all of it. Limit the frames per second there.
   was looked at. Keys still chose another entry. A separate check, which is not
   in the repository, received an event for a JavaScript dialog and answered it.
 
-The [supervisor's view](../../guest/supervisor/view.go) was then built and
-[tried](fixtures/session/view.mjs) in the same way, without a debugging port and
-with its limit of ten frames per second. Mouse, text, a composition and keys
-reached an input in a frame of another site. The owner answered a dialog and
-changed to a tab that the site had opened. The first frame came about 70 ms
-after the request for the view. A moving page sent 8 frames and 64 KiB per
-second. The agent then went on, and the idle stop saved the profile. The owner
-also came back to a stopped browser and opened the page again.
+The
+[supervisor's view](https://github.com/risu729/lustret/blob/cbb3922e9587ec4256a2f977a5750d80e906bd73/guest/supervisor/view.go)
+was then built and
+[tried](https://github.com/risu729/lustret/blob/cbb3922e9587ec4256a2f977a5750d80e906bd73/docs/research/fixtures/session/view.mjs)
+in the same way, without a debugging port and with its limit of ten frames per
+second. Mouse, text, a composition and keys reached an input in a frame of
+another site. The owner answered a dialog and changed to a tab that the site had
+opened. The first frame came about 70 ms after the request for the view. A
+moving page sent 8 frames and 64 KiB per second. The agent then went on, and the
+idle stop saved the profile. The owner also came back to a stopped browser and
+opened the page again. This view and both trials were removed after the change
+to Selkies.
 
 Neither trial covers a real network, phone or login page. A site may tell this
 input from a person's.
@@ -121,20 +126,18 @@ Use Chrome's screencast. It needs no larger image, no open port and no desktop,
 and Lustret decides what the owner can do. Consider Selkies only if sites need
 more than Lustret can show around one tab.
 
-Since 2026-12-25 Chrome is no longer headless. Its window is on a virtual screen
-that nobody sees, and the owner still gets the screencast of one tab. The frames
-are now up to 1919 × 992 pixels. Chrome and the screen limited to half a CPU
-sent 7 frames per second of a scrolling page of text and about 5 MiB per second,
-against 15 frames and 2 MiB for a headless window of 780 pixels. That page is an
-extreme case. Of a still page a screenshot took 0.3 to 0.4 seconds instead of
-0.1. Both together used about 560 MiB instead of 390. These are single local
-runs.
+Since 2026-12-25 Chrome is no longer headless, and its window is on a virtual
+screen. The frames of the screencast were then up to 1919 × 992 pixels. Chrome
+and the screen limited to half a CPU sent 7 frames per second of a scrolling
+page of text and about 5 MiB per second, against 15 frames and 2 MiB for a
+headless window of 780 pixels. That page is an extreme case. Of a still page a
+screenshot took 0.3 to 0.4 seconds instead of 0.1. Both together used about 560
+MiB instead of 390. These are single local runs.
 
 ## How a takeover works
 
 The [runtime](../../runtime/takeover.mjs) owns the change of control. The
-[session](../../runtime/session.mjs) and the
-[view trial](fixtures/session/view.mjs) cover these steps.
+[tests of the session](../../runtime/session.test.mjs) cover these steps.
 
 1. A script asks for a person and ends. The task keeps the script's message and
    the address of its page without the query and the fragment, until its records
@@ -157,11 +160,9 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
 5. Meanwhile `execute`, `clear_site_data` and `cancel` are refused with
    `owner_in_control`. `status` shows a running operation, and `close_session`
    still ends the task.
-6. The supervisor passes on frames, the origin of each tab as the browser
-   reports it, and dialogs. It takes a
-   [fixed set of wishes](../../guest/README.md) and no DevTools command.
-   Nothing of this is logged or stored. A new connection replaces the earlier
-   one.
+6. The owner sees and uses the whole screen of the browser through
+   [Selkies](#the-whole-screen-with-selkies). Nothing of this is logged or
+   stored. A new connection of the page replaces the earlier one.
 7. The owner gives the browser back or ends the task, also after typing
    something. The owner decided on 2026-12-24 to make this choice each time. The
    agent then gets a new operation ID from `status` and has to read the page
@@ -172,41 +173,25 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
    ends too, because the agent could read it. Otherwise the last operation asks
    for a person again. These limits are proposals.
 
-A lost connection or a failed view leaves the browser as it is. A dialog that is
-open at that moment is dismissed, because its page would wait forever. A lost
-browser or a deployment ends the task, as during a script.
+A lost connection leaves the browser as it is. If Selkies does not start, or
+ends more than four times, the takeover ends as after ten minutes without input.
+A lost browser or a deployment ends the task, as during a script.
 
-The page shows the origin of the tab above its picture, and no picture while the
-tab changes, so that the owner never acts on another site than the one shown. It
-starts with the tab in which the agent asked. The browser names its tabs in
-another way than the agent's tools do, so the page looks for the origin and the
-title of that tab.
-After the owner has typed, it recommends ending the task instead of giving the
-browser back. The WebSocket needs the exact origin of the page, because a
-browser sends the login with a connection from any site. It ends with the login.
-The page has run in Chromium at the size of a desktop and a phone, but not on a
-real phone or in Safari.
-
-Chrome draws the list of a `select` and the pickers for dates, times and colors
-outside its frames. After each click the
-[supervisor](../../guest/supervisor/field.go) therefore looks for such a field
-at that point, also in frames of other sites. The page then shows the options or
-an input of the same kind. The choice runs as a script in a world of its own, so
-the site gets the usual events, but they are not trusted. Nothing is shown for a
-list that opens in another way, by a key or a button of the site. Arrow keys
-still work there. The same is true for a frame of another site that is scaled or
-rotated. At most 5,000 options are shown. File choosers and the suggestions of a
-`datalist` are not shown. Of the shortcuts with Ctrl only A and Z reach the
-site.
+It starts with the tab in which the agent asked. Before the start the page asks
+the owner to check the site in the address bar, because the agent wrote the
+request. After the owner has typed, it recommends ending the task instead of
+giving the browser back. The WebSocket needs the exact origin of the page,
+because a browser sends the login with a connection from any site. It ends with
+the login. The page has run in Chromium at the size of a desktop and a phone,
+but not on a real phone or in Safari.
 
 ## The whole screen with Selkies
 
 A screencast shows one tab and nothing around it. Every list, picker, dialog and
 file chooser needed code of its own. Since 2026-12-25 Chrome has a window, so
 [Selkies](https://github.com/selkies-project/selkies) can show all of that as it
-is. The owner chose it on that day, first beside the screencast. The screencast
-and its code go once the owner has used Selkies on Cloudflare. Until then the
-page has a button for the older view, and uses it if Selkies does not start.
+is. The owner chose it on that day. It was first released beside the screencast,
+which was removed once Selkies had worked on Cloudflare.
 
 - **Start.** Selkies 2.3.1 is one program of 78 MB. It runs only during a
   takeover, as the user of Chrome, and shows the X server that Chrome already

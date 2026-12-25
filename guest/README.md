@@ -86,8 +86,9 @@ The supervisor first starts Xvfb with one [screen](supervisor/display.go) of
 itself HeadlessChrome to every site. Pages see the time zone Asia/Tokyo and the
 languages `en-US,en,ja-JP,ja`. Nobody sees this window or answers in it. A flag
 denies permission prompts, as a headless Chrome does. The
-[policies](policies.json) switch off file dialogs, printing and the translation.
-Without them `print()` and a click on a file field never return. A request for a
+[policies](policies.json) switch off file dialogs, printing, the translation and
+the saving of passwords and passkeys. Without the first two,
+`print()` and a click on a file field never return. A request for a
 passkey or for sharing the screen still waits, in a headless Chrome too, until
 the tab goes elsewhere. The supervisor stops Xvfb before it confirms a close.
 Chrome with a window ends when its last tab closes, so the first, blank tab
@@ -99,7 +100,7 @@ stays open.
    if that directory exists and deletes it before it confirms a close. The
    extension keeps its own old pairing in the profile. A new relay does not know
    it. The private pipe carries fixed commands for the version, the extension's
-   own pages, a site reset, the owner's view and the close. No caller can supply
+   own pages, a site reset and the close. No caller can supply
    flags, URLs or debugging commands. Losing the relay ends the run. Chrome
    sends site traffic to the supervisor's [HTTP proxy](supervisor/network.go),
    which works only with the controller's
@@ -115,18 +116,7 @@ stays open.
    answers `failed <id>` if a tab stays open, if Chrome splits the domain into
    several sites or if data remains after 20 seconds. Any other result ends the
    run.
-4. Between scripts, `view <id>` followed by LF
-   [shows the tabs to the owner](supervisor/view.go). The supervisor answers
-   `viewing <id>` and waits 20 seconds for one connection by
-   [`role view <id>`](supervisor/cmd/view/main.go). JSON lines then carry
-   frames, the list of tabs, dialogs and [lists or pickers](supervisor/field.go)
-   one way, and a fixed set of wishes the other way: a tab, mouse, wheel, text,
-   keys, an answer to a dialog, a choice, going back and reloading. No DevTools
-   command and no URL crosses this connection. The owner sees at most ten frames
-   per second, and none before the last one was acknowledged. The view ends with
-   the connection or the next request, and `viewed <id>` says so. A connection
-   that fails or sends something else leaves the browser as it is. While the
-   owner acts, `role desk <password>` also runs
+4. While the owner acts instead of a script, `role desk <password>` runs
    [Selkies](../docs/research/takeover.md#the-whole-screen-with-selkies) on port
    8082. It needs nothing from the supervisor but its X server.
 5. Drain the task, then write `close <id>` followed by LF to

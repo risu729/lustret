@@ -26,6 +26,20 @@ const outcome = (extra = {}) => ({
   ...extra,
 });
 
+// What of workerd's sockets a joined screen uses. The last joined page types in
+// typing.
+const socket = (extra) =>
+  Object.assign(new EventTarget(), { accept() {}, close() {}, send() {}, ...extra });
+let typing;
+globalThis.WebSocketPair = function pair() {
+  typing = socket();
+  return [socket(), typing];
+};
+const { Response: Reply } = globalThis;
+globalThis.Response = function reply(body, { status }) {
+  return new Reply(body, { status: status === 101 ? 200 : status });
+};
+
 const linked = crypto.randomUUID();
 const link = { url: "https://files.example.test/a", expires: "2026-12-23T10:00:00.000Z" };
 
@@ -64,31 +78,23 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       },
       open: async (url) => void log.push(["open", url]),
       async desk() {
-        if (!faults.desk) throw new Error("synthetic");
-        return faults.desk();
-      },
-      async view() {
-        log.push("view");
-        if (faults.view) await faults.view();
-        const done = Promise.withResolvers();
-        const shown = { wishes: [], exit: done.resolve };
-        const stdout = new ReadableStream({
-          start(output) {
-            shown.say = (text) => output.enqueue(new TextEncoder().encode(text));
-            done.promise.then(() => output.close());
-          },
-        });
-        const stdin = new WritableStream({
-          write: (chunk) => void shown.wishes.push(new TextDecoder().decode(chunk)),
-        });
-        state.view = shown;
+        log.push("desk");
+        if ((await faults.desk?.()) === null) return null;
+        const closing = new AbortController();
+        const gone = Promise.withResolvers();
+        state.desk = { passed: [], exit: gone.resolve };
+        const { passed } = state.desk;
         return {
-          stdin,
-          stdout,
+          closing: closing.signal,
+          ended: gone.promise,
+          ask: async () => ({
+            status: 101,
+            webSocket: socket({ send: (message) => passed.push(message) }),
+          }),
           async end() {
-            log.push("end view");
-            await faults.endView?.();
-            shown.exit();
+            log.push("end desk");
+            await faults.endDesk?.();
+            closing.abort();
           },
         };
       },
@@ -1197,7 +1203,6 @@ const asking = () =>
     personNeeded: true,
     message: "Solve it",
     address: "https://a.example/",
-    title: "Pay",
     text: "Asked",
   });
 // The owner's screen. It keeps what it gets and why its connection closed.
@@ -1209,6 +1214,12 @@ function visit(state) {
       screen.closed ??= reason;
     },
   });
+  // What Selkies' page sends, on a new connection.
+  screen.type = async (...messages) => {
+    await state.task.desk("/live", { upgrade: true, until: Date.now() + 1000 });
+    for (const data of messages)
+      typing.dispatchEvent(Object.assign(new Event("message"), { data }));
+  };
   screen.ask = (message) => hear(JSON.stringify(message));
   screen.heard = async (find) => {
     const found = screen.got.find(find);
@@ -1230,8 +1241,6 @@ async function takeOver(t, options = {}) {
   ]);
   screen.ask({ start: true });
   await screen.heard(inState("active"));
-  await state.reached("view");
-  await turn();
   return { state, screen, next };
 }
 
@@ -1246,32 +1255,24 @@ test("the owner acts instead of the agent and gives the browser back", async (t)
   // The outcome of an earlier operation is still there.
   assert.equal((await state.execute(state.first)).operation.phase, "completed");
 
-  state.view.say('{"frame":1}\n{"li');
-  state.view.say('st":2}\n');
-  await screen.heard(({ list }) => list === 2);
-  const wishes = [
-    { ack: true },
-    { tab: "A" },
-    { text: "x" },
-    { key: { name: "Enter" } },
-    { pick: {} },
-  ];
-  for (const wish of [...wishes, { url: "x" }, { text: "x", tab: "A" }, null, 1]) screen.ask(wish);
-  screen.ask({ text: "a".repeat(70_000) });
-  await turn();
-  assert.deepEqual(state.view.wishes.map(JSON.parse), wishes);
+  // Only the messages of the page that acts have a meaning.
+  for (const wish of [{ url: "x" }, { text: "x" }, null, 1]) screen.ask(wish);
+  await screen.type("_gz,1", "m,1,2,1,0", "kd,97");
+  assert.deepEqual(state.desk.passed, ["m,1,2,1,0", "kd,97"]);
 
   screen.ask({ return: true });
   assert.deepEqual(screen.got.at(-1), { state: "over", reason: "returned" });
   assert.equal(screen.closed, "over");
-  await state.reached("end view");
+  await screen.type("kd,97");
+  assert.equal(state.desk.passed.length, 2);
+  await state.reached("end desk");
   await turn();
   const after = await state.call("status");
   assert.deepEqual([after.operation.phase, after.operation.personNeeded], ["completed", false]);
   assert.notEqual(after.next, next);
   assert.equal((await state.execute(after.next)).operation.phase, "completed");
   // Captures end before the owner acts.
-  assert(state.names().indexOf("quiet") < state.names().indexOf("view"));
+  assert(state.names().indexOf("quiet") < state.names().indexOf("desk"));
 });
 
 test("a page that was not asked for shows nothing and starts nothing", async (t) => {
@@ -1285,13 +1286,13 @@ test("a page that was not asked for shows nothing and starts nothing", async (t)
     screen.got,
     [1, 2].map(() => ({ state: "over", reason: "unneeded" })),
   );
-  assert.deepEqual([state.names().includes("view"), screen.acting()], [false, false]);
+  assert.deepEqual([state.names().includes("desk"), screen.acting()], [false, false]);
 });
 
 for (const profile of [null, "shop"])
   test(`the owner ends a task with the profile ${profile}`, async (t) => {
     const { state, screen, next } = await takeOver(t, { profile });
-    screen.ask({ text: "secret" });
+    await screen.type("kd,97");
     screen.ask({ end: true });
     await state.reached("stop");
     await turn();
@@ -1322,25 +1323,84 @@ test("a task that the owner ended refuses calls while its profile is saved", asy
   saving.resolve();
 });
 
-for (const [what, fault, act] of [
-  ["view that never opens", "view", () => {}],
-  ["view that never ends", "endView", (screen) => screen.ask({ return: true })],
-  ["tab list that never comes", "quiet", (screen) => screen.ask({ return: true })],
+for (const [what, fault] of [
+  ["screen that never ends", "endDesk"],
+  ["tab list that never comes", "quiet"],
 ])
   test(`a ${what} does not keep the browser for ever`, async (t) => {
     const { state, screen } = await takeOver(t);
     state.faults[fault] = never;
-    if (fault === "view") {
-      state.view.exit();
-      await turn();
-      visit(state).ask({ start: true });
-    }
-    act(screen);
+    screen.ask({ return: true });
     await state.until(state.at + 15 * minute);
     await turn();
     assert.equal(state.names().includes("stop"), true);
     assert.deepEqual(await state.call("status"), { refused: "no_task" });
   });
+
+for (const [what, desk, status] of [
+  ["does not start", () => null, { phase: "completed", personNeeded: true }],
+  ["might still run", failed, null],
+])
+  test(`Selkies that ${what} ends the takeover`, async (t) => {
+    const state = setup(t, { run: asking, desk });
+    await state.execute(state.first);
+    const screen = visit(state);
+    screen.ask({ start: true });
+    const { reason } = await screen.heard(inState("over"));
+    assert.equal(reason, status ? "failed" : "no_task");
+    await turn();
+    const { operation, refused } = await state.call("status");
+    if (!status) return assert.equal(refused, "no_task");
+    assert.deepEqual([operation.phase, operation.personNeeded], ["completed", true]);
+    // The owner can try again.
+    assert.equal(visit(state).got[0].state, "offered");
+  });
+
+test("Selkies that ends by itself starts again, but not for ever", async (t) => {
+  const { state, screen } = await takeOver(t);
+  const crash = async (left) => {
+    if (left === 0) return;
+    screen.got.length = 0;
+    state.desk.exit();
+    await screen.heard(inState("active"));
+    // The page loads the new screen.
+    assert.deepEqual(
+      screen.got.map(({ state: name }) => name),
+      ["starting", "active"],
+    );
+    await crash(left - 1);
+  };
+  await crash(4);
+  assert.equal(screen.acting(), true);
+  state.desk.exit();
+  assert.equal((await screen.heard(inState("over"))).reason, "failed");
+  assert.equal(state.names().filter((name) => name === "desk").length, 5);
+});
+
+test("a return while Selkies starts again stays a return", async (t) => {
+  const starts = gate();
+  const { state, screen } = await takeOver(t);
+  await screen.type("m,1,2,1,0");
+  state.faults.desk = () => starts.promise.then(() => null);
+  screen.got.length = 0;
+  state.desk.exit();
+  await screen.heard(inState("starting"));
+  screen.ask({ return: true });
+  starts.resolve();
+  await turn();
+  await turn();
+  assert.equal((await state.call("status")).operation.phase, "completed");
+});
+
+test("an owner who has acted ends the task if Selkies fails", async (t) => {
+  const { state, screen } = await takeOver(t);
+  await screen.type("m,1,2,1,0");
+  state.faults.desk = () => null;
+  state.desk.exit();
+  assert.equal((await screen.heard(inState("over"))).reason, "lost");
+  await turn();
+  assert.deepEqual(await state.call("status"), { refused: "ended_by_owner" });
+});
 
 test("captures that never end give the browser up", async (t) => {
   const state = setup(t, { run: asking, quiet: never });
@@ -1409,7 +1469,7 @@ test("a page that comes while the browser is given back is not attached", async 
   const { state, screen } = await takeOver(t);
   state.faults.quiet = () => listing.promise;
   screen.ask({ return: true });
-  await state.reached("end view");
+  await state.reached("end desk");
   const late = visit(state);
   late.ask({ start: true });
   await turn();
@@ -1422,78 +1482,48 @@ test("a page that comes while the browser is given back is not attached", async 
 
 test("the page knows whether the owner has typed something", async (t) => {
   const { state, screen } = await takeOver(t);
-  let latest = screen;
-  async function afterwards(wish) {
-    latest.ask(wish);
-    latest.left();
-    await state.reached("end view");
-    await turn();
-    latest = visit(state);
-    latest.ask({ start: true });
-    await turn();
-    await turn();
-    return latest.got.find((message) => message.state === "active").typed;
-  }
-  assert.equal(await afterwards({ mouse: { type: "down", x: 1, y: 2 } }), false);
-  assert.equal(await afterwards({ key: { name: "Enter" } }), false);
-  assert.equal(await afterwards({ key: { name: "a", ctrl: true } }), false);
-  assert.equal(await afterwards({ pick: { value: null } }), false);
-  assert.equal(await afterwards({ pick: { value: "2" } }), true);
+  const afterwards = async (message) => {
+    await screen.type(message);
+    const again = visit(state);
+    again.ask({ start: true });
+    return again.got.at(-1).typed;
+  };
+  // A click, Enter and a letter.
+  assert.equal(await afterwards("m,1,2,1,0"), false);
+  assert.equal(await afterwards("kd,65293"), false);
+  assert.equal(await afterwards("kd,97"), true);
 });
 
-test("a typed character counts, also without a text", async (t) => {
-  const { state, screen } = await takeOver(t);
-  screen.ask({ key: { name: "a" } });
-  const again = visit(state);
-  again.ask({ start: true });
-  assert.equal(again.got.at(-1).typed, true);
-});
-
-test("a lost connection or view leaves the browser to the next connection", async (t) => {
+test("a lost connection leaves the browser to the next one", async (t) => {
   const { state, screen } = await takeOver(t);
   screen.left();
-  await state.reached("end view");
-  await turn();
   const again = visit(state);
   assert.deepEqual(again.got, [{ state: "held" }]);
   // Only the connection that acts can say anything.
   again.ask({ end: true });
   again.ask({ start: true });
-  await turn();
   assert.equal(again.acting(), true);
   assert.deepEqual(again.got.at(-1), {
     state: "active",
-    address: "https://a.example/",
-    title: "Pay",
+    address: null,
     typed: false,
-    desk: false,
+    screen: 1,
   });
   const third = visit(state);
   third.ask({ start: true });
   assert.equal(again.closed, "replaced");
-  await turn();
-  await turn();
-  state.view.exit();
-  await turn();
-  await turn();
-  assert.equal(third.closed, "lost");
-  state.faults.view = failed;
-  const fourth = visit(state);
-  fourth.ask({ start: true });
-  await turn();
-  await turn();
-  assert.equal(fourth.closed, "lost");
-  assert.equal((await state.call("status")).operation.phase, "dispatched");
+  assert.equal(third.acting(), true);
+  assert.equal(state.names().filter((name) => name === "desk").length, 1);
 });
 
 for (const [what, acts, minutes, refused] of [
-  ["does nothing", (screen) => screen.ask({ mouse: { type: "move", x: 1, y: 1 } }), 11, null],
+  ["does nothing", (screen) => screen.type("m,1,2,0,0"), 11, null],
   ["leaves", (screen) => screen.left(), 6, null],
-  ["types and leaves", (screen) => [screen.ask({ text: "x" }), screen.left()], 6, "ended_by_owner"],
+  ["types and leaves", (screen) => screen.type("kd,97").then(screen.left), 6, "ended_by_owner"],
 ])
   test(`an owner who ${what} does not keep the browser`, async (t) => {
     const { state, screen } = await takeOver(t);
-    acts(screen);
+    await acts(screen);
     await state.until(state.at + (minutes - 2) * minute);
     assert.equal((await state.call("status")).operation?.phase, "dispatched");
     await state.until(state.at + 2 * minute);
@@ -1512,7 +1542,7 @@ test("an owner who stays has an hour", async (t) => {
   const { state, screen } = await takeOver(t);
   const wait = async (left) => {
     if (left === 0) return;
-    screen.ask({ tab: "A" });
+    await screen.type("m,1,2,0,0");
     await state.until(state.at + 5 * minute);
     await wait(left - 1);
   };
@@ -1535,10 +1565,21 @@ test("a stopped browser starts again for the owner", async (t) => {
   screen.ask({ start: true });
   await screen.heard(inState("active"));
   assert.equal(state.names().filter((name) => name === "start").length, 2);
-  await state.reached("view");
+  // The page that the agent saw has gone with the browser.
+  assert.equal(screen.got.at(-1).address, "https://a.example/");
+  // Another takeover in the same browser has not seen that page either.
+  screen.left();
+  await state.until(state.at + 6 * minute);
   await turn();
-  screen.ask({ open: true });
+  const again = visit(state);
+  again.ask({ start: true });
+  assert.equal((await again.heard(inState("active"))).address, "https://a.example/");
+  again.ask({ open: true });
   assert.deepEqual(state.log.at(-1), ["open", "https://a.example/"]);
+  again.ask({ open: true });
+  again.ask({ start: true });
+  assert.equal(again.got.at(-1).address, null);
+  assert.equal(state.names().filter((name) => name === "open").length, 1);
 });
 
 test("a profile in use is a refusal that the owner's page can explain", async (t) => {

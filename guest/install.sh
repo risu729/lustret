@@ -10,7 +10,7 @@ as_guest=("${drop[@]}" --reuid guest --regid guest -- env HOME=/tmp/out)
 "${as_guest[@]}" bash /tmp/pack.sh /checked
 
 install -D -m 0555 /checked/browse /opt/lustret/browse
-install -m 0555 /supervisor /pateat /role /view /opt/lustret/
+install -m 0555 /supervisor /pateat /role /opt/lustret/
 install -m 0555 /report /opt/lustret/files
 install -m 0555 /selkies/selkies /opt/lustret/selkies
 install -D -m 0444 /selkies/LICENSE /usr/share/doc/selkies/LICENSE
@@ -74,10 +74,6 @@ test "${result}" = 2
 # Without the mount there are no files to report.
 result=0
 "${as_guest[@]}" /opt/lustret/role files || result=$?
-test "${result}" = 1
-# Nobody asked the supervisor to show anything.
-result=0
-"${as_guest[@]}" /opt/lustret/role view 0f8fad5b-d9cb-469f-a165-70867728950e || result=$?
 test "${result}" = 1
 # Without a running supervisor there is no relay to talk to.
 result=0

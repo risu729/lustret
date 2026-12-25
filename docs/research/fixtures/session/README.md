@@ -56,19 +56,3 @@ Add `sharing` to the command to run [the second driver](sharing.mjs) instead. It
 shares one browser between two tasks and then copies one saved profile, which
 the task session forbids. It prints and checks each
 [observation](../../concurrent-tasks.md).
-
-## The owner's view
-
-Add `view` to run [this driver](view.mjs). It acts in the tabs through the
-supervisor's own view, without a debugging port: text, a composition, keys and
-clicks in a frame of another site, a dialog, a new tab and a moving page. The
-agent then goes on and the profile is saved. Last, the owner comes only after
-the browser has stopped, and opens the page again. In between, a page takes the
-shape of a phone and keeps it in the owner's view.
-
-## The owner in the agent's tab
-
-Add `takeover` to run [the third driver](takeover.mjs). It builds the supervisor
-with an extra debugging port on loopback, which the image never has, and plays
-the owner with Chrome's screencast and input commands. See the
-[results](../../takeover.md).

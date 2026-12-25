@@ -31,8 +31,10 @@ export function inputOf(message) {
   }
 }
 
-// Start Selkies in the container of a browser. ask passes on one request with
-// the password that only this side knows. closing aborts once the screen ends.
+// Start Selkies in the container of a browser. Resolves to null if it does not
+// start, and fails if it might still run. ask passes on one request with
+// the password that only this side knows. closing aborts once the screen has to
+// end, and ended resolves if Selkies ends by itself.
 export async function openDesk({ container, signal, limit = startLimit }) {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   const password = Buffer.from(bytes).toString("hex");
@@ -81,9 +83,10 @@ export async function openDesk({ container, signal, limit = startLimit }) {
   }
   const late = sleep(limit, false, { ref: false });
   const ready = await Promise.race([listening(), exited.then(() => false), late]).catch(ignore);
-  if (ready) return { ask, end, closing };
+  const ended = exited.then((known) => known || new Promise(ignore));
+  if (ready) return { ask, end, closing, ended };
   await end();
-  throw new Error("Unavailable desk");
+  return null;
 }
 
 // Join the owner's page and Selkies until the login or the screen ends. heard

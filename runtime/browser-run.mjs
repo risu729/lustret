@@ -1,11 +1,8 @@
-import { openSupervisor, openView } from "./guest.mjs";
+import { openSupervisor } from "./guest.mjs";
 
 const started = "started\n";
 // The guest supervisor gives Chrome 15 seconds to stop. Allow for the exec.
 const closeLimit = 30_000;
-// It waits 20 seconds for a connection to a view, and as long for Chrome and the
-// connection to end it.
-const viewLimit = 60_000;
 
 function check(ok) {
   if (!ok) throw new Error("Unconfirmed browser exit");
@@ -125,51 +122,6 @@ export async function startBrowser({ container, lease, waitUntil }) {
     return text === cleared;
   }
 
-  // Resolves once the supervisor waits for the connection to a view. end closes
-  // it and resolves once the browser takes requests again.
-  async function announce() {
-    const { id, answer } = await ask("view", (name) => {
-      const opened = `viewing ${name}\n`;
-      // The supervisor can give up before this side has read the first line.
-      return [opened, `${opened}viewed ${name}\n`];
-    });
-    const [, whole] = allowed;
-    await Promise.race([lost, answer]);
-    const over = new Promise((resolve) => {
-      if (received === whole) resolve();
-      answered = resolve;
-    });
-    allowed = [whole];
-    const connection = new AbortController();
-    let ending;
-    async function finish() {
-      connection.abort();
-      const late = setTimeout(() => run.abort(), viewLimit);
-      await Promise.race([lost, over]).finally(() => clearTimeout(late));
-      asked = false;
-    }
-    const end = () => (ending ??= finish());
-    return { id, end, until: AbortSignal.any([signal, connection.signal]) };
-  }
-  let announced = null;
-  // Let the owner act in the tabs. Resolves to the pipes of the connection. One
-  // that fails or ends early leaves the browser as it is.
-  async function view() {
-    check(!asked);
-    announced = announce();
-    const { id, end, until } = await announced;
-    try {
-      const connecting = openView(container, id, until);
-      connecting.then((unused) => until.aborted && discard(unused), ignore);
-      const opened = await Promise.race([lost, connecting]);
-      opened.exitCode.catch(ignore);
-      return { stdin: opened.stdin, stdout: opened.stdout, end };
-    } catch {
-      await end();
-      throw new Error("Unavailable view");
-    }
-  }
-
   let closing = false;
   async function close() {
     check(!closing);
@@ -183,7 +135,6 @@ export async function startBrowser({ container, lease, waitUntil }) {
     lease.addEventListener("abort", refuse, { once: true });
     async function exchange() {
       const { exit } = await running;
-      await announced?.then(({ end }) => end(), ignore);
       const [[code]] = await Promise.all([
         exit,
         ask("close", (id) => [`closed ${id}\n`]).then(({ input }) => input.close()),
@@ -208,7 +159,7 @@ export async function startBrowser({ container, lease, waitUntil }) {
     run.abort();
     throw new Error("Unavailable browser");
   }
-  return { clear, close, ended, hold, view };
+  return { clear, close, ended, hold };
 }
 
 // Stop an idle temporary task and publish its profile for the same task.
