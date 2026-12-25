@@ -161,6 +161,14 @@ func (v *viewer) read(session string, node params, frame string) bool {
 	})
 }
 
+// close closes a popup that is still open. The tab changes right after this, so
+// it cannot wait for a reply before a key.
+func (v *viewer) close() bool {
+	return !v.found.popup || v.tell(v.found.owner, "Runtime.callFunctionOn", params{
+		"objectId": v.found.object, "functionDeclaration": "function () { if (this.matches(':open')) this.blur(); }",
+	}, nil)
+}
+
 // escape closes a popup, which takes the key. The site would get the release of
 // the key, so there is none.
 func (v *viewer) escape(then func() bool) bool {

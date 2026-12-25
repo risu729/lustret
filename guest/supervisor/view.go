@@ -231,7 +231,7 @@ func (v *viewer) leave() bool {
 	if v.pressed && !v.point(mouse{Type: "up", X: -1, Y: -1}) {
 		return false
 	}
-	if v.found.popup && !v.escape(nil) || !v.forsake() {
+	if !v.close() || !v.forsake() {
 		return false
 	}
 	session := v.b.session
@@ -332,6 +332,10 @@ func (v *viewer) hear(a answer) bool {
 			v.report()
 		}
 		return true
+	}
+	if a.Method == "Page.javascriptDialogOpening" && a.Params == nil {
+		// Its text was too long to receive, so nobody could answer it.
+		return v.answer(false, "")
 	}
 	if a.SessionID != v.b.session || v.b.session == "" {
 		return true
@@ -537,7 +541,7 @@ func (v *viewer) point(m mouse) bool {
 
 // input calls then once the page has taken the event.
 func (v *viewer) input(method string, event params, then func() bool) bool {
-	if then == nil || v.b.session == "" {
+	if v.b.session == "" {
 		return v.page(method, event)
 	}
 	return v.tell(v.b.session, method, event, func(json.RawMessage) bool { return then() })

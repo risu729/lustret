@@ -159,8 +159,10 @@ func (b *browser) receive(skip bool) (answer, bool) {
 	}
 	var a answer
 	if long {
-		// An event has no ID and is dropped.
-		_, _ = fmt.Sscanf(string(frame[:32]), `{"id":%d,`, &a.ID)
+		start := string(frame[:128])
+		if _, err := fmt.Sscanf(start, `{"id":%d,`, &a.ID); err != nil {
+			_, _ = fmt.Sscanf(start, `{"method":%q,`, &a.Method)
+		}
 		return a, true
 	}
 	return a, json.Unmarshal(frame[:len(frame)-1], &a) == nil

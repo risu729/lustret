@@ -98,8 +98,11 @@ func TestLeaveField(t *testing.T) {
 			r.ask(t, strings.Replace(leave, "%d", strconv.Itoa(turn), 1))
 			r.hear(t, noField)
 			r.wait(t, `Target.detachFromTarget {"sessionId":"Y"}`)
-			if keys := r.commands("X Input.dispatchKeyEvent"); (len(keys) == 0) != (name == "click") {
-				t.Errorf("closed the popup with %q", keys)
+			if keys := r.commands("X Input.dispatchKeyEvent"); (len(keys) == 1) != (name == "cancel") {
+				t.Errorf("sent the keys %q", keys)
+			}
+			if name == "tab" {
+				r.wait(t, `Y Runtime.callFunctionOn {"functionDeclaration":"function () { if (this.matches(':open')) this.blur(); }"`)
 			}
 			_ = r.conn.Close()
 			r.finish(t)
@@ -134,6 +137,8 @@ func TestLongReply(t *testing.T) {
 	r.ask(t, click)
 	r.wait(t, "X Runtime.callFunctionOn")
 	r.event("X", "Page.javascriptDialogOpening", `{"type":"`+strings.Repeat("x", frameLimit+100_000)+`"}`)
+	// Nobody sees this dialog, and its page would wait forever.
+	r.wait(t, `X Page.handleJavaScriptDialog {"accept":false,"promptText":""}`)
 	r.mu.Lock()
 	r.offer = offer
 	r.mu.Unlock()
