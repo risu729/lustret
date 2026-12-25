@@ -21,8 +21,8 @@ import { storage } from "./storage.mjs";
 import { transfer, transferLinks } from "./transfers.mjs";
 import { answerVault, vaultLaunches } from "./vault.mjs";
 
-// The public Worker, which has checked the owner, is the caller. Its token says who
-// it is, and its binding carries these values.
+// The only caller is the public Worker, which has checked the owner. Its token
+// says who it is, and its binding carries these values.
 const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
@@ -169,6 +169,9 @@ export class Task extends OwnObject {
   #vault =
     this.env.PATEAT && vaultLaunches(this.env.VAULT, (body) => this.#session.answerPateat(body));
 
+  // Names the Container that runs, for the entry points that it alone may use.
+  #key = null;
+
   #shared(name, ...args) {
     return ask(this.env, this.ctx.exports.Browsers.getByName(owner), name, ...args);
   }
@@ -190,9 +193,10 @@ export class Task extends OwnObject {
       },
       prepare: async ({ container: started, signal }) => {
         const { Files, Network, Pateat } = exports;
-        const own = Files({ props: { task } });
-        await started.interceptOutboundHttp("network.lustret.internal", Network);
-        await started.interceptOutboundHttp("files.lustret.internal", own);
+        this.#key = crypto.randomUUID();
+        const props = { task, key: this.#key };
+        await started.interceptOutboundHttp("network.lustret.internal", Network({ props }));
+        await started.interceptOutboundHttp("files.lustret.internal", Files({ props }));
         if (!release) return;
         await prepareManaged({ assets, container, release, signal });
         const launch = await this.#vault.open();
@@ -203,6 +207,7 @@ export class Task extends OwnObject {
     return {
       ...guest,
       stop: () => {
+        this.#key = null;
         this.#vault?.close();
         return guest.stop();
       },
@@ -216,6 +221,7 @@ export class Task extends OwnObject {
     lend: (snapshot) => this.#lend(snapshot),
     checkLoan: () => this.#loan.check(),
     endLoan: () => this.#endLoan(),
+    runs: (key) => this.#key !== null && this.#key === key,
     allow: (bytes) => this.#files.allow(bytes),
     askVault: (launch, body) => this.#vault?.ask(launch, body) ?? null,
     isCurrent: (launch) => this.#vault?.current(launch) ?? false,
@@ -323,9 +329,21 @@ export class Pateat extends WorkerEntrypoint {
   }
 }
 
+// An entry point for the Container that runs for a task. Another Worker could bind
+// to it and choose the props, but does not know the key.
+class ContainerEntrypoint extends WorkerEntrypoint {
+  async fetch(request) {
+    const { task, key } = this.ctx.props;
+    const known = typeof task === "string" && typeof key === "string";
+    if (!known || !(await ask(this.env, this.ctx.exports.Task.getByName(task), "runs", key)))
+      return new Response(null, { status: 403 });
+    return this[respond](request);
+  }
+}
+
 // Where the mount in each Container keeps the files of its task.
-export class Files extends WorkerEntrypoint {
-  fetch(request) {
+export class Files extends ContainerEntrypoint {
+  [respond](request) {
     const { task } = this.ctx.props;
     const answer = storage({
       bucket: this.env.FILES,
@@ -337,8 +355,8 @@ export class Files extends WorkerEntrypoint {
 }
 
 // Where the proxy in each Container asks for a connection to a site.
-export class Network extends WorkerEntrypoint {
-  fetch(request) {
+export class Network extends ContainerEntrypoint {
+  [respond](request) {
     return connectSite(request, {
       route: this.env.NETWORK,
       blocked: this.env.BLOCKED_HOSTS,
@@ -347,17 +365,15 @@ export class Network extends WorkerEntrypoint {
   }
 }
 
-// The public Worker sends its token since this release. The next one refuses a
-// call without a token.
 async function checkPublic({ env, ctx: { props } }, token) {
   if (props.consumer !== consumer || props.scope !== authorization)
     throw new Error("Unknown consumer");
-  if (token !== null) await checkCaller(env, "MCP_WORKER_ID", token);
+  await checkCaller(env, "MCP_WORKER_ID", token);
 }
 
 // The private side of the RUNTIME binding.
 export class Runtime extends WorkerEntrypoint {
-  async call(name, args, token = null) {
+  async call(name, args, token) {
     await checkPublic(this, token);
     const { Browsers: shared, Task: tasks } = this.ctx.exports;
     if (name === "open_session")

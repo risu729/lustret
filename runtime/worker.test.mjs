@@ -44,6 +44,8 @@ function serve(directory) {
             modules: { "index.mjs": { type: "esm", contents: script } },
           },
           exports: {
+            Files: { type: "worker" },
+            Network: { type: "worker" },
             Runtime: { type: "worker" },
             Task: { type: "durable-object", storage: "sqlite" },
             Browsers: { type: "durable-object", storage: "sqlite" },
@@ -343,8 +345,7 @@ test("a token must name the public Worker", { timeout: 60_000 }, async (t) => {
   );
   for (const [name, answer] of answers)
     assert.deepEqual(answer, [`Unknown caller (${refused[name][0]})`, 500], name);
-  // Until the next release. The binding still has to name its consumer.
-  assert.deepEqual(await as("none"), ['{"profiles":[]}', 404]);
+  assert.deepEqual(await as("none"), ["Unknown caller (no token)", 500]);
 });
 
 test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) => {
@@ -378,4 +379,18 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
   for (const kind of ["Browsers", "Task"])
     // oxlint-disable-next-line no-await-in-loop -- Two requests.
     assert.deepEqual(await ask("fetch", kind, "owner"), [500, "Unknown caller (no token)"]);
+});
+
+test("only a running Container reaches its entry points", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const { task } = await call(server, "open_session");
+  const chosen = [{}, { task }, { task, key: null }, { task, key: crypto.randomUUID() }];
+  const answers = ["Files", "Network"].flatMap((name) =>
+    chosen.map(async (given) => (await send(server, "container", name, given)).status),
+  );
+  assert.deepEqual(
+    await Promise.all(answers),
+    answers.map(() => 403),
+  );
 });
