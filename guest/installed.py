@@ -44,6 +44,11 @@ def check_shutdown():
             stderr=subprocess.PIPE,
         ) as child:
             assert select.select([child.stdout], [], [], 32)[0]
+            assert child.stdout.readline() == b"screen\n"
+            # Without Selkies, which this test does not start.
+            child.stdin.write(b"open\n")
+            child.stdin.flush()
+            assert select.select([child.stdout], [], [], 32)[0]
             assert child.stdout.readline() == b"started\n"
             assert (profile / "SingletonLock").is_symlink()
             assert not (profile / "DevToolsActivePort").exists()

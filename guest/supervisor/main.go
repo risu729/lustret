@@ -374,6 +374,10 @@ func attended(ctx context.Context, input *bufio.Reader, output io.Writer) bool {
 }
 
 func run(ctx context.Context) bool {
+	// Another run may use this profile. Its bus has the same address.
+	if !unlocked(profile) {
+		return false
+	}
 	const limit = 15 * time.Second
 	screen, number := openHelper(xvfb(ctx), displayNumber, limit)
 	if screen == nil {
