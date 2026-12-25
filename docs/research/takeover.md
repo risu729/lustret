@@ -98,10 +98,11 @@ the guest, so the runtime ends such a script within about a second and sets
 After the return, the agent can read every field of the page. A script that it
 ran before the takeover can also leave a listener in the page and collect a
 password while it is typed. The trial did both. Files that the owner downloads
-or sends appear among the files of the task, and scripts can read a file that
-the owner chose for a page. Refusing `execute` during the takeover does not
-change this. Loading the page again before the takeover removes listeners but
-also what the agent had filled in, and the site itself can keep data for later.
+or puts into `/files/out` itself appear among the files of the task, and scripts
+can read a file that the owner chose for a page. Refusing `execute` during the
+takeover does not change this. Loading the page again before the takeover
+removes listeners but also what the agent had filled in, and the site itself can
+keep data for later.
 
 So a takeover suits a confirmation, a choice or a CAPTCHA. Do not offer it for
 passwords, codes or card numbers, and say so to the owner. If they are needed,

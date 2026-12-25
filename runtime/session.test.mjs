@@ -80,10 +80,12 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       return {
         closing: closing.signal,
         ended: gone.promise,
+        tell: (message) => passed.push(["told", message]),
         async ask(path, { act, headers, method, signal } = {}) {
           if (method) {
             passed.push([act, method, path]);
             state.moving = signal;
+            await faults.move?.();
             return { status: 200, body: new Blob(["synthetic"]).stream() };
           }
           assert.equal(headers.Upgrade, "websocket");
@@ -1397,7 +1399,17 @@ test("only the owner who acts moves files, and that is use of the browser", asyn
   assert.equal(await answer.text(), "synthetic");
   await state.until(state.at + 9 * minute);
   assert.equal(screen.now().control, "you");
-  await move(hand, "POST");
+  assert.equal(screen.now().hands.sent, false);
+  // A slow transfer is use, too.
+  const slow = gate();
+  state.faults.move = () => slow.promise;
+  const sending = move(hand, "POST");
+  await turn();
+  assert.equal(screen.now().hands.sent, true);
+  await state.until(state.at + 11 * minute);
+  assert.equal(screen.now().control, "you");
+  slow.resolve();
+  await sending;
   assert.deepEqual(state.desk.passed, [
     [true, "GET", "/api/files/a"],
     [true, "POST", "/api/upload"],

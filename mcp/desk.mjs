@@ -49,7 +49,11 @@ export async function deskTransfer(path, request, ask) {
   const found = transfers.filter((one) => one.path.test(path));
   if (!found.length) return null;
   const route = found.find(({ method }) => method === request.method);
-  if (!route) return new Response(null, { status: 405 });
+  if (!route)
+    return new Response(null, {
+      status: 405,
+      headers: { Allow: found.map(({ method }) => method).join() },
+    });
   const { origin, searchParams } = new URL(request.url);
   const query = searchParams.get("path");
   const sent = { query };

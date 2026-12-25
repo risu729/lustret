@@ -769,17 +769,21 @@ export function session({
       if (!upgrade) {
         if (!movesFiles(path)) return screen.ask(path);
         if (!act) return null;
-        const { closing, moved } = joined;
-        moved(sent.method !== "GET");
-        const { status, body } = await screen.ask(path, { ...sent, act, signal: closing });
         // A long transfer must not count as an owner who has gone.
+        const { closing, used } = joined;
+        const taken = joined.moves({
+          acts: sent.method !== "GET",
+          sends: path.endsWith("/upload"),
+        });
+        const { status, body } = await screen
+          .ask(path, { ...sent, act, signal: closing })
+          .finally(taken);
         const watch = new TransformStream({
           transform(chunk, controller) {
-            moved(false);
+            used();
             controller.enqueue(chunk);
           },
         });
-        moved(false);
         return new Response(body?.pipeThrough(watch), { status });
       }
       const headers = { Upgrade: "websocket" };
@@ -790,6 +794,7 @@ export function session({
         until,
         closing: AbortSignal.any(ends),
         heard: (message) => passes(message) && joined.heard(message),
+        told: act ? screen.tell : () => {},
       });
     },
     // One question of managed Pateat in the current browser.

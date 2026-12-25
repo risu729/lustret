@@ -59,13 +59,15 @@ test("only the requests of Selkies' page for files reach the guest", async () =>
   for (const path of ["/", "/api/status", "/api/tokens", "/api/files/", `${dialog}/other`])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
     assert.equal((await transfer(path)).response, null, path);
-  for (const [path, init] of [
-    ["/api/upload", {}],
-    ["/api/files/a", sending],
-    [`${dialog}/file`, { method: "DELETE" }],
-  ])
+  for (const [path, init, allow] of [
+    ["/api/upload", {}, "POST"],
+    ["/api/files/a", sending, "GET"],
+    [`${dialog}/file`, { method: "DELETE" }, "GET"],
+  ]) {
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
-    assert.equal((await transfer(path, init)).response.status, 405, path);
+    const { response } = await transfer(path, init);
+    assert.deepEqual([response.status, response.headers.get("allow")], [405, allow], path);
+  }
   for (const [headers, status] of [
     [{ ...sending.headers, origin: "https://other.example.test" }, 403],
     [{ "content-length": "1" }, 403],

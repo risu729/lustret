@@ -114,7 +114,7 @@ const idle = {
   note: null,
 };
 const request = { message: "Solve it", address: null };
-const hands = { ready: true, typed: false, lost: null, hand: "h1" };
+const hands = { ready: true, typed: false, sent: false, lost: null, hand: "h1" };
 const acting = { ...idle, startable: false, control: "you", hands };
 
 test("the page shows the browser and offers a start only between scripts", () => {

@@ -111,6 +111,20 @@ test("Selkies never gets two connections at once, but every request for a file",
   state.lease.abort();
 });
 
+test("a file dialog that nobody answered is cancelled before the end", async () => {
+  const state = guest([200]);
+  const desk = await state.open();
+  const [open, closed] = ["a", "b"].map((letter) => letter.repeat(32));
+  const say = (event, id, type = "file_dialog") => desk.tell(JSON.stringify({ event, id, type }));
+  for (const id of [open, closed, "../../api"]) say("ask", id);
+  say("closed", closed);
+  say("ask", "c".repeat(32), "other");
+  desk.tell(new ArrayBuffer(8));
+  await desk.end();
+  assert.deepEqual(state.asked.slice(1), [`/api/file-dialog/${open}/answer`]);
+  assert.equal(state.acts, true);
+});
+
 test("a Selkies that does not start leaves no screen", async () => {
   const died = guest([0]);
   died.ended.resolve(1);

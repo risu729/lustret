@@ -40,6 +40,7 @@ export class Task extends worker.Task {
               server.addEventListener("message", ({ data }) => server.send(`${act} ${data}`));
               return new Response(null, { status: 101, webSocket: client });
             },
+            tell() {},
             async end() {},
             closing: new AbortController().signal,
             ended: new Promise(() => {}),

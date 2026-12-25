@@ -489,12 +489,11 @@ test("the owner moves files through the screen, and no script waits for that", l
     t,
     `await page.evaluate(() => {
   document.body.innerHTML = "<input type=file style='position:fixed;inset:0;width:100%;height:100%'>";
-  window.cancelled = new Promise((resolve) => {
-    document.querySelector("input").addEventListener("cancel", resolve, { once: true });
-  });
+  window.cancelled = 0;
+  document.querySelector("input").addEventListener("cancel", () => { window.cancelled += 1; });
 });
 await page.click("input");
-await page.evaluate(async () => { await window.cancelled; });
+await page.waitForFunction(() => window.cancelled === 1);
 await page.screenshot({ path: "/files/out/a b.png" });
 await handoff("Choose a file");`,
   );
@@ -517,18 +516,41 @@ await handoff("Choose a file");`,
     JSON.stringify({ action: "open", paths: ["c d.txt"] }),
   );
   await send("/upload", "from outside", { "x-upload-path": "e.txt" });
+  // A large file comes in parts, which the storage behind the mount must join.
+  const large = crypto.getRandomValues(new Uint8Array(2 ** 16));
+  const parts = [Buffer.concat(Array.from({ length: 160 }, () => large)), Buffer.from(large)];
+  const total = parts[0].length + parts[1].length;
+  const headers = { "x-upload-path": "f.bin", "x-upload-id": "synthetic" };
+  await send("/upload", parts[0], {
+    ...headers,
+    "x-upload-offset": "0",
+    "x-upload-total": String(total),
+  });
+  await send("/upload", parts[1], {
+    ...headers,
+    "x-upload-offset": String(parts[0].length),
+    "x-upload-total": String(total),
+    "x-upload-final": "1",
+  });
+  const back = await visit(`${files}/files/f.bin`);
+  assert(Buffer.concat(parts).equals(Buffer.from(await back.arrayBuffer())));
   const list = await (await visit(`${files}/file-manager/browse`)).json();
-  assert.deepEqual(list.entries.map(({ name }) => name).toSorted(), ["a b.png", "e.txt"]);
-  // Nothing tells when the page has the file.
-  await sleep(1000);
-  // The site can still read it after Selkies has started anew.
-  const text = await goOn(`return page.evaluate(async () => {
+  assert.deepEqual(list.entries.map(({ name }) => name).toSorted(), ["a b.png", "e.txt", "f.bin"]);
+  // A dialog that the owner leaves open must not wait for ever.
+  const again = heard(screen, (data) => /"ask".*"file_dialog"/u.test(data));
+  for (const input of click) screen.send(input);
+  await again;
+  // The site can still read the first file after Selkies has started anew.
+  const text = await goOn(`await page.waitForFunction(() => window.cancelled === 2);
+await page.click("input");
+await page.waitForFunction(() => window.cancelled === 3);
+return page.evaluate(async () => {
   const [file] = document.querySelector("input").files;
   return [file.name, await file.text()].join();
 });`);
   assert.equal(text, "c d.txt,synthetic");
   const { files: kept } = await use("status", { task });
-  assert.deepEqual(kept.map(({ name }) => name).toSorted(), ["a b.png", "e.txt"]);
+  assert.deepEqual(kept.map(({ name }) => name).toSorted(), ["a b.png", "e.txt", "f.bin"]);
   await use("close_session", { task });
 });
 

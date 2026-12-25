@@ -11,6 +11,7 @@ func TestReportsOnlyCompleteFiles(t *testing.T) {
 	directory := t.TempDir()
 	for name, content := range map[string]string{
 		"empty.txt": "", "結果 (1).pdf": "synthetic", "Unconfirmed 1.crdownload": "part",
+		".selkies-upload-0123456789abcdef.part": "part",
 	} {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)

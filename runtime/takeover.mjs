@@ -35,6 +35,9 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
   let acted = false;
   // The page warns its owner before the agent can read that.
   let typed = false;
+  // The owner has sent a file, and how many requests about files still run.
+  let sent = false;
+  let moving = 0;
   let preparedAt = null;
   let startedAt = null;
   let usedAt;
@@ -42,6 +45,9 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
   let result = null;
   let lost = address;
   const over = Promise.withResolvers();
+  const used = () => {
+    usedAt = clock();
+  };
   const ready = () => startedAt !== null && result === null;
 
   function finish(reason) {
@@ -65,7 +71,7 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
     finish,
     over: () => result !== null,
     // What only the page that acts has to know.
-    state: () => ({ ready: ready(), typed, lost, hand: hand.id }),
+    state: () => ({ ready: ready(), typed, sent, lost, hand: hand.id }),
     away: () => page === null,
     holds: (other) => other === page,
     attach(next) {
@@ -95,22 +101,31 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
       return true;
     },
     // One new connection of the page that acts to Selkies. heard returns whether
-    // a message may pass. A file that moves is use too, and acts if the owner
-    // sends it.
+    // a message may pass. moves starts a request about files and returns what to
+    // call once Selkies has taken it.
     join(id) {
       if (!ready() || hand.id !== id) return null;
       const { signal } = hand.link;
       return {
         closing: signal,
-        moved(sent) {
-          usedAt = clock();
-          acted ||= sent;
+        used,
+        moves({ acts, sends }) {
+          moving += 1;
+          acted ||= acts;
+          if (sends && !sent) {
+            sent = true;
+            changed();
+          }
+          return () => {
+            moving -= 1;
+            used();
+          };
         },
         heard(message) {
           if (signal.aborted) return false;
           const input = inputOf(message);
           if (!input) return true;
-          usedAt = clock();
+          used();
           acted ||= input.acted;
           if (input.typed && !typed) {
             typed = true;
@@ -128,7 +143,7 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
       if (startedAt === null) return preparedAt !== null && now - preparedAt >= prepareLimit;
       const late =
         now - startedAt >= wholeLimit ||
-        now - usedAt >= unusedLimit ||
+        (!moving && now - usedAt >= unusedLimit) ||
         (!page && now - leftAt >= awayLimit);
       if (!late) return false;
       expire("late");
