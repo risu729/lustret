@@ -23,6 +23,7 @@ install -m 0444 out/browse.crx out/extension.id /opt/lustret/
 install -d -m 0755 /opt/google/chrome/extensions
 install -m 0444 -t /opt/google/chrome/extensions out/*.json
 
+install -m 0444 /scripts/bus.conf /opt/lustret/bus.conf
 install -D -m 0444 /scripts/policies.json /etc/opt/chrome/policies/managed/lustret.json
 
 # Keep the image's browse descriptor read-only. Chrome also scans this
@@ -58,6 +59,11 @@ rm -- "${descriptors}/${id}.json" "${packages}/${digest}.crx"
 display="$("${as_guest[@]}" timeout 5 /usr/bin/Xvfb -displayfd 1 -screen 0 1920x1080x24 \
 	-nolisten tcp -noreset)" || test "$?" = 124
 test "${display}" = 0
+
+# So does the bus, with the address that every program expects.
+address="$("${as_guest[@]}" timeout 5 /usr/bin/dbus-daemon --config-file=/opt/lustret/bus.conf \
+	--print-address=1 --nofork --nopidfile)" || test "$?" = 124
+test "${address%,guid=*}" = unix:path=/tmp/lustret-bus
 
 # The role gate returns 2. The real supervisor returns 1 for a blocked
 # profile. Make sure a guest reaches that refusal through the fixed path.

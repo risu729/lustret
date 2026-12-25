@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
-import { joinDesk, passes, watches } from "./desk.mjs";
+import { joinDesk, movesFiles, passes, watches } from "./desk.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
 import { mountable } from "./storage.mjs";
@@ -759,20 +759,42 @@ export function session({
     },
     // What a page of the owner asks of Selkies in the browser, to look or to act.
     // The public Worker has checked the login, which ends at until.
-    // hand is the one of the page that acts, and null to look.
-    async desk(path, { hand, upgrade, until }) {
+    // hand is the one of the page that acts, and null to look. sent has the
+    // method, the headers and the body of a request about files.
+    async desk(path, { hand, upgrade, until, sent }) {
       const screen = run?.browser?.screen.current();
       const act = hand !== null;
       const joined = act ? control()?.join(hand) : { heard: watches };
       if (!screen || !joined) return null;
-      if (!upgrade) return screen.ask(path);
-      const { status, webSocket } = await screen.ask(path, { Upgrade: "websocket" }, act);
+      if (!upgrade) {
+        if (!movesFiles(path)) return screen.ask(path);
+        if (!act) return null;
+        // A long transfer must not count as an owner who has gone.
+        const { closing, used } = joined;
+        const taken = joined.moves({
+          acts: sent.method !== "GET",
+          sends: path.endsWith("/upload"),
+        });
+        const { status, body } = await screen
+          .ask(path, { ...sent, act, signal: closing })
+          .finally(taken);
+        const watch = new TransformStream({
+          transform(chunk, controller) {
+            used();
+            controller.enqueue(chunk);
+          },
+        });
+        return new Response(body?.pipeThrough(watch), { status });
+      }
+      const headers = { Upgrade: "websocket" };
+      const { status, webSocket } = await screen.ask(path, { act, headers });
       if (!webSocket) return new Response(null, { status: status === 101 ? 502 : status });
       const ends = [screen.closing, joined.closing].filter(Boolean);
       return joinDesk(webSocket, {
         until,
         closing: AbortSignal.any(ends),
         heard: (message) => passes(message) && joined.heard(message),
+        told: act ? screen.tell : () => {},
       });
     },
     // One question of managed Pateat in the current browser.

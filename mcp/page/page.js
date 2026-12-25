@@ -96,6 +96,7 @@ let last = null;
 // The start button loads the page again, for example to log in.
 let stuck = false;
 let typed = false;
+let sent = false;
 // The screen in the frame. Another one needs a new connection of the frame.
 let shown = null;
 // Connections that failed since the last one that worked.
@@ -133,6 +134,7 @@ function render(state) {
   at("open").textContent = `${hands?.lost} を開く`;
   if (!ready) at("ending").close();
   typed = ready && hands.typed;
+  sent = ready && hands.sent;
   frame(ready ? `act/${hand}` : "look", screen);
 }
 
@@ -339,6 +341,7 @@ at("start").addEventListener("click", () => {
 at("open").addEventListener("click", () => send({ open: true }));
 at("finish").addEventListener("click", () => {
   show("typed", typed);
+  show("sent", sent);
   // Ending is the safe choice after the owner has typed something.
   at("end").classList.toggle("main", typed);
   at("return").classList.toggle("main", !typed);

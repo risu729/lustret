@@ -16,6 +16,7 @@ function fixture({
   reply = (guest, id) => guest.exit(0, `closed ${id}\n`),
   stdin = {},
   opened = async () => {},
+  attend = async () => {},
 } = {}) {
   const lease = new AbortController();
   const exit = Promise.withResolvers();
@@ -23,6 +24,7 @@ function fixture({
   const written = [];
   let output;
   let options;
+  const opening = Promise.withResolvers();
   const guest = {
     lease,
     kept,
@@ -51,6 +53,7 @@ function fixture({
         stdin: new WritableStream({
           write(chunk) {
             const text = new TextDecoder().decode(chunk);
+            if (text === "open\n") return opening.resolve();
             written.push(text);
             reply(guest, uuid.exec(text)?.[1], text);
           },
@@ -60,10 +63,18 @@ function fixture({
     },
   };
   guest.start = () =>
-    startBrowser({ container, lease: lease.signal, waitUntil: (work) => kept.push(work) });
-  guest.started = async (text = "started\n") => {
+    startBrowser({ container, lease: lease.signal, waitUntil: (work) => kept.push(work), attend });
+  // Until the supervisor may start Chrome.
+  guest.shown = async () => {
     const starting = guest.start();
+    starting.catch(() => {});
     await turn();
+    guest.say("screen\n");
+    await opening.promise;
+    return { starting };
+  };
+  guest.started = async (text = "started\n") => {
+    const { starting } = await guest.shown();
     guest.say(text);
     return starting;
   };
@@ -96,8 +107,7 @@ test("split output is one transcript and requests never share an ID", async () =
           g.exit(0);
         },
       });
-      const starting = guest.start();
-      await turn();
+      const { starting } = await guest.shown();
       for (const letter of "started\n") guest.say(letter);
       await (await starting).close();
       return guest.written[0];
@@ -297,10 +307,8 @@ test("a crash, a lost lease and a broken input never confirm the exit", async ()
   assert.equal(lost.written.length, 0);
 
   const broken = fixture({
-    stdin: {
-      write() {
-        throw new Error("synthetic");
-      },
+    reply() {
+      throw new Error("synthetic");
     },
   });
   await assert.rejects((await broken.started()).close(), unconfirmed);
@@ -320,6 +328,12 @@ test("startup needs exactly the ready line before the lease ends", async () => {
   await turn();
   early.exit(1);
   await assert.rejects(starting, unavailable);
+  // Chrome must not start before Selkies.
+  const hasty = fixture({ attend: () => assert.fail("The screen is not there") });
+  const refused = hasty.start();
+  await turn();
+  hasty.say("started\n");
+  await assert.rejects(refused, unavailable);
 
   const silent = fixture();
   const waiting = silent.start();
@@ -331,6 +345,30 @@ test("startup needs exactly the ready line before the lease ends", async () => {
   expired.lease.abort();
   await assert.rejects(expired.start(), unavailable);
   assert.equal(expired.options(), undefined);
+});
+
+test("Chrome starts only after the screen is attended", async () => {
+  const attended = Promise.withResolvers();
+  const guest = fixture({ attend: () => attended.promise });
+  const shown = guest.shown();
+  assert.equal(await settled(shown), false);
+  attended.resolve();
+  const { starting } = await shown;
+  guest.say("started\n");
+  await starting;
+
+  const failing = fixture({ attend: () => Promise.reject(new Error("synthetic")) });
+  const starts = failing.start();
+  await turn();
+  failing.say("screen\n");
+  await assert.rejects(starts, unavailable);
+  const lost = fixture({ attend: () => new Promise(() => {}) });
+  const waiting = lost.start();
+  await turn();
+  lost.say("screen\n");
+  await turn();
+  lost.exit(1);
+  await assert.rejects(waiting, unavailable);
 });
 
 const scope = Object.freeze({ owner: "owner", task: "task", authorization: "generation-1" });

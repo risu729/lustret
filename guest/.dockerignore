@@ -9,6 +9,7 @@
 !selkies.sh
 !prepare.mjs
 !install.sh
+!bus.conf
 !policies.json
 !tigrisfs.lock
 !tigrisfs/apply.sh
@@ -34,6 +35,7 @@
 !supervisor/cmd/role/main.go
 !supervisor/cmd/role/main_test.go
 !supervisor/internal/browse/browse.go
+!supervisor/internal/bus/bus.go
 !supervisor/internal/receipt/receipt.go
 !supervisor/internal/share/share.go
 !supervisor/internal/share/share_test.go

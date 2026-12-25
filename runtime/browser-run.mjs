@@ -1,6 +1,7 @@
 import { openSupervisor } from "./guest.mjs";
 
-const started = "started\n";
+const shown = "screen\n";
+const started = `${shown}started\n`;
 // The guest supervisor gives Chrome 15 seconds to stop. Allow for the exec.
 const closeLimit = 30_000;
 
@@ -20,7 +21,8 @@ function discard(guest) {
 
 // Own the pipes of one Chrome run from startup to exit. Call under an
 // exclusive launch lease after installing the approved extensions. The
-// lease signal ends the run on lease loss or a missed startup deadline.
+// lease signal ends the run on lease loss or a missed startup deadline. attend
+// runs between the start of the screen and the start of Chrome.
 //
 // Losing these pipes loses the only proof of a clean exit. A Durable Object
 // can leave memory while its SQLite rows stay behind. Pending work prevents
@@ -29,7 +31,7 @@ function discard(guest) {
 // a host failure still ends the connection. No code can rebuild the returned
 // handle, so the new instance must call restarted on the task and stop the
 // guest.
-export async function startBrowser({ container, lease, waitUntil }) {
+export async function startBrowser({ container, lease, waitUntil, attend }) {
   const run = new AbortController();
   const signal = AbortSignal.any([lease, run.signal]);
   const aborted = Promise.withResolvers();
@@ -40,7 +42,7 @@ export async function startBrowser({ container, lease, waitUntil }) {
   const ready = Promise.withResolvers();
   ready.promise.catch(ignore);
   // Every transcript that this side allows now, and who waits for its end.
-  let allowed = [started];
+  let allowed = [shown];
   let answered = ready.resolve;
   let received = "";
 
@@ -155,6 +157,14 @@ export async function startBrowser({ container, lease, waitUntil }) {
 
   try {
     await ready.promise;
+    const { input } = await running;
+    await Promise.race([lost, attend()]);
+    allowed = [started];
+    const open = new Promise((resolve) => {
+      answered = resolve;
+    });
+    await input.write(new TextEncoder().encode("open\n"));
+    await Promise.race([lost, open]);
   } catch {
     run.abort();
     throw new Error("Unavailable browser");

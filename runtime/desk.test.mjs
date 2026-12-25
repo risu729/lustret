@@ -81,11 +81,12 @@ test("the screen is ready once Selkies takes the password, and ends for good", a
   const desk = await state.open();
   for (const password of state.passwords) assert.match(password, /^[0-9a-f]{64}$/u);
   assert.deepEqual(state.asked, ["/", "/", "/"]);
-  assert.equal((await desk.ask("/a.js", { Accept: "text/html" })).status, 200);
+  assert.equal((await desk.ask("/a.js", { headers: { Accept: "text/html" } })).status, 200);
   // Only a page that acts gets the password for that.
   assert.equal(state.acts, false);
-  await desk.ask("/a.js", {}, true);
+  await desk.ask("/a.js", { act: true });
   assert.equal(state.acts, true);
+  await assert.rejects(desk.ask("/a.js", { signal: AbortSignal.abort() }));
   assert.equal(desk.closing.aborted, false);
   await desk.end();
   assert.equal(desk.closing.aborted, true);
@@ -101,13 +102,27 @@ test("Selkies never gets two connections at once, but every request for a file",
   const at = [];
   const start = performance.now();
   const connect = async (path) => {
-    await ask(path, { Upgrade: "websocket" });
+    await ask(path, { headers: { Upgrade: "websocket" } });
     at.push([path, performance.now() - start]);
   };
   await Promise.all([connect("/a"), connect("/b"), ask("/c")]);
   assert.deepEqual(state.asked.slice(1), ["/c", "/a", "/b"]);
   assert(at[0][1] < 300 && at[1][1] > 700, String(at));
   state.lease.abort();
+});
+
+test("a file dialog that nobody answered is cancelled before the end", async () => {
+  const state = guest([200]);
+  const desk = await state.open();
+  const [open, closed] = ["a", "b"].map((letter) => letter.repeat(32));
+  const say = (event, id, type = "file_dialog") => desk.tell(JSON.stringify({ event, id, type }));
+  for (const id of [open, closed, "../../api"]) say("ask", id);
+  say("closed", closed);
+  say("ask", "c".repeat(32), "other");
+  desk.tell(new ArrayBuffer(8));
+  await desk.end();
+  assert.deepEqual(state.asked.slice(1), [`/api/file-dialog/${open}/answer`]);
+  assert.equal(state.acts, true);
 });
 
 test("a Selkies that does not start leaves no screen", async () => {

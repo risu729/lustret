@@ -205,7 +205,11 @@ export class Task extends DurableObject {
     const [, , kind, hand = null, path] = takeoverPath.exec(url.pathname);
     if (kind !== "live") {
       const upgrade = request.headers.has("upgrade");
-      const answer = await this.#session.desk(path, { hand, upgrade, until });
+      const { method, headers, body } = request;
+      const query = url.searchParams.get("path");
+      const target = query === null ? path : `${path}?${new URLSearchParams({ path: query })}`;
+      const sent = { method, headers: Object.fromEntries(headers), body };
+      const answer = await this.#session.desk(target, { hand, upgrade, until, sent });
       return answer ?? new Response(null, { status: 404 });
     }
     const { 0: client, 1: socket } = new WebSocketPair();

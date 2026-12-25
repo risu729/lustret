@@ -131,10 +131,17 @@ function setup({
         start(controller) {
           outputs.push(controller);
           if (argv.at(-1) === "supervisor")
-            controller.enqueue(new TextEncoder().encode("started\n"));
+            controller.enqueue(new TextEncoder().encode("screen\n"));
         },
       });
-      return { exitCode: new Promise(() => {}), stdout: output, stdin: new WritableStream() };
+      const stdin = new WritableStream({
+        write(chunk) {
+          if (new TextDecoder().decode(chunk) !== "open\n") return;
+          files.screens.push("chrome");
+          outputs.at(-1).enqueue(new TextEncoder().encode("started\n"));
+        },
+      });
+      return { exitCode: new Promise(() => {}), stdout: output, stdin };
     },
     getTcpPort: () => ({ fetch: async () => new Response("") }),
     async snapshotContainer() {
@@ -223,7 +230,7 @@ test("the mount and the screen are gone before Chrome is asked to close", async 
   await turn();
   await turn();
   assert.deepEqual(files.steps, ["report", "unmount in", "unmount out"]);
-  assert.deepEqual(files.screens, ["open", "end"]);
+  assert.deepEqual(files.screens, ["open", "chrome", "end"]);
   lease.abort();
 });
 
@@ -403,7 +410,10 @@ test("a site reset asks the supervisor and then lists the tabs", async () => {
   const { container, outputs, start } = setup();
   const { exec } = container;
   const answers = {
-    supervisor: (line) => line.replace(/^clear (\S+) example\.com\n$/u, "cleared $1\n"),
+    supervisor: (line) =>
+      line === "open\n"
+        ? "started\n"
+        : line.replace(/^clear (\S+) example\.com\n$/u, "cleared $1\n"),
     browse(line) {
       const tabs = [{ tab: 4, title: "Other", busy: false }];
       const result = { resultType: "complete", content: [], structuredContent: { tabs } };
@@ -429,7 +439,7 @@ test("a site reset asks the supervisor and then lists the tabs", async () => {
     cleared: true,
     tabs: [{ id: 4, title: "Other", busy: false }],
   });
-  assert.deepEqual(written, ["supervisor", "browse"]);
+  assert.deepEqual(written, ["supervisor", "supervisor", "browse"]);
 });
 
 test("a restore names the copy and no image", async () => {

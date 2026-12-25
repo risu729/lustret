@@ -2,7 +2,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import * as v from "valibot";
 import { authorize } from "./access.mjs";
-import { deskFile, socket } from "./desk.mjs";
+import { deskFile, deskTransfer, socket } from "./desk.mjs";
 import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 
 // Answer before the Portal ends the request at 60 seconds. Status reports what
@@ -229,17 +229,28 @@ function pageFiles(host, { html, script, style }) {
 async function serveTakeover(request, env, page, until) {
   const { pathname, origin } = new URL(request.url);
   const [, task, kind, hand, path] = takeoverPath.exec(pathname) ?? [];
-  if (request.method !== "GET") return respond(405, null, "GET");
+  if (request.method !== "GET" && kind !== "act") return respond(405, null, "GET");
   // Selkies' page is there twice, to look and to act. Only a page that acts, or
   // comes back to that, has a hand.
   if (kind && (kind === "live") === Boolean(path)) return respond(404);
   if ((kind === "look" && hand) || (kind === "act" && !hand)) return respond(404);
   const live = kind === "live" || path === socket || pathname === listPath;
-  const runtime = (headers) =>
-    env.RUNTIME.fetch(`https://runtime.internal${pathname}?until=${until}`, { headers });
+  const runtime = ({ query = null, init } = {}) => {
+    const search = new URLSearchParams({ until, ...(query !== null && { path: query }) });
+    return env.RUNTIME.fetch(`https://runtime.internal${pathname}?${search}`, init);
+  };
+  if (kind === "act") {
+    try {
+      const file = await deskTransfer(path, request, runtime);
+      if (file) return respond(file.status, file);
+    } catch {
+      return respond(500);
+    }
+  }
+  if (request.method !== "GET") return respond(405, null, "GET");
   if (path && !live) {
     try {
-      const file = await deskFile(path, () => runtime({}), env.MCP_HOST);
+      const file = await deskFile(path, () => runtime(), env.MCP_HOST);
       return respond(file.status, file);
     } catch {
       return respond(500);
@@ -250,7 +261,7 @@ async function serveTakeover(request, env, page, until) {
     // A browser sends the login with a WebSocket of any site.
     if (request.headers.get("origin") !== origin) return respond(403);
     try {
-      return await runtime({ Upgrade: "websocket" });
+      return await runtime({ init: { headers: { Upgrade: "websocket" } } });
     } catch {
       return respond(500);
     }

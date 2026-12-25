@@ -235,6 +235,13 @@ test("the owner looks at any time and acts in a takeover only", { timeout: 60_00
   assert.equal(await screen.next(), "true kd,97");
   // oxlint-disable-next-line no-await-in-loop -- Other states can come first.
   while (!(await page.next()).hands?.typed);
+  const query = `path=${encodeURIComponent("a b&c")}&until=${Date.now() + 60_000}`;
+  const moved = await server.dispatchFetch(
+    `http://local/OWNER/task/${task}/act/${hand}/api/upload?${query}`,
+    { method: "POST", headers: { "X-Upload-Path": "d%20e" }, body: "synthetic" },
+  );
+  assert.equal(await moved.text(), "POST /api/upload?path=a+b%26c d%20e synthetic");
+  assert.equal((await look("/look/api/files/a")).status, 404);
   const short = await visit(server, task, Date.now() + 300, own);
   assert.equal(await short.closed, "");
   page.say({ return: true });

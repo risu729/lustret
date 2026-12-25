@@ -26,6 +26,7 @@ func TestChromeCommand(t *testing.T) {
 		"--proxy-server=http://127.0.0.1:19989", "about:blank",
 	}
 	env := []string{
+		"DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/lustret-bus",
 		"DISPLAY=:7", "HOME=/home/guest", "LANG=C.UTF-8", "PATH=/usr/bin:/bin", "TZ=Asia/Tokyo",
 	}
 	if cmd.Path != args[0] || !slices.Equal(cmd.Args, args) || cmd.Dir != "/home/guest" ||
@@ -246,6 +247,23 @@ func TestSupervise(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAttended(t *testing.T) {
+	for text, want := range map[string]bool{"open\nrest": true, "open": false, "": false, "close\n": false} {
+		var output strings.Builder
+		input := bufio.NewReader(strings.NewReader(text))
+		if got := attended(t.Context(), input, &output); got != want || output.String() != "screen\n" {
+			t.Errorf("attended(%q) is %t after %q", text, got, output.String())
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	input, lost := io.Pipe()
+	defer func() { _ = lost.Close() }()
+	if attended(ctx, bufio.NewReader(input), io.Discard) {
+		t.Error("went on after an interruption")
 	}
 }
 

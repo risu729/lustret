@@ -17,6 +17,9 @@ const (
 	limit = 100
 	// Chrome writes under this ending and renames the file once it is complete.
 	partial = ".crdownload"
+	// Selkies does the same with what the owner sends. A part stays if the owner
+	// leaves before the last one.
+	sending = ".selkies-upload-"
 )
 
 type file struct {
@@ -56,7 +59,8 @@ func report(directory string, output io.Writer) error {
 		if left == 0 {
 			break
 		}
-		if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), partial) {
+		if !entry.Type().IsRegular() || strings.HasSuffix(entry.Name(), partial) ||
+			strings.HasPrefix(entry.Name(), sending) {
 			continue
 		}
 		left--
