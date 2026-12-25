@@ -1,5 +1,9 @@
 {
   "version": "2.3.1",
+  "inline": [
+    "sha256-HgNXw8wUXSEVsdHkGHfwcgOBl4b5j1nFqyNmf/+PzqA=",
+    "sha256-D7ZHZ4l/PIyPjh+R2vG45dhsakhxDyYhnjZ0aPUmX2I="
+  ],
   "files": {
     "/": ["text/html", "129a76f57450f63f1b373489fab36a39fa1f3246e74af6f83baa5ae310a102da"],
     "/assets/base-ui-GGiVNiKB.js": [

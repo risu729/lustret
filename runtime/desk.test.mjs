@@ -28,56 +28,78 @@ test("only what the owner does counts as input", () => {
     assert.deepEqual(inputOf(message), expected, String(message));
 });
 
-// Selkies in a synthetic container. answers has the status of each request.
-function guest(answers) {
-  const exit = Promise.withResolvers();
+// Selkies in a synthetic container. answers has the status of each request, null
+// for none. exec and exit say how its process starts and ends.
+function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(137) } = {}) {
+  const ended = Promise.withResolvers();
   const asked = [];
-  let password;
-  const container = {
+  const state = { asked, ended, lease: new AbortController() };
+  state.container = {
     async exec(argv, { user, signal }) {
       assert.deepEqual([argv.at(-2), user], ["desk", "0:0"]);
-      password = argv.at(-1);
-      signal.addEventListener("abort", () => exit.resolve(143), { once: true });
-      return { exitCode: exit.promise };
+      state.password = argv.at(-1);
+      signal.addEventListener("abort", () => ended.resolve(exit()), { once: true });
+      await exec();
+      return { exitCode: ended.promise };
     },
     getTcpPort(port) {
       assert.equal(port, 8082);
       return {
         async fetch(url, { headers, signal }) {
           signal.throwIfAborted();
-          assert.equal(headers.Authorization, `Basic ${btoa(`lustret:${password}`)}`);
+          assert.equal(headers.Authorization, `Basic ${btoa(`lustret:${state.password}`)}`);
           asked.push(new URL(url).pathname);
-          const status = answers.shift() ?? 200;
+          const status = answers.length > 1 ? answers.shift() : answers[0];
           if (status === 0) throw new Error("Refused");
+          if (status === null)
+            await new Promise((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
           return new Response("{}", { status });
         },
       };
     },
   };
-  return { asked, container, exit, password: () => password };
+  state.open = (limit) =>
+    openDesk({ container: state.container, signal: state.lease.signal, limit });
+  return state;
 }
+const failed = async () => {
+  throw new Error("Lost exec");
+};
 
-test("the screen is ready once Selkies answers, and ends for good", async () => {
-  const state = guest([0, 503]);
-  const { signal } = new AbortController();
-  const desk = await openDesk({ container: state.container, signal });
-  assert.match(state.password(), /^[0-9a-f]{64}$/u);
-  assert.deepEqual(state.asked, ["/api/status", "/api/status", "/api/status"]);
-  assert.equal((await desk.ask("/", { Accept: "text/html" })).status, 200);
+test("the screen is ready once Selkies takes the password, and ends for good", async () => {
+  const state = guest([0, 401, 200]);
+  const desk = await state.open();
+  assert.match(state.password, /^[0-9a-f]{64}$/u);
+  assert.deepEqual(state.asked, ["/", "/", "/"]);
+  assert.equal((await desk.ask("/a.js", { Accept: "text/html" })).status, 200);
+  assert.equal(desk.closing.aborted, false);
   await desk.end();
+  assert.equal(desk.closing.aborted, true);
   await assert.rejects(desk.ask("/"));
-  const other = guest([]);
-  await openDesk({ container: other.container, signal });
-  assert.notEqual(other.password(), state.password());
+  const other = guest([200]);
+  await other.open();
+  assert.notEqual(other.password, state.password);
 });
 
-test("a Selkies that ends or a task that stops leaves no screen", async () => {
-  const died = guest(Array.from({ length: 100 }, () => 0));
-  died.exit.resolve(1);
-  const { signal } = new AbortController();
-  await assert.rejects(openDesk({ container: died.container, signal }), /Unavailable desk/u);
-  const lease = new AbortController();
+test("a Selkies that does not start leaves no screen", async () => {
+  const died = guest([0]);
+  died.ended.resolve(1);
+  await assert.rejects(died.open(), /Unavailable desk/u);
+  // It takes the connection but never answers.
+  const stuck = guest([null]);
+  await assert.rejects(stuck.open(50), /Unavailable desk/u);
   const stopped = guest([0]);
-  setTimeout(() => lease.abort(), 20);
-  await assert.rejects(openDesk({ container: stopped.container, signal: lease.signal }));
+  setTimeout(() => stopped.lease.abort(), 20);
+  await assert.rejects(stopped.open(), /Unavailable desk/u);
+});
+
+test("a lost exec counts as an end only if nothing answers any more", async () => {
+  await assert.rejects(guest([0], { exec: failed }).open(), /Unavailable desk/u);
+  await assert.rejects(guest([401], { exec: failed }).open(), /Unconfirmed end/u);
+  const quiet = guest([200, 0], { exit: failed });
+  await (await quiet.open()).end();
+  const alive = await guest([200], { exit: failed }).open();
+  await assert.rejects(alive.end(), /Unconfirmed end/u);
 });

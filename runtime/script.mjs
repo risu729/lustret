@@ -222,7 +222,7 @@ export const openPage = (guest, url) =>
 // The owner sees the whole window, so put this tab in front.
 async function show(client, tab) {
   const code = "await page.bringToFront()";
-  await client.call("execute", { tab, code, timeoutMs: showLimit }).result;
+  await client.call("execute", { tab, code, timeoutMs: showLimit }).result.catch(() => {});
 }
 // Also end what earlier scripts left running.
 export const quietTabs = (guest) =>

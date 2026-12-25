@@ -1,4 +1,4 @@
-import { inputOf, joinDesk } from "./desk.mjs";
+import { inputOf, joinDesk, passes } from "./desk.mjs";
 
 const minute = 60_000;
 // Without any of these a forgotten page would keep a paid browser open. The
@@ -171,13 +171,16 @@ export function takeover({ clock, expired, address, title }) {
       if (!webSocket) return new Response(null, { status: status === 101 ? 502 : status });
       return joinDesk(webSocket, {
         until,
+        closing: desk.closing,
         heard(message) {
+          if (result) return false;
           const input = inputOf(message);
-          if (!input || result) return;
+          if (!input) return passes(message);
           usedAt = clock();
           acted ||= input.acted;
           if (input.typed && !typed) say({ typed: true });
           typed ||= input.typed;
+          return true;
         },
       });
     },

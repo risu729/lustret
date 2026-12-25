@@ -231,6 +231,12 @@ page has a button for the older view, and uses it if Selkies does not start.
   reaches the guest when the page gets the focus. In a local check it was empty
   again after Selkies had ended, and Selkies ends before the agent goes on.
   Sound, printing and file transfers are off for now.
+- **Closing Chrome.** The owner can now close the last tab, and Chrome then
+  ends. That counts as a lost browser: the task ends, and a named profile keeps
+  its last copy, without the logins of this takeover. The page says so before
+  the start.
+- **End.** The agent goes on only once Selkies has ended, or at least nothing
+  answers on its port any more. Otherwise the task ends.
 - **Tab.** The script's tab comes to the front when it asks for a person.
 
 Local runs on 2026-12-25, with JPEG, ten frames per second and half a CPU:

@@ -234,6 +234,8 @@ test("the owner sees the screen during a takeover only", { timeout: 60_000 }, as
   assert.equal((await look("/other", { Upgrade: "websocket" })).status, 400);
 
   const screen = await visit(server, task, Date.now() + 60_000, "/desk/socket");
+  // Selkies would then get compressed messages.
+  screen.type("_gz,1");
   screen.type("kd,97");
   assert.equal(await screen.next(), "kd,97");
   assert.deepEqual(await page.next(), { typed: true });

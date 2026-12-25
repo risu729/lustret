@@ -33,13 +33,17 @@ try {
   const [, page] = await ready(50);
   const named = [...page.toString().matchAll(/(?:src|href)="(?:\.\/)?([\w./-]+)"/gu)];
   const paths = ["/", ...new Set(named.map(([, name]) => `/${name}`))].toSorted();
+  // The policy names the scripts within the page.
+  const inline = [...page.toString().matchAll(/<script>([^]*?)<\/script>/gu)].map(
+    ([, script]) => `sha256-${createHash("sha256").update(script).digest("base64")}`,
+  );
   const files = {};
   const found = await Promise.all(paths.map(load));
   for (const [index, [type, body]] of found.entries())
     files[paths[index]] = [type, createHash("sha256").update(body).digest("hex")];
   writeFileSync(
     new URL("desk.json", import.meta.url),
-    `${JSON.stringify({ version, files }, null, 2)}\n`,
+    `${JSON.stringify({ version, inline, files }, null, 2)}\n`,
   );
 } finally {
   child.kill();

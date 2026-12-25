@@ -212,9 +212,10 @@ async function connected(t, { pateat = false } = {}) {
     }),
   );
   t.after(() => client.close());
-  const use = async (name, args) => {
+  // A reply that asks for a person is marked as an error, so that no agent goes on.
+  const use = async (name, args, person = false) => {
     const { content, isError } = await client.callTool({ name, arguments: args });
-    assert.equal(isError, false, content[0].text);
+    assert.equal(isError, person, content[0].text);
     return { ...JSON.parse(content[0].text), images: content.slice(1) };
   };
   const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
@@ -412,15 +413,12 @@ const heard = (socket, fits) =>
 test("the owner sees and uses the screen of Chrome in the image", limit, async (t) => {
   const { use, visit } = await connected(t);
   const { task, next: operation } = await use("open_session", {});
-  const asked = await use("execute", {
-    task,
-    operation,
-    // Any click in the page reaches the field.
-    script: `await page.evaluate(() => {
+  // Any click in the page reaches the field.
+  const script = `await page.evaluate(() => {
   document.body.innerHTML = "<textarea style='position:fixed;inset:0;width:100%'></textarea>";
 });
-await handoff("Type something");`,
-  });
+await handoff("Type something");`;
+  const asked = await use("execute", { task, operation, script }, true);
   const path = new URL(asked.takeover).pathname;
   const connect = async (rest) => {
     const { origin } = new URL(asked.takeover);
@@ -442,7 +440,9 @@ await handoff("Type something");`,
   assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
 
   const screen = await connect("/desk/api/websockets");
-  const picture = await heard(screen, (data) => data instanceof ArrayBuffer);
+  const pictures = heard(screen, (data) => data instanceof ArrayBuffer);
+  screen.send("START_VIDEO");
+  const picture = await pictures;
   assert(picture.byteLength > 1000);
   const typed = heard(page, (text) => JSON.parse(text).typed === true);
   for (const input of ["m,900,600,1,0", "m,900,600,0,0", "kd,104", "ku,104", "kd,105", "ku,105"])

@@ -4,10 +4,11 @@ import pinned from "./desk.json" with { type: "json" };
 export const socket = "/api/websockets";
 const state = "/api/status";
 
+const scripts = pinned.inline.map((digest) => `'${digest}'`).join(" ");
 const policy = (host) =>
   [
     "default-src 'none'",
-    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:",
+    `script-src 'self' ${scripts} 'wasm-unsafe-eval' blob:`,
     "worker-src blob:",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",

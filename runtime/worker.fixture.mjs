@@ -44,6 +44,7 @@ export class Task extends worker.Task {
               return new Response(null, { status: 101, webSocket: client });
             },
             async end() {},
+            closing: new AbortController().signal,
           }),
           async run({ script }) {
             return {
