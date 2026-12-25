@@ -34,6 +34,7 @@ async function built(directory, handler = assert.fail) {
   assert.equal(config.domains, undefined);
   const local = {
     secret: (name) => ({ type: "text", value: settings[name] }),
+    "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
   };
   const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
     name,
@@ -141,8 +142,6 @@ async function connected(t, { pateat = false } = {}) {
     built("mcp", () => Response.json(keys)),
     built("runtime", dns),
   ]);
-  // The deployment does not have this binding yet.
-  back.config.env.NETWORK = { type: "worker", worker: network.config.name };
   const { Task } = back.config.exports;
   const guest = JSON.parse(
     await readFile(
@@ -365,8 +364,11 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
     task,
     operation,
     // Chrome warns before it opens a page over HTTP, so ask from the blank one.
-    script: `return JSON.stringify(await page.evaluate(() => {
-  const read = (address) => fetch(address).then((site) => site.text(), () => "failed");
+    script: `await network.start();
+const pages = await page.evaluate(() => {
+  const read = (address) => fetch(address).then((site) => site.text());
+  // Another site's page cannot see the status. The recording below can.
+  const ask = (address) => fetch(address, { mode: "no-cors" }).then((site) => site.text());
   const live = new Promise((resolve, reject) => {
     const socket = new WebSocket("ws://live.example.com/");
     socket.onmessage = ({ data }) => resolve(data);
@@ -377,19 +379,21 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
     .then((site) => site.text()).then((text) => text === large);
   return Promise.all([
     echo, read("http://shop.example.com/"), live,
-    read("http://www.own.example.com/"), read("http://192.0.2.1/"),
-    read("http://home.example.com/"),
+    ask("http://www.own.example.com/"), ask("http://192.0.2.1/"),
+    ask("http://home.example.com/"),
   ]);
-}));`,
+});
+const { exchanges } = await network.stop();
+const statuses = exchanges.map(({ request, response }) => [request.url, response?.status]);
+return JSON.stringify({ pages, statuses });`,
   });
-  assert.deepEqual(JSON.parse(result.text), [
-    true,
-    "<h1>1.2.3.1:80</h1>",
-    "1.2.3.2:80",
-    "failed",
-    "failed",
-    "failed",
-  ]);
+  const { pages, statuses } = JSON.parse(result.text);
+  assert.deepEqual(pages.slice(0, 3), [true, "<h1>1.2.3.1:80</h1>", "1.2.3.2:80"]);
+  const refused = ["http://www.own.example.com/", "http://192.0.2.1/", "http://home.example.com/"];
+  assert.deepEqual(
+    statuses.filter(([url]) => refused.includes(url)).toSorted(),
+    refused.map((url) => [url, 403]).toSorted(),
+  );
   await use("close_session", { task });
 });
 

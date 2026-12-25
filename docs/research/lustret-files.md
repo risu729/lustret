@@ -312,22 +312,55 @@ Two rules outside the Worker were considered on 2026-12-24:
   reaches the owner's devices or public sites. It stays an option as a second
   barrier.
 
-Test on Cloudflare with synthetic public names and a listener on the private
-side, before any real site is opened:
+Unit tests cover aliases and names with both a public and a private address.
+Test the rest on Cloudflare before any real site is opened. Two observations
+together show what happened to a plain HTTP request:
 
-1. Run a small Worker locally with the same binding set to `remote`. Connect it
-   to the address of a private tunnel route and of a device, on ports 80 and
-   443. The listener must get the connection. Otherwise the next step proves
-   nothing.
-2. Open names with those addresses in Chrome, also through an alias and beside a
-   public address. The listener must get no connection.
-3. Change a name from a public to a private address while Chrome uses it, and
-   repeat.
-4. Chrome must open public sites over IPv4 and IPv6, also sites behind
-   Cloudflare. Workers may not
+| Chrome's status | Gateway's network log | Meaning |
+| --- | --- | --- |
+| 403 | No connection | The relay refused the address |
+| 502 | No connection | No answer from DNS, or the relay tried in vain |
+| Any | A connection | The address was reached |
+
+The
+[log](https://developers.cloudflare.com/cloudflare-one/insights/logs/dashboard-logs/gateway-logs/#network-logs)
+lists only connections that were established, so it does not show an attempt at
+a silent address. The status does. A private server's own 403 looks like a
+refusal to Chrome, and the log tells them apart.
+
+Send the requests with `fetch(address, { mode: "no-cors" })` from a blank page,
+because Chrome warns before it opens a page over HTTP. `network.start()` and
+`network.stop()` in the `execute` script show the statuses. For HTTPS the relay
+runs the same check, but Chrome reports `ERR_TUNNEL_CONNECTION_FAILED` for the
+first two rows. Use a public wildcard DNS service that returns the address
+written in the name, such as `10-0-0-1.nip.io` or `fd00--1.nip.io`.
+
+1. Compare the ranges that lead into the account today with `publicAddress` in
+   the [relay](../../runtime/network.mjs): tunnel and other private routes,
+   device addresses and the addresses for names with a route. Each must be
+   refused.
+2. Open a name of each form, IPv4 and IPv6, that points to a public address. It
+   must open and appear in the log. Otherwise the next steps prove nothing.
+3. Open names of the same forms that point to an address of each refused range,
+   also over HTTPS. Every plain request must give 403.
+4. Open a name whose answer changes between a public and a private address. Wait
+   more than 30 seconds and longer than the answer may be cached between two
+   requests, because the guest keeps idle connections that long. Repeat until
+   both the public site and 403 were seen.
+5. Open addresses without a name, and the owner's own hosts. The answer must be
+   403. Chrome does not use the proxy for loopback and link-local addresses.
+   They lead to the guest itself, which has no other way to a network.
+6. Open public sites over IPv4 and IPv6, also sites behind Cloudflare. Workers
+   may not
    [connect to Cloudflare's addresses](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/)
-   directly, and the documentation does not say whether the binding may. The
-   owner's devices must still reach their private hosts.
+   directly, and the documentation does not say whether the binding may.
+7. Read the log for the time of the test. It must list no connection from
+   Lustret to a refused address.
+
+An earlier version of this plan first connected a second Worker to a listener on
+the private side, to show that the binding reaches it. The table makes that
+unnecessary, because it also tells a refusal from an address that does not
+answer. That test would have needed the deployment token outside a release.
 
 Keep Gateway's TLS decryption off for this traffic. With it Gateway would read
 what the browser exchanges with a site. Gateway's logs can still hold each

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
 import { carry, connectSite, destination, lookup, publicAddress } from "./network.mjs";
 
 const window = 256 << 10;
@@ -342,13 +342,16 @@ test("many small messages do not pile up", async () => {
   assert.deepEqual(empty.codes, [1011]);
 });
 
-test("a site that stops reading is dropped after the guest has left", async () => {
+test("a site that stops reading is dropped after the guest has left", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const link = setup({ take: () => new Promise(() => {}), limit: 30 });
   link.message(data(3));
   link.socket.dispatchEvent(new Event("close"));
-  await settle();
+  t.mock.timers.tick(29);
+  await turn();
   assert.equal(link.closed(), false);
-  await delay(50);
+  t.mock.timers.tick(1);
+  await turn();
   assert.equal(link.closed(), true);
 });
 
