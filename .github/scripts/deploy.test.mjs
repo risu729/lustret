@@ -65,15 +65,11 @@ test("the settings are removed after a failed release", () => {
   assert.equal(existsSync(path), false);
 });
 
-// Cloudflare with these messages on the active versions, and the hosts that answer.
-function cloudflare(messages, hosts = [env.MCP_HOST, env.FILES_HOST]) {
+// Cloudflare with these messages on the active versions.
+function cloudflare(messages) {
   return (url, { headers }) => {
     const { host, pathname } = new URL(url);
-    if (host !== "api.cloudflare.com") {
-      assert.equal(headers, undefined);
-      if (!hosts.includes(host)) throw new TypeError("fetch failed");
-      return new Response(null, { status: host === env.MCP_HOST ? 302 : 404 });
-    }
+    assert.equal(host, "api.cloudflare.com");
     assert.equal(headers.Authorization, `Bearer ${env.CLOUDFLARE_API_TOKEN}`);
     const [worker, kind, id] = pathname.split("/scripts/lustret-")[1].split("/");
     if (!(worker in messages)) return new Response("synthetic-account", { status: 404 });
@@ -93,15 +89,14 @@ test("a complete release is the commit that both Workers name", async () => {
   assert.equal(await released(env, cloudflare({ runtime: commit, mcp: commit })), commit);
 });
 
-for (const [name, messages, hosts] of [
+for (const [name, messages] of [
   ["only the private Worker was released", { runtime: commit, mcp: earlier }],
   ["the public Worker has no version", { runtime: commit }],
   ["no Worker has a version", {}],
   ["somebody released by hand", { runtime: "by hand", mcp: "by hand" }],
-  ["a host was not attached", { runtime: commit, mcp: commit }, [env.MCP_HOST]],
 ])
   test(`a release is not complete when ${name}`, async () => {
-    assert.equal(await released(env, cloudflare(messages, hosts)), null);
+    assert.equal(await released(env, cloudflare(messages)), null);
   });
 
 const refuse = () => new Response("synthetic-account", { status: 403 });

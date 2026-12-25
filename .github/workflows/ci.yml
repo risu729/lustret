@@ -96,8 +96,6 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          MCP_HOST: ${{ secrets.MCP_HOST }}
-          FILES_HOST: ${{ secrets.FILES_HOST }}
         shell: bash
         run: |-
           released="$(mise exec -- node .github/scripts/deploy.mjs released)"
@@ -111,17 +109,10 @@ jobs:
             change="$(bash .github/scripts/image-scope.sh "${released}")"
           fi
           echo "${change}" >> "${GITHUB_OUTPUT}"
-      # The builds declare the public hosts. One without them would skip them.
       - name: Build the production Workers and the image
         if: ${{ steps.change.outputs.required != 'false' }}
-        env:
-          MCP_HOST: ${{ secrets.MCP_HOST }}
-          FILES_HOST: ${{ secrets.FILES_HOST }}
         shell: bash
-        run: |-
-          : "${MCP_HOST:?Missing the host of the tools}"
-          : "${FILES_HOST:?Missing the host of the file links}"
-          mise run build
+        run: mise run build
       # The public Worker calls the private one. Release the private one first.
       - name: Deploy the private Worker and its image
         if: ${{ steps.change.outputs.required != 'false' }}
@@ -132,7 +123,7 @@ jobs:
           BLOCKED_HOSTS: ${{ secrets.BLOCKED_HOSTS }}
         shell: bash
         run: mise exec -- node .github/scripts/deploy.mjs runtime
-      - name: Deploy the public Worker and its hosts
+      - name: Deploy the public Worker
         if: ${{ steps.change.outputs.required != 'false' }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

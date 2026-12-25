@@ -20,11 +20,10 @@ function check(env, names) {
   if (missing.length > 0) throw new Error(`Missing or padded: ${missing.join(", ")}`);
 }
 
-// The commit that a complete release left behind: both Workers run it and both
-// hosts answer. cf activates a version before it attaches the hosts, so the
-// version alone does not show that. null asks for a new release.
+// The commit that a complete release left behind, which both Workers run. null
+// asks for a new release.
 export async function released(env, request = fetch) {
-  check(env, ["MCP_HOST", "FILES_HOST"]);
+  check(env, []);
   const read = async (path) => {
     const root = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
     const answer = await request(`${root}/workers/scripts/${path}`, {
@@ -43,22 +42,8 @@ export async function released(env, request = fetch) {
     const version = await read(`${worker}/versions/${active.versions[0].version_id}`);
     return version?.annotations?.["workers/message"];
   };
-  const answers = async (host) => {
-    try {
-      const answer = await request(`https://${host}/`, {
-        redirect: "manual",
-        signal: AbortSignal.timeout(15_000),
-      });
-      await answer.body?.cancel();
-      return answer.status < 500;
-    } catch {
-      return false;
-    }
-  };
   const [commit, other] = await Promise.all(["lustret-mcp", "lustret-runtime"].map(running));
-  if (commit !== other || !/^[0-9a-f]{40}$/u.test(commit)) return null;
-  const attached = await Promise.all([env.MCP_HOST, env.FILES_HOST].map(answers));
-  return attached.every(Boolean) ? commit : null;
+  return commit === other && /^[0-9a-f]{40}$/u.test(commit) ? commit : null;
 }
 
 export function deploy(worker, env, run = cf) {
