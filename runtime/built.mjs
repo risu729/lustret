@@ -336,7 +336,7 @@ test("Chrome reaches public sites through the network Worker", limit, async (t) 
 const pages = await page.evaluate(() => {
   const read = (address) => fetch(address).then((site) => site.text());
   // Another site's page cannot see the status. The recording below can.
-  const ask = (address) => fetch(address, { mode: "no-cors" }).then((site) => site.type);
+  const ask = (address) => fetch(address, { mode: "no-cors" }).then((site) => site.text());
   const live = new Promise((resolve, reject) => {
     const socket = new WebSocket("ws://live.example.com/");
     socket.onmessage = ({ data }) => resolve(data);

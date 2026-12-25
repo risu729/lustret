@@ -60,7 +60,7 @@ The private Worker reaches sites through its `NETWORK` binding, the account's
 default Workers VPC network. Every deployment with the binding needs
 [Connectivity Directory Admin](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/).
 On 2026-12-25 at 03:17 UTC (12:17 JST) the owner chose to give the token this
-permission from now on, if the following test passes.
+permission from now on, and to remove it if the test below fails.
 
 The same network leads to the owner's private hosts and devices. The relay
 refuses them. After the first deployment with the binding, run the
