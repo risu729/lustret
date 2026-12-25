@@ -164,8 +164,6 @@ export const refusals = {
   no_operation: "This task has no operation with this ID. Call status without an operation ID.",
   owner_in_control:
     "The user is acting in this browser. Wait until the user tells you to go on, then call status for the next operation ID and look at the page again.",
-  ended_by_owner:
-    "The user ended this task after acting in its browser. Ask the user before you open another session for it.",
   busy: "Another operation of this task is still running. Call status, or cancel it.",
   saving: "The profile is being saved. Try again in a few seconds with the same operation ID.",
   not_running: "That operation is not running. Call status to see how it ended.",

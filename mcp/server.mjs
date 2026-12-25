@@ -216,7 +216,7 @@ const isPage = (path) =>
   path === "/" || path === listPath || path.startsWith("/task/") || profilePath.test(path);
 
 // The page is the same for every task. Its script asks for the task.
-function pageFiles(host, { html, script, style }) {
+function pageFiles(host, { html, style, scripts }) {
   const policy = [
     "default-src 'none'",
     "script-src 'self'",
@@ -230,8 +230,13 @@ function pageFiles(host, { html, script, style }) {
   ].join("; ");
   return {
     page: [html, "text/html; charset=utf-8", policy],
-    "/task/page.js": [script, "text/javascript; charset=utf-8", policy],
     "/task/page.css": [style, "text/css; charset=utf-8", policy],
+    ...Object.fromEntries(
+      Object.entries(scripts).map(([name, script]) => [
+        `/task/${name}.js`,
+        [script, "text/javascript; charset=utf-8", policy],
+      ]),
+    ),
   };
 }
 

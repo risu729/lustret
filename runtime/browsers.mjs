@@ -3,8 +3,9 @@
 // confirmed stopped, so a lost controller cannot free a browser or a profile
 // that may still change.
 const browsers = 5;
+const day = 24 * 60 * 60 * 1000;
 // Cloudflare deletes a copy 30 days after it was made or last restored.
-const kept = 29 * 24 * 60 * 60 * 1000;
+const kept = 29 * day;
 const listed = 100;
 
 // When a browser may start without the saved copy of its profile.
@@ -12,14 +13,20 @@ const triesLimit = 3;
 const triesTime = 60 * 60 * 1000;
 
 // A task has ended two days after its last use, and told so if it could.
-const told = 3 * 24 * 60 * 60 * 1000;
+const told = 3 * day;
+
+// The statistics of the owner cover 30 days, of which today is the last.
+const days = 30;
+const counted = (days + 1) * day;
 
 // How long a late call can still arrive.
-const remembered = 24 * 60 * 60 * 1000;
+const remembered = day;
 
 function requireRun(ok) {
   if (!ok) throw new Error("Unavailable browser run");
 }
+// An owner who has lost the connection still has the browser.
+const acts = (state) => state === "owner" || state === "away";
 
 export function ownerBrowsers(storage, clock = Date.now) {
   const { sql } = storage;
@@ -42,6 +49,51 @@ export function ownerBrowsers(storage, clock = Date.now) {
     task TEXT PRIMARY KEY, version INTEGER NOT NULL, at INTEGER NOT NULL,
     profile TEXT, state TEXT, running INTEGER NOT NULL
   )`);
+  // Since when it has this state, and when that ends if nothing happens. An
+  // earlier version writes only the first table, so the versions must be equal.
+  sql.exec(`CREATE TABLE IF NOT EXISTS shown_times (
+    task TEXT PRIMARY KEY, version INTEGER NOT NULL, since INTEGER, until INTEGER
+  )`);
+  // How long a browser ran and the owner acted, and when an agent asked for a
+  // person. kind is browser, owner or asked. An open one has no end yet. A
+  // browser that has stopped has the number of its scripts and their time.
+  // Nobody knows the end of one that an earlier version has not recorded.
+  sql.exec(`CREATE TABLE IF NOT EXISTS spans (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, run TEXT, task TEXT, profile TEXT,
+    began INTEGER NOT NULL, ended INTEGER, scripts INTEGER, script_time INTEGER
+  )`);
+  sql.exec(`DELETE FROM spans WHERE ended IS NULL AND (
+    kind = 'browser' AND run NOT IN (SELECT run FROM runs) OR
+    kind = 'owner' AND task NOT IN (SELECT task FROM shown_tasks WHERE state IN ('owner', 'away'))
+  )`);
+  function begin(kind, { run = null, task, profile, began = clock(), ended = null }) {
+    sql.exec("DELETE FROM spans WHERE began < ?", clock() - counted);
+    sql.exec(
+      "INSERT INTO spans (kind, run, task, profile, began, ended) VALUES (?, ?, ?, ?, ?, ?)",
+      kind,
+      run,
+      task,
+      profile,
+      began,
+      ended,
+    );
+  }
+  // Follow what a task tells about itself.
+  function count(before, { task, profile, state, since }) {
+    if (acts(before) && !acts(state))
+      sql.exec(
+        "UPDATE spans SET ended = ? WHERE kind = 'owner' AND task = ? AND ended IS NULL",
+        clock(),
+        task,
+      );
+    if (!acts(before) && acts(state)) begin("owner", { task, profile });
+    if (state !== "asking") return;
+    // The same request is there again after an owner who did nothing, and once
+    // the browser has stopped.
+    const known = "SELECT 1 FROM spans WHERE kind = 'asked' AND task = ? AND began = ?";
+    if (sql.exec(known, task, since).toArray().length > 0) return;
+    begin("asked", { task, profile, began: since, ended: since });
+  }
 
   return {
     // run is a new random ID for each start. profile is null for an unnamed
@@ -57,6 +109,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
         if (other) return { refused: "profile_in_use", holder: other.task };
         if (held.length >= browsers) return { refused: "too_many_browsers" };
         sql.exec("INSERT INTO runs (run, profile, task) VALUES (?, ?, ?)", run, profile, task);
+        begin("browser", { run, task, profile });
         if (profile === null) return { snapshot: null };
         const now = clock();
         sql.exec(
@@ -80,11 +133,18 @@ export function ownerBrowsers(storage, clock = Date.now) {
     // logout can therefore never bring the earlier login back. Repeating this is
     // safe and cannot affect a later run.
     // missed is whether the browser could not start with the saved copy.
-    release(run, { used, snapshot, missed = false }) {
+    release(run, { used, snapshot, scripts, missed = false }) {
       storage.transactionSync(() => {
         const now = clock();
         sql.exec("DELETE FROM ended_runs WHERE at < ?", now - remembered);
         sql.exec("INSERT OR IGNORE INTO ended_runs VALUES (?, ?)", run, now);
+        sql.exec(
+          "UPDATE spans SET ended = ?, scripts = ?, script_time = ? WHERE run = ? AND ended IS NULL",
+          now,
+          scripts.number,
+          scripts.time,
+          run,
+        );
         const [held] = sql.exec("DELETE FROM runs WHERE run = ? RETURNING profile", run).toArray();
         if (missed && held?.profile)
           sql.exec(
@@ -109,41 +169,96 @@ export function ownerBrowsers(storage, clock = Date.now) {
       });
     },
     // A task tells this after each change. An older version can arrive later.
-    tell(task, { version, profile, state, running }) {
-      const now = clock();
-      sql.exec("DELETE FROM shown_tasks WHERE at < ?", now - told);
-      sql.exec(
-        `INSERT INTO shown_tasks VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (task) DO UPDATE
-         SET version = excluded.version, at = excluded.at, state = excluded.state,
-         running = excluded.running WHERE version < excluded.version`,
-        task,
-        version,
-        now,
-        profile,
-        state,
-        running ? 1 : 0,
-      );
+    tell(task, { version, profile, state, running, since, until }) {
+      storage.transactionSync(() => {
+        const now = clock();
+        const [last] = sql
+          .exec("SELECT version, state FROM shown_tasks WHERE task = ?", task)
+          .toArray();
+        sql.exec("DELETE FROM shown_tasks WHERE at < ?", now - told);
+        if (last && last.version >= version) return;
+        count(last?.state ?? null, { task, profile, state, since });
+        sql.exec(
+          "INSERT OR REPLACE INTO shown_tasks VALUES (?, ?, ?, ?, ?, ?)",
+          task,
+          version,
+          now,
+          profile,
+          state,
+          running ? 1 : 0,
+        );
+        sql.exec("DELETE FROM shown_times WHERE task NOT IN (SELECT task FROM shown_tasks)");
+        sql.exec(
+          "INSERT OR REPLACE INTO shown_times VALUES (?, ?, ?, ?)",
+          task,
+          version,
+          since,
+          until,
+        );
+      });
     },
     // For the owner's page, the last changed task first. It has nothing of what
     // a site or a script has written.
     overview() {
       const tasks = sql
         .exec(
-          `SELECT task, profile, state, running FROM shown_tasks
+          `SELECT task, profile, state, running, since, until
+           FROM shown_tasks LEFT JOIN shown_times USING (task, version)
            WHERE state IS NOT NULL AND at >= ? ORDER BY at DESC, task LIMIT ?`,
           clock() - told,
           listed,
         )
         .toArray();
+      const profiles = sql
+        .exec("SELECT * FROM profiles ORDER BY last_used DESC, name LIMIT ?", listed)
+        .toArray();
       return {
-        profiles: this.list().profiles.map(({ name }) => name),
-        tasks: tasks.map(({ task, profile, state, running }) => ({
-          task,
-          profile,
-          state,
-          running: running === 1,
+        browsers,
+        // A login can end earlier on its site.
+        profiles: profiles.map(({ name, last_used: lastUsed, snapshot, saved_at: at }) => ({
+          name,
+          lastUsed,
+          keptUntil: snapshot === null ? null : at + kept,
         })),
+        tasks: tasks.map(({ running, ...task }) => Object.assign(task, { running: running === 1 })),
       };
+    },
+    // Also for the owner's page, in milliseconds. offset is how many minutes
+    // the clock of the page is behind UTC. An unnamed task counts by its ID.
+    statistics(offset) {
+      const now = clock();
+      const shift = offset * 60_000;
+      const today = Math.floor((now - shift) / day);
+      const start = (today - days + 1) * day + shift;
+      const hours = Array(days).fill(0);
+      const uses = new Map();
+      const tasks = new Set();
+      const all = { asked: 0, taken: 0, owner: 0, scripts: 0, scriptTime: 0 };
+      const rows = sql
+        .exec("SELECT * FROM spans WHERE coalesce(ended, ?) >= ?", now, start)
+        .toArray();
+      for (const { kind, task, profile, began, ended, ...run } of rows) {
+        const from = Math.max(began, start);
+        const to = ended ?? now;
+        if (kind === "asked") all.asked += 1;
+        else if (kind === "owner") {
+          all.taken += 1;
+          all.owner += to - from;
+        } else {
+          tasks.add(task);
+          all.scripts += run.scripts ?? 0;
+          all.scriptTime += run.script_time ?? 0;
+          const key = profile ?? task;
+          uses.set(key, (uses.get(key) ?? 0) + to - from);
+          for (let at = from; at < to;) {
+            const index = Math.floor((at - start) / day);
+            const next = Math.min(to, start + (index + 1) * day);
+            hours[index] += next - at;
+            at = next;
+          }
+        }
+      }
+      return { start, days: hours, uses: [...uses], tasks: tasks.size, ...all };
     },
     // The most recently used ones, for list_profiles.
     list() {

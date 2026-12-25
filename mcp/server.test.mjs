@@ -18,12 +18,15 @@ const endpoint = new URL(`https://${conf.MCP_HOST}/mcp`);
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const keys = () => async () => publicKey;
 const now = Math.floor(Date.now() / 1000);
-const [html, script, style] = await Promise.all(
-  ["html", "js", "css"].map((kind) =>
-    readFile(new URL(`page/page.${kind}`, import.meta.url), "utf8"),
-  ),
+const [html, style] = await Promise.all(
+  ["html", "css"].map((kind) => readFile(new URL(`page/page.${kind}`, import.meta.url), "utf8")),
 );
-const page = { html, script, style };
+const names = ["main", "page", "panel", "list", "tasks"];
+const texts = await Promise.all(
+  names.map((name) => readFile(new URL(`page/${name}.js`, import.meta.url), "utf8")),
+);
+const scripts = Object.fromEntries(names.map((name, index) => [name, texts[index]]));
+const page = { html, style, scripts };
 
 function token(extra = {}, key = privateKey) {
   return new SignJWT({
@@ -278,10 +281,14 @@ test("The owner's page is served without anything about the task", async () => {
     assert(policy.split("; ").includes(part));
   assert(policy.includes(`connect-src wss://${conf.MCP_HOST};`));
   assert.equal(served.headers.get("cache-control"), "no-store");
-  assert.equal(await (await get("/task/page.js")).text(), script);
   assert.equal(await (await get("/task/page.css")).text(), style);
-  // The page names only these two files.
-  assert.deepEqual(html.match(/"\/[^"]+"/gu), ['"/task/page.css"', '"/task/page.js"']);
+  // Everything that the page and its scripts name is there.
+  assert.deepEqual(html.match(/"\/[^"]+"/gu), ['"/task/page.css"', '"/task/main.js"']);
+  for (const [name, text] of Object.entries(scripts)) {
+    // oxlint-disable-next-line no-await-in-loop -- A few local requests.
+    assert.equal(await (await get(`/task/${name}.js`)).text(), text);
+    for (const [, other] of text.matchAll(/ from "\.\/(\w+)\.js"/gu)) assert(names.includes(other));
+  }
   for (const path of ["/", "/profile/shopping"])
     // oxlint-disable-next-line no-await-in-loop -- Two local requests.
     assert.equal(await (await get(path)).text(), html);

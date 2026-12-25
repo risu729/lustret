@@ -195,7 +195,7 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
   assert.equal(asked.operation.personNeeded, true);
   const page = await visit(server, task, Date.now() + 60_000);
   const offered = await page.reach({ screen: 1 });
-  assert.deepEqual(offered.request, { message: "Solve it", address: null });
+  assert.deepEqual(offered.request, { message: "Solve it" });
   page.say({ start: true });
   await page.reach({ control: "you" });
   assert.deepEqual(await call(server, "execute", { task, operation: asked.next, script: "1" }), {
@@ -213,12 +213,14 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
 
   page.say({ start: true });
   await page.reach({ control: "you" });
-  page.say({ end: true });
-  await page.reach({ over: "ended" });
-  assert.deepEqual(await call(server, "status", { task }), { refused: "ended_by_owner" });
+  page.say({ return: true });
+  await page.reach({ control: null, browser: "running" });
+  page.say({ stop: true });
+  await page.reach({ browser: "stopped" });
+  assert.equal((await call(server, "status", { task })).operation.id, asked.next);
 
   const late = await visit(server, crypto.randomUUID(), Date.now() + 50);
-  assert.equal((await late.next()).over, "no_task");
+  assert.equal((await late.next()).over, true);
   assert.equal(await late.closed, "login");
 });
 
@@ -274,7 +276,7 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   t.after(() => server.dispose());
   const list = (until) => visit(server, "", until, "/live");
   const page = await list(Date.now() + 60_000);
-  assert.deepEqual(await page.next(), { profiles: [], tasks: [] });
+  assert.deepEqual(await page.next(), { browsers: 5, profiles: [], tasks: [] });
   page.type("ping");
   assert.equal(await page.next(), "pong");
   const { task, next } = await call(server, "open_session", { profile: "shop" });
@@ -285,14 +287,34 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
     states.push(await page.next());
   } while (states.at(-1).tasks[0]?.state !== "asking");
   const { profiles, tasks } = states.at(-1);
-  assert.deepEqual(profiles, ["shop"]);
-  assert.deepEqual(tasks, [{ task, profile: "shop", state: "asking", running: true }]);
+  assert.deepEqual(
+    profiles.map(({ name, keptUntil }) => [name, keptUntil]),
+    [["shop", null]],
+  );
+  const [{ since, until, ...shown }] = tasks;
+  assert.deepEqual(shown, { task, profile: "shop", state: "asking", running: true });
+  assert.deepEqual([Date.now() - since < 60_000, until], [true, null]);
+  page.say({ statistics: -540 });
+  const { statistics } = await page.next();
+  assert.deepEqual([statistics.tasks, statistics.asked, statistics.uses[0][0]], [1, 1, "shop"]);
   // The first login ends alone.
   const short = await list(Date.now() + 300);
   assert.equal((await short.next()).tasks.length, 1);
   assert.equal(await short.closed, "login");
+  page.say({ stop: crypto.randomUUID() });
+  page.say({ stop: task });
+  let left;
+  do {
+    // oxlint-disable-next-line no-await-in-loop -- One state after another.
+    [left] = (await page.next()).tasks;
+  } while (left.running);
+  // The task goes on, and so does its request.
+  assert.equal(left.state, "asking");
   await call(server, "close_session", { task });
-  assert.deepEqual((await page.next()).tasks, []);
+  let all;
+  // oxlint-disable-next-line no-await-in-loop -- One state after another.
+  do all = await page.next();
+  while (all.tasks.length > 0);
 });
 
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {
