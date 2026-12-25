@@ -180,9 +180,10 @@ async function show(client, tab) {
   await Promise.race([shown, later(showLimit)]).catch(ignore);
 }
 
-// The tab that the script used last. Browse marks every tab of a running script.
-function usedTab(tabs) {
-  const used = tabs.filter(({ busy }) => busy);
+// The tab that the script used last. Browse marks every tab of a running script,
+// but also the ones in captured, where an earlier script still captures something.
+function usedTab(tabs, captured) {
+  const used = tabs.filter(({ busy, tab }) => busy && !captured.has(tab));
   return used.toSorted((a, b) => Date.parse(b.lastUsed) - Date.parse(a.lastUsed))[0]?.tab;
 }
 
@@ -191,7 +192,8 @@ function usedTab(tabs) {
 // runs. Resolves to its message, or to nothing at the end. An earlier script can
 // have left a request that nobody waits for.
 const requestOf = (tab) => tab?.handoff?.startedAt;
-async function follow(client, { target, front, earlier, ended }) {
+async function follow(client, { front, ...known }) {
+  const { target, earlier, captured, ended } = known;
   await Promise.race([later(followInterval), ended.promise]);
   if (ended.done) return null;
   const tabs = await readTabs(client).catch(() => []);
@@ -202,12 +204,11 @@ async function follow(client, { target, front, earlier, ended }) {
       message: String(asking.handoff.message),
       address: addressOf(asking.url),
     };
-  const used = usedTab(tabs) ?? front;
+  const used = usedTab(tabs, captured) ?? front;
   // Browse runs nothing else in the script's first tab before the script ends.
-  if (used === front || used === target || ended.done)
-    return follow(client, { target, front, earlier, ended });
+  if (used === front || used === target || ended.done) return follow(client, { ...known, front });
   await show(client, used);
-  return follow(client, { target, front: used, earlier, ended });
+  return follow(client, { ...known, front: used });
 }
 const askedOutcome = ({ message, address }, tabs) => ({
   failed: false,
@@ -249,7 +250,9 @@ export async function runScript({ container, lease, input: { script, tab }, stop
   return withClient({ container, lease }, async (client) => {
     // Without a tab the first page.goto would open one in the background.
     const target = tab ?? (await openTab(client));
-    const earlier = new Set((await readTabs(client)).map(requestOf));
+    const before = await readTabs(client);
+    const earlier = new Set(before.map(requestOf));
+    const captured = new Set(before.filter(({ busy }) => busy).map((one) => one.tab));
     await show(client, target);
     // Nothing was sent to a site yet. Await nothing from here to the listener.
     if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
@@ -258,17 +261,19 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     const request = () => stopped.resolve(null);
     stop.addEventListener("abort", request, { once: true });
     const ended = { ...Promise.withResolvers(), done: false };
-    const following = follow(client, { target, front: target, earlier, ended });
+    const known = { target, earlier, captured, ended };
+    const following = follow(client, { ...known, front: target });
     const asked = following.then((found) => ({ asked: found }));
     const result = await Promise.race([running.result, stopped.promise, asked]).finally(() => {
       stop.removeEventListener("abort", request);
       ended.done = true;
       ended.resolve();
     });
+    const done = result && !("asked" in result);
+    if (!done) await client.cancel(running.id);
     // What it still does in a tab would show there as a running script.
     await following;
-    if (result && !("asked" in result)) return { ...render(result), tabs: await listTabs(client) };
-    await client.cancel(running.id);
+    if (done) return { ...render(result), tabs: await listTabs(client) };
     const tabs = await idleTabs(client);
     if (!result) return { stopped: true, tabs };
     await show(client, result.asked.tab);
