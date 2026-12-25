@@ -160,6 +160,18 @@ async function managed(runtime, { crx, receipt }) {
   };
 }
 
+// Node reports a test only once its cleanup has ended. So a step that never ends
+// would hide which test it was, and why, until the limit of the whole job.
+async function within(what, work) {
+  const late = Promise.withResolvers();
+  const timer = setTimeout(() => late.reject(new Error(`${what} did not come`)), 20_000);
+  try {
+    return await Promise.race([work, late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // pateat is a release to install. Without one Chrome starts without Pateat.
 async function connected(t, { pateat = null } = {}) {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
@@ -200,9 +212,11 @@ async function connected(t, { pateat = null } = {}) {
   let server;
   t.after(async () => {
     try {
-      await server?.dispose();
+      await within("The end of the Workers", server?.dispose());
     } finally {
-      await relay.close().finally(() => rm(directory, { recursive: true }));
+      await within("The end of the relay", relay.close()).finally(() =>
+        rm(directory, { recursive: true }),
+      );
     }
   });
   delete back.config.assets;
@@ -239,7 +253,7 @@ async function connected(t, { pateat = null } = {}) {
       fetch: (url, init) => server.dispatchFetch(url, init),
     }),
   );
-  t.after(() => client.close());
+  t.after(() => within("The end of the client", client.close()));
   // A reply that asks for a person is marked as an error, so that no agent goes on.
   const use = async (name, args, person = false) => {
     const { content, isError } = await client.callTool({ name, arguments: args });
@@ -248,7 +262,7 @@ async function connected(t, { pateat = null } = {}) {
   };
   const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
   // What a client does with a link. It sends no login.
-  const send = (url, init) => server.dispatchFetch(url, init);
+  const send = (url, init) => within(`The answer of ${url}`, server.dispatchFetch(url, init));
   // What the owner's page asks. A path that starts a WebSocket needs its origin.
   const visit = (path, headers = {}, init = {}) =>
     send(`https://${settings.MCP_HOST}${path}`, {
@@ -440,11 +454,20 @@ return page.locator("h1").textContent();`,
   await use("close_session", { task });
 });
 
-// Resolves with a message that fits.
-const heard = (socket, fits) =>
-  new Promise((resolve) => {
-    socket.addEventListener("message", ({ data }) => fits(data) && resolve(data));
+// Resolves with a message that fits. The error keeps the line that waited and the
+// last text, because the limit of the test names neither.
+function heard(socket, fits) {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const missed = new Error("The expected message did not come");
+  const timer = setTimeout(() => reject(missed), 30_000);
+  socket.addEventListener("message", ({ data }) => {
+    if (typeof data === "string") missed.cause = data.slice(0, 1000);
+    if (!fits(data)) return;
+    clearTimeout(timer);
+    resolve(data);
   });
+  return promise;
+}
 
 // A page of the owner in the browser of a task whose script asks for a person.
 async function helped(t, script) {
