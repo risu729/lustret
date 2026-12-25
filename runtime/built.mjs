@@ -368,7 +368,7 @@ return JSON.stringify(attached);`,
 test("Chrome reaches public sites through the network Worker", limit, async (t) => {
   const { use } = await connected(t);
   const { task, next: operation } = await use("open_session", {});
-  const { result } = await use("execute", {
+  const { result, next } = await use("execute", {
     task,
     operation,
     script: `await network.start();
@@ -392,18 +392,23 @@ const pages = await page.evaluate(() => {
 });
 const { exchanges } = await network.stop();
 const statuses = exchanges.map(({ request, response }) => [request.url, response?.status]);
-await page.goto("http://shop.example.com/");
-const opened = await page.locator("h1").textContent();
-return JSON.stringify({ opened, pages, statuses });`,
+return JSON.stringify({ pages, statuses });`,
   });
-  const { opened, pages, statuses } = JSON.parse(result.text);
-  assert.equal(opened, "1.2.3.1:80");
+  const { pages, statuses } = JSON.parse(result.text);
   assert.deepEqual(pages.slice(0, 3), [true, "<h1>1.2.3.1:80</h1>", "1.2.3.2:80"]);
   const refused = ["http://www.own.example.com/", "http://192.0.2.1/", "http://home.example.com/"];
   assert.deepEqual(
     statuses.filter(([url]) => refused.includes(url)).toSorted(),
     refused.map((url) => [url, 403]).toSorted(),
   );
+  // Without the policy Chrome asks first. The reply also describes the new page.
+  const opened = await use("execute", {
+    task,
+    operation: next,
+    script: `await page.goto("http://shop.example.com/");
+return page.locator("h1").textContent();`,
+  });
+  assert.match(opened.result.text, /1\.2\.3\.1:80/u);
   await use("close_session", { task });
 });
 

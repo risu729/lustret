@@ -109,7 +109,8 @@ dir = "runtime"
 run = """
 vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
-node --test built.mjs
+# A failed test can leave a container of its task, which would hold up the end.
+node --test --test-force-exit built.mjs
 """
 
 [tasks.test-guest]
