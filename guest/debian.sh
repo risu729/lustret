@@ -72,8 +72,8 @@ change_debian_packages() {
 
 debian_status() {
 	local installed plan line summary="" installs=0
-	installed="$(dpkg-query -W -f='${db:Status-Status}\n' apt fonts-noto-cjk google-chrome-stable openssl)" || return 1
-	[[ ${installed} == $'installed\ninstalled\ninstalled\ninstalled' ]] || return 1
+	installed="$(dpkg-query -W -f='${db:Status-Status}\n' apt fonts-noto-cjk google-chrome-stable openssl xvfb)" || return 1
+	[[ ${installed} == $'installed\ninstalled\ninstalled\ninstalled\ninstalled' ]] || return 1
 	plan="$(debian_apt --simulate --no-remove --no-install-recommends --with-new-pkgs upgrade)" || return 1
 	while IFS= read -r line; do
 		case "${line}" in

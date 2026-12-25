@@ -13,7 +13,7 @@ UPDATES = "1 upgraded, 1 newly installed, 0 to remove and 0 not upgraded."
 STUBS = r"""
 dpkg() { echo "$ARCH"; }
 dpkg-query() {
-    [[ $* == *' apt fonts-noto-cjk google-chrome-stable openssl' ]] || return 1
+    [[ $* == *' apt fonts-noto-cjk google-chrome-stable openssl xvfb' ]] || return 1
     printf '%s\n' "$INSTALLED"
 }
 apt-get() {
@@ -90,7 +90,7 @@ def probe(*, ca=None, **overrides):
             "IMAGE": f"{ID} linux amd64 10001",
             "ARCH": "amd64",
             "INDEXES": INDEXES,
-            "INSTALLED": "installed\n" * 4,
+            "INSTALLED": "installed\n" * 5,
             "PLAN": CURRENT,
             "UPDATE_EXIT": "0",
             "PLAN_EXIT": "0",
@@ -191,7 +191,7 @@ class DebianProbe(unittest.TestCase):
             {"IMAGE": f"{ID} linux amd64 0"},
             {"IMAGE": f"{ID} linux amd64 root"},
             {"ARCH": "arm64"},
-            {"INSTALLED": "installed\n" * 3 + "unpacked"},
+            {"INSTALLED": "installed\n" * 4 + "unpacked"},
             {"UPDATE_EXIT": "100"},
             {"INDEXES": ""},
             {"INDEXES": INDEXES.split("\ntrixie-security")[0]},

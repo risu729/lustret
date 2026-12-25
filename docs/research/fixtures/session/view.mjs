@@ -41,6 +41,11 @@ pages.set(
 onselect="(${send})(this.value.slice(this.selectionStart, this.selectionEnd))">
 <div style="height:900px"></div><script>scrollTo(0, 850)</script>`),
 );
+pages.set(
+  "/phone",
+  page(`<title>Phone</title><meta name="viewport" content="width=device-width">
+<button style="width:100px;height:40px" onclick="(${send})(innerWidth + 'x' + innerHeight)">Go</button>`),
+);
 pages.set("/more", page("<title>More</title><h1>More</h1>"));
 const site = createServer(async (request, response) => {
   if (request.method === "POST")
@@ -211,6 +216,37 @@ async function fields(where, script, x, y) {
 await fields("a scrolled page", `await page.goto("${origin}/fields")`, 0, 0);
 await fields("a scrolled frame of another site", `await page.goto("${origin}/around")`, 30, 40);
 await giveBack(owner);
+
+// What the description of execute tells an agent to do for a phone's page.
+const shape = `return await page.evaluate(() => [screen.width, screen.height,
+  navigator.maxTouchPoints, navigator.userAgentData.mobile, /Headless/.test(navigator.userAgent),
+  navigator.languages, Intl.DateTimeFormat().resolvedOptions().timeZone].join())`;
+const languages = "en-US,en,ja-JP,ja,Asia/Tokyo";
+const desktop = await execute(`await page.goto("${origin}/phone"); ${shape}`, tab);
+assert.equal(desktop.text, `1920,1080,0,false,false,${languages}`);
+await execute(
+  `await browse.emulate({ viewport: { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true }, touch: true,
+   userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36" });
+   await page.reload(); await handoff("Look, please")`,
+  tab,
+);
+owner = await connect();
+owner.ask({ tab: id });
+await until(() => owner.state.frame?.width === 412 && owner.state.frame.height === 915);
+seen.length = 0;
+await sleep(500);
+owner.click(50, 20);
+await until(() => seen.length === 1);
+assert.equal(seen[0], "412x915");
+await giveBack(owner);
+assert.equal((await execute(shape, tab)).text, `412,915,5,true,false,${languages}`);
+await execute(
+  `await browse.emulate({ viewport: "reset", touch: false, userAgent: "reset" }); await page.reload()`,
+  tab,
+);
+assert.equal((await execute(shape, tab)).text, desktop.text);
+console.log("A page took the shape of a phone, also for the owner, and lost it again");
+
 await execute(`await page.goto("${origin}/"); await handoff("Go on, please")`, tab);
 owner = await connect();
 owner.ask({ tab: id });

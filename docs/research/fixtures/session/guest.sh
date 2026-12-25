@@ -18,6 +18,7 @@ printf '%s\n' "${version#v}" >/work/input/version
 install -m 0555 /checked/browse /opt/lustret/browse
 install -m 0444 /work/out/browse.crx /work/out/extension.id /opt/lustret/
 install -m 0444 -t /opt/google/chrome/extensions /work/out/*.json
+install -D -m 0444 /trial/guest/policies.json /etc/opt/chrome/policies/managed/lustret.json
 export CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off GOCACHE=/work/cache GOFLAGS=-buildvcs=false
 cp -R /trial/guest/supervisor /work/source
 cp -R /opt/vendor /work/source/vendor

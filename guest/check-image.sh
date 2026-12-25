@@ -10,6 +10,10 @@ if [[ $# == 2 && ($2 != --hosted || ${GITHUB_ACTIONS-} != true || ${RUNNER_ENVIR
 	echo "The hosted test requires a GitHub-hosted runner" >&2
 	exit 2
 fi
+if [[ ! -x /usr/bin/Xvfb ]]; then
+	echo "The test needs Xvfb on the host" >&2
+	exit 2
+fi
 script="$(realpath -e -- "$0")"
 guest="$(dirname -- "${script}")"
 fixtures="${guest}/../docs/research/fixtures/delivery"

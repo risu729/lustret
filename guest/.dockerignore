@@ -7,12 +7,15 @@
 !browse.sh
 !prepare.mjs
 !install.sh
+!policies.json
 !tigrisfs.lock
 !tigrisfs/apply.sh
 !tigrisfs/build.sh
 !tigrisfs/wire_test.go
 !supervisor/go.mod
 !supervisor/go.sum
+!supervisor/display.go
+!supervisor/display_test.go
 !supervisor/field.go
 !supervisor/field.js
 !supervisor/field_test.go

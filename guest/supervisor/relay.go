@@ -31,6 +31,7 @@ type relay struct {
 	env     []string
 	child   *exec.Cmd
 	exited  chan struct{}
+	screen  *display
 }
 
 func newRelay() *relay {
@@ -87,7 +88,7 @@ func (r *relay) connect(b *browser, end time.Time) bool {
 	if !wait(ctx, func() bool { return r.listening(ctx) }) || !wait(ctx, installed) {
 		return false
 	}
-	return r.pair(ctx, b, origin, end) && b.closePages(origin, end)
+	return r.pair(ctx, b, origin, end) && b.closePages(origin, end) && b.fill(end)
 }
 
 func (r *relay) pair(ctx context.Context, b *browser, origin string, end time.Time) bool {
@@ -122,6 +123,9 @@ func (r *relay) stop() bool {
 
 // clean leaves files of other users alone: the runtime keeps its own there.
 func (r *relay) clean() bool {
+	if r.screen != nil {
+		r.screen.stop()
+	}
 	entries, err := os.ReadDir(r.scratch)
 	if err != nil {
 		return false
