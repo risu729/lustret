@@ -88,8 +88,13 @@ the size of the screen. A headless Chrome calls itself HeadlessChrome to every
 site. Pages see the time zone Asia/Tokyo and the languages `en-US,en,ja-JP,ja`.
 A flag denies
 permission prompts, as a headless Chrome does. The [policies](policies.json)
-switch off printing, the translation and the saving of passwords and passkeys.
-Without the first one, `print()` never returns.
+switch off printing, the translation, the saving of passwords and passkeys and
+the question before a site over plain HTTP. `print()` never returns without the
+first one, and a script cannot answer the last one.
+Another flag, meant for benchmarks, keeps Chrome from
+[downloading models](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/optimization_guide/core/delivery/prediction_model_download_manager.cc)
+for features of its own. Chrome puts every download where the supervisor told it
+to, so a model of 33 MB appeared among the files of a task.
 
 Before `open` the controller starts Selkies, which takes over Chrome's file
 dialogs on the bus. Chrome looks for that only when it starts. Without Selkies a
