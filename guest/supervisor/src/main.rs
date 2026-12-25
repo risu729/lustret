@@ -56,7 +56,8 @@ fn program(path: &str) -> Command {
 
 /// A script cannot answer a prompt outside the page. This denies permissions,
 /// the image's policies switch off printing and the translation, and Selkies
-/// answers the file dialogs.
+/// answers the file dialogs. Models that Chrome downloads for itself would arrive
+/// among the files of the task.
 fn chrome(screen: &str) -> Command {
     let mut command = program(CHROME);
     command.args([
@@ -65,6 +66,7 @@ fn chrome(screen: &str) -> Command {
         "--accept-lang=en-US,en,ja-JP,ja",
         "--deny-permission-prompts",
         "--silent-debugger-extension-api",
+        "--disable-optimization-guide-model-downloads-for-benchmarking",
         "--remote-debugging-pipe",
     ]);
     command.arg(format!("--user-data-dir={PROFILE}"));
@@ -233,6 +235,7 @@ mod tests {
             "--accept-lang=en-US,en,ja-JP,ja",
             "--deny-permission-prompts",
             "--silent-debugger-extension-api",
+            "--disable-optimization-guide-model-downloads-for-benchmarking",
             "--remote-debugging-pipe",
             "--user-data-dir=/home/guest/profile",
             "--proxy-server=http://127.0.0.1:19989",

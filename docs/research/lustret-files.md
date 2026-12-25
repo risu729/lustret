@@ -285,9 +285,9 @@ TLS stays between Chrome and the site. For plain HTTP the proxy adds no header.
 - Direct Internet access stays off for now, so QUIC and WebRTC do not work. The
   accepted direct route for them in the table above needs the trial on
   Cloudflare first.
-- In the local trial Chrome 159 refused to open a page over plain HTTP with
-  `ERR_BLOCKED_BY_CLIENT`. The likely cause is its own warning for sites without
-  HTTPS. Requests from a page and `ws://` worked.
+- Chrome 159 asks before it opens a public site over plain HTTP. A script cannot
+  answer and got `ERR_BLOCKED_BY_CLIENT`. The policy `HttpsOnlyMode` turns that
+  off. Chrome still tries HTTPS first and marks the page as not secure.
 
 The [local run](lustret.md#building-the-workers) sends an HTTP request, a 3 MB
 upload and its echo and one WebSocket from Chrome through this path to a

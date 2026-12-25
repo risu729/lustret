@@ -14,15 +14,16 @@ const ignore = () => {};
 
 // The time in which the owner acts in the browser of a task instead of the
 // agent. The owner uses the screen of the browser through Selkies, and nothing
-// of that is logged or stored. expired is called when the owner has done
-// something but did not come back. changed is called when the page of the owner
-// has to show something else, and finished with that page and the reason of the
-// end. asked is whether the agent asked for a person. address is a page that a
+// of that is logged or stored. changed is called when the page of the owner has
+// to show something else, and finished with that page and the reason of the end.
+// asked is whether the agent asked for a person. address is a page that a
 // restarted browser has lost, so the owner can open it again.
+//
+// However it ends, the browser goes back to the agent, unless the task closes.
 //
 // A lost connection never fails the browser. The owner's page connects again and
 // goes on.
-export function takeover({ clock, expired, changed, finished, asked, address }) {
+export function takeover({ clock, changed, finished, asked, address }) {
   let page = null;
   // What the page that acts has. Another page that takes over gets a new one, so
   // nothing that is left of the first page can act.
@@ -58,13 +59,14 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
     over.resolve();
     changed();
   }
-  // For an end that nobody chose.
-  function expire(reason) {
-    if (result) return;
-    finish(reason);
-    if (acted) expired();
-  }
-  const fail = () => expire(acted ? "lost" : "failed");
+  const fail = () => finish(acted ? "lost" : "failed");
+  // When the browser goes back by itself if nothing else happens.
+  const ending = () =>
+    Math.min(
+      startedAt + wholeLimit,
+      moving ? Infinity : usedAt + unusedLimit,
+      page ? Infinity : leftAt + awayLimit,
+    );
 
   return {
     asked,
@@ -73,6 +75,7 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
     // What only the page that acts has to know.
     state: () => ({ ready: ready(), typed, sent, lost, hand: hand.id }),
     away: () => page === null,
+    ending: () => (ready() ? ending() : null),
     holds: (other) => other === page,
     attach(next) {
       if (next === page) return;
@@ -141,12 +144,8 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
     check(now) {
       if (result) return true;
       if (startedAt === null) return preparedAt !== null && now - preparedAt >= prepareLimit;
-      const late =
-        now - startedAt >= wholeLimit ||
-        (!moving && now - usedAt >= unusedLimit) ||
-        (!page && now - leftAt >= awayLimit);
-      if (!late) return false;
-      expire("late");
+      if (now < ending()) return false;
+      finish("late");
       return true;
     },
     // Takes the place of a script. Resolves once the browser is ready for one.
@@ -165,18 +164,17 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
         changed();
       }
       await over.promise;
-      const unused = ["late", "failed"].includes(result) && !acted;
-      const goesOn = result === "returned" || unused;
+      if (result === "closed") {
+        // A browser that no longer answers must not cost the logins.
+        await browser.screen.stop().catch(ignore);
+        return { stopped: true, tabs: [] };
+      }
       // The agent must not go on while the owner's connection still works or
       // Selkies has what the owner copied.
-      if (goesOn) {
-        await browser.screen.renew();
-        // The site still asks for a person if nobody did anything.
-        return { failed: false, personNeeded: asked && unused, tabs: await browser.quiet() };
-      }
-      // The task ends. A browser that no longer answers must not cost the logins.
-      await browser.screen.stop().catch(ignore);
-      return { stopped: true, tabs: [] };
+      await browser.screen.renew();
+      // The site still asks for a person if nobody did anything.
+      const unused = result !== "returned" && !acted;
+      return { failed: false, personNeeded: asked && unused, tabs: await browser.quiet() };
     },
   };
 }

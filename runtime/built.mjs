@@ -390,10 +390,9 @@ return JSON.stringify(attached);`,
 test("Chrome reaches public sites through the network Worker", limit, async (t) => {
   const { use } = await connected(t);
   const { task, next: operation } = await use("open_session", {});
-  const { result } = await use("execute", {
+  const { result, next } = await use("execute", {
     task,
     operation,
-    // Chrome warns before it opens a page over HTTP, so ask from the blank one.
     script: `await network.start();
 const pages = await page.evaluate(() => {
   const read = (address) => fetch(address).then((site) => site.text());
@@ -424,6 +423,14 @@ return JSON.stringify({ pages, statuses });`,
     statuses.filter(([url]) => refused.includes(url)).toSorted(),
     refused.map((url) => [url, 403]).toSorted(),
   );
+  // Without the policy Chrome asks first. The reply also describes the new page.
+  const opened = await use("execute", {
+    task,
+    operation: next,
+    script: `await page.goto("http://shop.example.com/");
+return page.locator("h1").textContent();`,
+  });
+  assert.match(opened.result.text, /1\.2\.3\.1:80/u);
   await use("close_session", { task });
 });
 

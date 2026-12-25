@@ -20,6 +20,7 @@ export class Task extends worker.Task {
     return null;
   }
   [makeGuest]() {
+    const { ctx } = this;
     return {
       async start({ launch, lease, begin, changed }) {
         await begin();
@@ -47,7 +48,7 @@ export class Task extends worker.Task {
             closing: new AbortController().signal,
             ended: new Promise(() => {}),
           }),
-          waitUntil: (work) => this.ctx.waitUntil(work),
+          waitUntil: (work) => ctx.waitUntil(work),
         });
         screen.ready();
         return {

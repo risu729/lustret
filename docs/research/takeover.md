@@ -105,8 +105,9 @@ removes listeners but also what the agent had filled in, and the site itself can
 keep data for later.
 
 So a takeover suits a confirmation, a choice or a CAPTCHA. Do not offer it for
-passwords, codes or card numbers, and say so to the owner. If they are needed,
-the task must end after the takeover instead of going back to the agent.
+passwords, codes or card numbers. The page of the owner says that the agent can
+read what stays in the browser, from the moment the owner has typed something or
+sent a file.
 
 ## Cost
 
@@ -141,10 +142,9 @@ The [runtime](../../runtime/takeover.mjs) owns the change of control. The
 [tests of the session](../../runtime/session.test.mjs) cover these steps.
 
 The owner can open the page of a task at any time and
-[watch](#watching-the-browser). The owner acts only after pressing the start
-button. It is there while no script of the agent runs, also if the agent did not
-ask for a person. The owner decided this on 2026-12-25. A running script has to
-end first.
+[watch](#watching-the-browser). The owner acts only after pressing "Take over".
+It works while no script of the agent runs, also if the agent did not ask for a
+person. The owner decided this on 2026-12-25. A running script has to end first.
 
 1. A script asks for a person and ends. The task keeps the script's message and
    the address of its page without the query and the fragment, until its records
@@ -170,31 +170,32 @@ end first.
 6. The owner sees and uses the whole screen of the browser through
    [Selkies](#the-whole-screen-with-selkies). Nothing of this is logged or
    stored. Only one page acts at a time. Another page of the same task can take
-   that over with the start button, and the first one then only watches. The
+   that over with "Take over", and the first one then only watches. The
    page that acts gets a random ID. With it the page goes on by itself after a
    lost connection, unless another one acts by then.
-7. The owner gives the browser back or ends the task, also after typing
-   something. The owner decided on 2026-12-24 to make this choice each time. The
-   agent then gets a new operation ID from `status` and has to read the page
-   before it acts. After an end, every call is refused with `ended_by_owner`,
-   and a named profile is saved.
-8. A takeover ends after ten minutes without input or a file being sent, five
-   minutes without a connection or one hour. If the owner has done anything in
-   the page, the task ends too, because the agent could read it. Otherwise the
-   last operation asks for a person again if it did before. These limits are
-   proposals.
+7. "Give back" is the only way to end a takeover, and it always leaves the task
+   to the agent. The owner decided this on 2026-12-25 instead of choosing each
+   time whether the task ends. The agent then gets a new operation ID from
+   `status` and has to read the page before it acts. If it does not go on within
+   three minutes, the browser saves the profile and stops, because it must not
+   wait for long. "Stop now" does that at once. The task stays either way, and
+   its next script starts a browser again. If the owner has done nothing before
+   "Stop now" or "Stop" in the list, the request stays too.
+8. A takeover ends in the same way after ten minutes without input or a file
+   being sent, five minutes without a connection or one hour. If the owner has
+   done nothing in the page, the last operation asks for a person again if it
+   did before. These limits are proposals.
 
 A lost connection leaves the browser as it is. If Selkies does not start, or
-ends more than four times, the takeover ends as after ten minutes without input.
-A lost browser or a deployment ends the task, as during a script.
+ends more than four times, the browser goes back to the agent too. A lost
+browser or a deployment ends the task, as during a script.
 
 It starts with the tab in which the agent asked. Before the start the page asks
-the owner to check the site in the address bar, because the agent wrote the
-request. After the owner has typed, it recommends ending the task instead of
-giving the browser back. The WebSocket needs the exact origin of the page,
-because a browser sends the login with a connection from any site. It ends with
-the login. The page has run in Chromium at the size of a desktop and a phone,
-but not on a real phone or in Safari.
+the owner to check the address, because the agent wrote the request. The
+WebSocket needs the exact origin of the page, because a browser sends the login
+with a connection from any site. It ends with the login. The page has run in
+Chromium at the size of a desktop and a phone, but not on a real phone or in
+Safari.
 
 ### Watching the browser
 
@@ -213,10 +214,10 @@ in the [local trial](fixtures/session/README.md) on 2026-12-25.
 The page of a named profile, `/profile/` and its name, stays open across tasks.
 It shows the task that runs with this profile, or the last one that asked for a
 person. The page of one task goes on to the next task of its profile once its
-own has ended. `/` lists the profiles and the tasks without one. The
-[object of all browsers](../../runtime/browsers.mjs) keeps this list. Each task
-tells it only its profile, whether its browser runs, and whether a script, the
-owner or nobody acts or a person is needed. Every open page gets each change
+own has ended. The [object of all browsers](../../runtime/browsers.mjs) keeps
+the [list](#the-list-of-profiles) of all tasks. Each task tells it only its
+profile, whether its browser runs, and since when a script, the owner or nobody
+acts or a person is needed. Every open page gets each change
 over a WebSocket that
 [hibernates](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
 between changes. So a request appears at once also on a page that shows no task,
@@ -227,6 +228,30 @@ input to nobody. The runtime uses it for every page that does not act. It also
 passes on only the few types of messages that such a page needs for the picture.
 In a local check Selkies used about 2 % of one core while a still page was
 watched, and 0.4 % and about 44 MB without a page.
+
+### The panel
+
+Selkies fills the page. A small [panel](../../mcp/page/panel.js) over it has the
+state, the request and the buttons. The owner chose its design on 2026-12-25.
+While the owner acts, only the request, a link to the list and "Give back" are
+left, in 300 × 46 pixels. The panel can be dragged or moved with the arrow keys
+and keeps its place in the browser of the owner. It never covers the handle of
+Selkies at the left edge or the bottom right corner, where Selkies shows its
+notices or, on a phone, the button for the keyboard.
+
+### The list of profiles
+
+`/` lists every profile and every task without one, with its state and since
+when it is in that. A browser can be stopped there too, unless a script runs.
+The list and every other page say when a task needs its owner. It names no site
+and shows no request.
+
+It also shows how many hours the browsers ran in the last 30 days, by day and by
+profile, how often agents asked for a person and the owner took over, and how
+long scripts ran on average. The object of all browsers counts this from the
+release that added it on, and deletes a record after 31 days. The records hold
+only times, numbers, the profile and the ID of the task. The page estimates the
+price with the 0.04 US dollars an hour [above](#cost).
 
 ## The whole screen with Selkies
 
@@ -283,8 +308,7 @@ which was removed once Selkies had worked on Cloudflare.
   as a download in a sandbox and everything else as JSON.
 - **Closing Chrome.** The owner can now close the last tab, and Chrome then
   ends. That counts as a lost browser: the task ends, and a named profile keeps
-  its last copy, without the logins of this takeover. The page says so before
-  the start.
+  its last copy, without the logins of this takeover.
 - **End.** The agent goes on only once Selkies has ended, or at least nothing
   answers on its port any more. Otherwise the task ends.
 - **Tab.** The script's tab comes to the front when it asks for a person.
