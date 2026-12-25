@@ -101,19 +101,25 @@ adapter → R2 explicitly. The component trials do not establish this path.
 
 ### The file mount
 
-The owner chose FUSE with TigrisFS on 2026-12-16. `/files` in the guest is a
-[TigrisFS mount](../../runtime/guest.mjs). Its S3 calls go to a name that only
-the Container's HTTP intercept knows. The
+The owner chose FUSE with TigrisFS on 2026-12-16. `/files/in` and `/files/out`
+in the guest are [TigrisFS mounts](../../runtime/guest.mjs). Their S3 calls go
+to a name that only the Container's HTTP intercept knows. The
 [private Worker](../../runtime/storage.mjs) answers them from an R2 binding and
 puts the prefix of the task before every key. The intercept fixes the task, and
 the guest holds no storage key.
 
-- `in/` is for uploads. The Worker refuses every change there. The mount keeps
+- `in/` is for uploads. The mount forgets what it knows after a second, so a new
+  file shows up soon. The Worker refuses every change there. The mount keeps
   showing such a change until it ends, but it never reaches the bucket. It keeps
-  every refused change in memory. After 256 MB of them nothing can write any
-  more until the browser stops.
+  every refused change in memory. After 256 MB of them another one hangs
+  until the browser stops. `out/` has its own program and goes on.
 - `out/` is Chrome's download folder. Scripts can also save there and attach
-  files from both.
+  files from both. Nothing else writes there, so this mount remembers what it
+  knows for a day. On 2026-12-25 UTC a screenshot into `out/` took about 8.5
+  seconds in the deployed Container, when one mount with one second served both.
+  Around every write browse looks for the new name about ten times. Each look
+  asked the storage twice in a row. The same steps with 0.4 seconds per call
+  took 10.5 seconds locally with one mount, and less than 0.1 seconds with two.
 - Chrome renames a download once it is complete. The guest's
   [report](../../guest/supervisor/cmd/files/main.go) therefore skips the
   temporary names, calls `fsync` on every other file and names those that
@@ -127,12 +133,12 @@ the guest holds no storage key.
   it. A file that the storage refused stays unlisted and the agent gets no
   reason.
 - A download does not keep the browser open. A long one needs `keepOpenMinutes`.
-- Before Chrome closes for a save, the guest unmounts `/files`. The saved copy
-  of the disk must not contain it. A process that waits for a mount without an
+- Before Chrome closes for a save, the runtime unmounts both. The saved copy
+  of the disk must not contain them. A process that waits for a mount without an
   answer cannot even be killed, and Chrome would then not close. If the last
-  report or the unmount fails, the runtime kills TigrisFS and detaches the
-  mount. The last files are then lost, but the profile is saved.
-- If the mount does not start, Chrome does not start either and the task ends. A
+  report or an unmount fails, the runtime kills TigrisFS and detaches what
+  is left. The last files are then lost, but the profile is saved.
+- If a mount does not start, Chrome does not start either and the task ends. A
   named profile keeps its earlier copy.
 - A task may write 20 GiB in total. A rename counts again, because the storage
   copies the file. A single copy ends at 5 GB. One task lists 100 files. Names

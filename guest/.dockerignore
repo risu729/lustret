@@ -40,6 +40,7 @@
 !supervisor/internal/browse/browse.go
 !supervisor/internal/receipt/receipt.go
 !supervisor/internal/share/share.go
+!supervisor/internal/share/share_test.go
 !supervisor/internal/view/view.go
 !debian.sh
 !install-debian.sh

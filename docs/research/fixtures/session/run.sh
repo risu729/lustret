@@ -33,7 +33,7 @@ timeout -k 8s 240s bwrap \
 	--ro-bind "${chrome}" /opt/google/chrome --ro-bind "${goroot}" /opt/go --ro-bind "${modules}/vendor" /opt/vendor --ro-bind "${node}" /opt/node \
 	--ro-bind "${browse}" /checked \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
-	--tmpfs /files --tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
+	--tmpfs /files --tmpfs /files/in --tmpfs /files/out --tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
 	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules \
 	--ro-bind "${root}/mcp/tools.mjs" /mcp/tools.mjs --ro-bind "${root}/node_modules" /mcp/node_modules --ro-bind "${here}/${trial}.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
 	--ro-bind "${here}/guest.sh" /trial/guest.sh --ro-bind "${root}/guest" /trial/guest --remount-ro /trial \

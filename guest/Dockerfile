@@ -54,7 +54,7 @@ COPY --chmod=0444 supervisor/cmd/role/main.go supervisor/cmd/role/main_test.go .
 COPY --chmod=0444 supervisor/cmd/view/main.go ./cmd/view/
 COPY --chmod=0444 supervisor/internal/browse/browse.go ./internal/browse/
 COPY --chmod=0444 supervisor/internal/receipt/receipt.go ./internal/receipt/
-COPY --chmod=0444 supervisor/internal/share/share.go ./internal/share/
+COPY --chmod=0444 supervisor/internal/share/share.go supervisor/internal/share/share_test.go ./internal/share/
 COPY --chmod=0444 supervisor/internal/view/view.go ./internal/view/
 RUN --network=none go test ./... \
     && go build -trimpath -buildvcs=false -ldflags="-s -w" -o pateat ./cmd/pateat \

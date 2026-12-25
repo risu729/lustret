@@ -32,7 +32,7 @@ const programs = {
 
 // The disk is the profile directory only. The role check needs the real UID, so
 // exec starts the programs directly. The environment is the one that the role
-// would set. An empty file system stands in for the mount of the task's files.
+// would set. Empty file systems stand in for the mounts of the task's files.
 const children = new Set();
 export const image = `synthetic@sha256:${"0".repeat(64)}`;
 // Every relay token so far. No copy may contain one.
@@ -40,8 +40,8 @@ const tokens = new Set();
 // The directories of the copies, the oldest first.
 export const copies = [];
 let exited;
-// Resolves when the mount ends. Undefined without a mount.
-let mount;
+// The mounts of the task's files, each with the end of its process.
+const mounts = new Map();
 export const container = {
   running: false,
   start({ image: named, containerSnapshot }) {
@@ -57,7 +57,9 @@ export const container = {
     // The clean close ended every process and deleted the relay's state. Chrome's
     // empty zygote processes can take some more milliseconds.
     await until(() => others().length === 0, performance.now() + 500);
-    assert(!mount && !existsSync(relay) && ![...tokens].some((token) => contains(profile, token)));
+    assert(
+      !mounts.size && !existsSync(relay) && ![...tokens].some((token) => contains(profile, token)),
+    );
     const copy = `/work/copy-${copies.length + 1}`;
     cpSync(profile, copy, { recursive: true, verbatimSymlinks: true });
     copies.push(copy);
@@ -75,24 +77,25 @@ export const container = {
     await until(() => children.size === 0 && others().length === 0);
     rmSync(relay, { recursive: true, force: true });
     container.running = false;
-    mount = undefined;
+    mounts.clear();
     exited.resolve();
   },
   async exec(argv, { signal }) {
     if (argv.includes("/usr/local/bin/tigrisfs")) {
-      assert(!mount);
-      mount = Promise.withResolvers();
-      return { exitCode: mount.promise };
+      assert(!mounts.has(argv.at(-1)));
+      const ended = Promise.withResolvers();
+      mounts.set(argv.at(-1), ended);
+      return { exitCode: ended.promise };
     }
     if (argv[0] === "/usr/bin/umount") {
-      mount.resolve(0);
-      mount = undefined;
+      mounts.get(argv.at(-1)).resolve(0);
+      mounts.delete(argv.at(-1));
       return { exitCode: Promise.resolve(0) };
     }
     const [role, ...given] = argv.slice(argv.indexOf("/opt/lustret/role") + 1);
     assert(argv.includes("/opt/lustret/role") && Object.hasOwn(programs, role));
     assert.equal(given.length, role === "view" ? 1 : 0);
-    assert(mount, "Every program needs the task's files");
+    assert.equal(mounts.size, 2, "Every program needs the task's files");
     const [file, args, env] = programs[role];
     if (role === "browse") tokens.add(relayToken());
     const child = spawn(file, [...args, ...given], { env, stdio: ["pipe", "pipe", "ignore"] });

@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -76,14 +75,12 @@ func main() {
 	if os.Geteuid() == 0 || len(os.Args) != 1 {
 		os.Exit(2)
 	}
-	// The runtime calls this right after it has started the mount.
-	for end := time.Now().Add(10 * time.Second); !share.Mounted(share.Root, "/"); time.Sleep(50 * time.Millisecond) {
+	// The runtime calls this right after it has started the mounts. A mount of
+	// the uploads that broke later must not hold up the other one.
+	for end := time.Now().Add(10 * time.Second); !share.Mounted(share.Output, share.Root) || share.Bare(share.Input, share.Root); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			os.Exit(1)
 		}
-	}
-	if err := os.Mkdir(share.Output, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		os.Exit(1)
 	}
 	if report(share.Output, os.Stdout) != nil {
 		os.Exit(1)
