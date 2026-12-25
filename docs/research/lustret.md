@@ -302,9 +302,11 @@ in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
 starts from that copy. Another task keeps a download through the
 [file mount](lustret-files.md#the-file-mount). One reaches a synthetic site
-through the [site relay](lustret-files.md#the-site-relay). The last one installs
-a synthetic extension, which alone reaches a
+through the [site relay](lustret-files.md#the-site-relay). One installs a
+synthetic extension, which alone reaches a
 [synthetic vault and service](lustret-pateat.md#startup-and-subsequent-reads).
+Another installs the pinned Pateat, which asks the same service for its
+settings.
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test

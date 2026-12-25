@@ -54,6 +54,25 @@ function end(socket, reason) {
   }
 }
 
+// Recludat and Pateat's service answer only this Worker, by the token in each call.
+// See their documentation of `Browser` and `ManagedBrowser`.
+function vaultOf({ VAULT: vault, VAULT_TOKEN: tokens }) {
+  const operation =
+    (name) =>
+    async (...args) => {
+      using granted = await vault.open(await tokens.getToken());
+      return await granted[name](...args);
+    };
+  return { session: operation("session"), request: operation("request"), end: operation("end") };
+}
+const serviceOf = ({ SERVICE: service, SERVICE_TOKEN: tokens }) => ({
+  async fetch(url, init) {
+    const headers = new Headers(init.headers);
+    headers.set("authorization", `Bearer ${await tokens.getToken()}`);
+    return await service.fetch(url, { ...init, headers });
+  },
+});
+
 // One object lends the browsers and named profiles of the owner.
 export class Browsers extends OwnObject {
   #browsers = ownerBrowsers(this.ctx.storage);
@@ -164,10 +183,9 @@ export class Task extends OwnObject {
     waitUntil: (work) => this.ctx.waitUntil(work),
   });
 
-  // VAULT, SERVICE, PATEAT and ASSETS will come together. They are not deployed yet.
-  // PATEAT is its verified receipt. Without them Chrome starts without Pateat.
+  // PATEAT is the verified receipt of the release in ASSETS. Only tests leave it out.
   #vault =
-    this.env.PATEAT && vaultLaunches(this.env.VAULT, (body) => this.#session.answerPateat(body));
+    this.env.PATEAT && vaultLaunches(vaultOf(this.env), (body) => this.#session.answerPateat(body));
 
   // Names the Container that runs, for the entry points that it alone may use.
   #key = null;
@@ -313,14 +331,14 @@ export class Task extends OwnObject {
 export class Pateat extends WorkerEntrypoint {
   fetch(request) {
     const { task, launch } = this.ctx.props;
-    const { PATEAT: release, SERVICE: service } = this.env;
+    const { PATEAT: release } = this.env;
     const owned = (name, ...args) =>
       ask(this.env, this.ctx.exports.Task.getByName(task), name, ...args);
     if (isService(request))
       return answerService(request, {
         extension: release.id,
         current: () => owned("isCurrent", launch),
-        service,
+        service: serviceOf(this.env),
       });
     return answerVault(request, {
       extension: release.id,

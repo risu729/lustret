@@ -1,10 +1,18 @@
 // Stands for Recludat, for Pateat's service and for the assets that contain the
 // managed release.
-import { WorkerEntrypoint } from "cloudflare:workers";
+import { RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
 
 const calls = [];
 
-export class PateatHost extends WorkerEntrypoint {
+// Both check the token of each call. Here it only has to name the caller and them.
+function check(token, audience) {
+  const { aud, sub } = JSON.parse(
+    atob(token.split(".")[1].replace(/[-_]/gu, (c) => "+/"["-_".indexOf(c)])),
+  );
+  if (aud !== audience || sub !== `worker:${"c".repeat(32)}`) throw new Error("Unknown caller");
+}
+
+class Operations extends RpcTarget {
   session() {
     return { userId: "synthetic user", keyGeneration: "synthetic generation", region: "eu" };
   }
@@ -18,9 +26,19 @@ export class PateatHost extends WorkerEntrypoint {
   }
 }
 
+export class Browser extends WorkerEntrypoint {
+  open(token) {
+    check(token, "recludat-vault/browser-v1");
+    return new Operations();
+  }
+}
+
 export class ManagedBrowser extends WorkerEntrypoint {
   async fetch(request) {
-    const { headers, method, url } = request;
+    const { method, url } = request;
+    const headers = new Headers(request.headers);
+    check(headers.get("authorization").replace("Bearer ", ""), "pateat-api/device-v1");
+    headers.delete("authorization");
     calls.push([method, url, Object.fromEntries(headers), await request.text()]);
     return Response.json({ synthetic: true });
   }

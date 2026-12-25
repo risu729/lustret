@@ -332,7 +332,7 @@ Two rules outside the Worker were considered on 2026-12-24:
   barrier.
 
 Unit tests cover aliases and names with both a public and a private address.
-Test the rest on Cloudflare before any real site is opened. Two observations
+The rest needs a test on Cloudflare. Two observations
 together show what happened to a plain HTTP request:
 
 | Chrome's status | Gateway's network log | Meaning |

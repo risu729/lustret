@@ -2,7 +2,8 @@
 // and bindings of their deployment configurations. The build and the upload's
 // dry run do not compare those with the code.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -121,13 +122,26 @@ chrome.tabs.onUpdated.addListener(async (tab) => {
   return { crx, receipt: verifyManaged(release(crx, Buffer.from("synthetic"))) };
 }
 
-async function managed(runtime) {
-  const { crx, receipt } = synthetic();
+// The release that the build contains, as the assets of the private Worker.
+async function pinned() {
+  const output = new URL(".cloudflare/output/v1/workers/default/", import.meta.url);
+  const assets = new URL("assets/", output);
+  assert.deepEqual(await readdir(assets), ["pateat-managed.crx"]);
+  const [config, crx] = await Promise.all([
+    readFile(new URL("worker.config.json", output), "utf8").then(JSON.parse),
+    readFile(new URL("pateat-managed.crx", assets)),
+  ]);
+  const { value: receipt } = config.env.PATEAT;
+  assert.equal(createHash("sha256").update(crx).digest("hex"), receipt.sha256);
+  return { crx, receipt };
+}
+
+// Both Workers of the owner that managed Pateat needs, and the assets, as one Worker.
+async function managed(runtime, { crx, receipt }) {
   Object.assign(runtime.config.env, {
     PATEAT: { type: "json", value: receipt },
     ASSETS: { type: "worker", worker: "recludat-vault" },
-    VAULT: { type: "worker", worker: "recludat-vault", exportName: "PateatHost" },
-    SERVICE: { type: "worker", worker: "recludat-vault", exportName: "ManagedBrowser" },
+    SERVICE: { ...runtime.config.env.SERVICE, worker: "recludat-vault" },
   });
   const contents = await readFile(new URL("vault.fixture.mjs", import.meta.url), "utf8");
   return {
@@ -140,7 +154,8 @@ async function managed(runtime) {
   };
 }
 
-async function connected(t, { pateat = false } = {}) {
+// pateat is a release to install. Without one Chrome starts without Pateat.
+async function connected(t, { pateat = null } = {}) {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
   const [front, back] = await Promise.all([
@@ -184,7 +199,10 @@ async function connected(t, { pateat = false } = {}) {
       await relay.close().finally(() => rm(directory, { recursive: true }));
     }
   });
-  const vaults = pateat ? [await managed(back)] : [];
+  delete back.config.assets;
+  const parts = ["PATEAT", "ASSETS", "VAULT", "VAULT_TOKEN", "SERVICE", "SERVICE_TOKEN"];
+  if (!pateat) for (const part of parts) delete back.config.env[part];
+  const vaults = pateat ? [await managed(back, pateat)] : [];
   async function serve(list) {
     await server?.dispose();
     Task.container = { images: list.map(({ name, image }) => ({ name, image })) };
@@ -559,7 +577,7 @@ return page.evaluate(async () => {
 });
 
 test("only the managed extension reaches the vault and its service", limit, async (t) => {
-  const { use, asked } = await connected(t, { pateat: true });
+  const { use, asked } = await connected(t, { pateat: synthetic() });
   const { task, next: operation } = await use("open_session", {});
   const ran = await use("execute", {
     task,
@@ -617,4 +635,17 @@ return JSON.stringify([own, pages]);`,
   assert.deepEqual(written, ["PUT", "http://pateat.invalid/v1/settings?synthetic", headers, "{}"]);
   assert.deepEqual(end, ["end", launchId]);
   assert.equal(calls.length, 3);
+});
+
+test("the pinned Pateat starts in Chrome and asks for its settings", limit, async (t) => {
+  const { use, asked } = await connected(t, { pateat: await pinned() });
+  const { task, next: operation } = await use("open_session", {});
+  await use("execute", { task, operation, script: "1" });
+  let calls = [];
+  // The time limit of the test ends this.
+  while (!calls.some(([, url]) => String(url).startsWith("http://pateat.invalid/v1/"))) {
+    // oxlint-disable-next-line no-await-in-loop -- Ask again until it is there.
+    calls = await sleep(200).then(asked);
+  }
+  await use("close_session", { task });
 });

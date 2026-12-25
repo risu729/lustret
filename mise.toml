@@ -76,6 +76,9 @@ run = "node --test .github/scripts/*.test.mjs"
 [tasks.build]
 description = "Build both Workers and the browser image for a release."
 run = """
+rm -rf runtime/release
+node managed/fetch.mjs runtime/release
+unset GITHUB_TOKEN
 cd mcp && vite build --mode production
 cd ../runtime && vite build --mode production
 """
@@ -107,6 +110,9 @@ depends = ["check:mcp"]
 wait_for = ["check:image"]
 dir = "runtime"
 run = """
+rm -rf release
+node ../managed/fetch.mjs release
+unset GITHUB_TOKEN
 vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 node --test built.mjs
