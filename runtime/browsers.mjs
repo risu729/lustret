@@ -7,6 +7,9 @@ const browsers = 5;
 const kept = 29 * 24 * 60 * 60 * 1000;
 const listed = 100;
 
+// A task has ended two days after its last use, and told so if it could.
+const told = 3 * 24 * 60 * 60 * 1000;
+
 // How long a late call can still arrive.
 const remembered = 24 * 60 * 60 * 1000;
 
@@ -24,6 +27,11 @@ export function ownerBrowsers(storage, clock = Date.now) {
   sql.exec(`CREATE TABLE IF NOT EXISTS profiles (
     name TEXT PRIMARY KEY, last_used INTEGER NOT NULL, snapshot TEXT, saved_at INTEGER,
     CHECK ((snapshot IS NULL) = (saved_at IS NULL))
+  )`);
+  // What the owner can see of each task. state is empty once that is nothing.
+  sql.exec(`CREATE TABLE IF NOT EXISTS shown_tasks (
+    task TEXT PRIMARY KEY, version INTEGER NOT NULL, at INTEGER NOT NULL,
+    profile TEXT, state TEXT, running INTEGER NOT NULL
   )`);
 
   return {
@@ -71,6 +79,43 @@ export function ownerBrowsers(storage, clock = Date.now) {
           held.profile,
         );
       });
+    },
+    // A task tells this after each change. An older version can arrive later.
+    tell(task, { version, profile, state, running }) {
+      const now = clock();
+      sql.exec("DELETE FROM shown_tasks WHERE at < ?", now - told);
+      sql.exec(
+        `INSERT INTO shown_tasks VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (task) DO UPDATE
+         SET version = excluded.version, at = excluded.at, state = excluded.state,
+         running = excluded.running WHERE version < excluded.version`,
+        task,
+        version,
+        now,
+        profile,
+        state,
+        running ? 1 : 0,
+      );
+    },
+    // For the owner's page, the last changed task first. It has nothing of what
+    // a site or a script has written.
+    overview() {
+      const tasks = sql
+        .exec(
+          `SELECT task, profile, state, running FROM shown_tasks
+           WHERE state IS NOT NULL AND at >= ? ORDER BY at DESC, task LIMIT ?`,
+          clock() - told,
+          listed,
+        )
+        .toArray();
+      return {
+        profiles: this.list().profiles.map(({ name }) => name),
+        tasks: tasks.map(({ task, profile, state, running }) => ({
+          task,
+          profile,
+          state,
+          running: running === 1,
+        })),
+      };
     },
     // The most recently used ones, for list_profiles.
     list() {

@@ -95,3 +95,31 @@ test("a run that was released before it was taken holds nothing", (t) => {
   assert.throws(() => state.reopen().take("1", "work"));
   assert.deepEqual(state.browsers.take("2", "work"), { snapshot: null });
 });
+
+test("the overview has every task that the owner can see something of", (t) => {
+  const state = setup(t);
+  let { browsers } = state;
+  const working = { version: 1, profile: "work", state: "working", running: true };
+  browsers.take("1", "work", "one");
+  browsers.tell("one", working);
+  state.at = 200;
+  browsers.tell("two", { version: 5, profile: null, state: "asking", running: false });
+  const two = { task: "two", profile: null, state: "asking", running: false };
+  browsers = state.reopen();
+  assert.deepEqual(browsers.overview(), {
+    profiles: ["work"],
+    tasks: [two, { task: "one", profile: "work", state: "working", running: true }],
+  });
+  // What was sent first can arrive last.
+  browsers.tell("one", { ...working, version: 3, state: null });
+  browsers.tell("one", { ...working, version: 2 });
+  assert.deepEqual(browsers.overview().tasks, [two]);
+  // A task that could not tell its end does not stay for ever.
+  state.at = 200 + 3 * day + 1;
+  assert.deepEqual(browsers.overview().tasks, []);
+  browsers.tell("one", { ...working, version: 4 });
+  assert.deepEqual(
+    browsers.overview().tasks.map(({ task }) => task),
+    ["one"],
+  );
+});

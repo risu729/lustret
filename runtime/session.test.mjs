@@ -164,12 +164,17 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
         take: async (...args) => shared.take(...args),
         release: async (...args) => shared.release(...args),
         usage: async (task) => faults.usage?.() ?? shared.tasks.get(task).task.usage(),
+        tell: async (...args) => {
+          await faults.tell?.();
+          shared.tell(...args);
+        },
       },
       setAlarm: (at) => {
         state.alarm = at;
       },
       waitUntil: (work) => pending.push(work),
       clock: () => state.at,
+      wait: turn,
     });
   };
   // Every reply must fit the contract with the public Worker.
@@ -1268,6 +1273,7 @@ test("the owner looks at the browser while a script runs", async (t) => {
   const { over, ...before } = screen.now();
   assert.equal(over, undefined);
   assert.deepEqual(before, {
+    profile: null,
     browser: "stopped",
     working: false,
     request: null,
@@ -1712,4 +1718,56 @@ test("a browser that crashes ends the takeover", async (t) => {
   await turn();
   await turn();
   assert.equal(screen.now().over, "no_task");
+});
+
+test("the list of tasks follows each change of a task", async (t) => {
+  const held = gate();
+  const outcomes = [() => held.promise];
+  const state = setup(t, { run: () => (outcomes.shift() ?? asking)(), profile: "shop" });
+  const { pool } = state;
+  const listed = async () => {
+    await turn();
+    return pool.overview().tasks.map(({ profile, state: now, running }) => [profile, now, running]);
+  };
+  assert.deepEqual(await listed(), []);
+  const running = state.execute(state.first);
+  await state.reached("run");
+  assert.deepEqual(await listed(), [["shop", "working", true]]);
+  held.resolve(outcome());
+  const { next } = await running;
+  assert.deepEqual(await listed(), [["shop", "idle", true]]);
+  // A list that does not answer costs nothing but itself.
+  state.faults.tell = () => Promise.reject(new Error("synthetic"));
+  await state.execute(next);
+  assert.deepEqual(await listed(), [["shop", "idle", true]]);
+  state.faults.tell = null;
+  const screen = visit(state);
+  await screen.start();
+  assert.deepEqual(await listed(), [["shop", "owner", true]]);
+  screen.left();
+  assert.deepEqual(await listed(), [["shop", "away", true]]);
+  await state.until(state.at + 6 * minute);
+  assert.deepEqual(await listed(), [["shop", "asking", true]]);
+  await state.until(state.at + 12 * minute);
+  assert.deepEqual(await listed(), [["shop", "asking", false]]);
+  // The records go a day after the end of the browser, also after a deployment.
+  state.reopen();
+  await state.until(state.at + 2 * day);
+  assert.deepEqual(await listed(), []);
+});
+
+test("the list learns of an end that it has missed", async (t) => {
+  const state = setup(t, { run: asking });
+  await state.execute(state.first);
+  let calls = 0;
+  state.faults.tell = () => {
+    calls += 1;
+    return calls < 3 ? Promise.reject(new Error("synthetic")) : null;
+  };
+  await state.call("close_session");
+  for (const _ of [1, 2, 3])
+    // oxlint-disable-next-line no-await-in-loop -- One try after another.
+    await turn();
+  assert.equal(calls, 3);
+  assert.deepEqual(state.pool.overview().tasks, []);
 });

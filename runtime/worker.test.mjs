@@ -138,13 +138,13 @@ test("a reset of the shared object strands no profile", { timeout: 60_000 }, asy
 // connects it.
 async function visit(server, task, until, path = "/live") {
   const { webSocket } = await server.dispatchFetch(
-    `http://local/OWNER/task/${task}${path}?until=${until}`,
+    `http://local/OWNER${task && `/task/${task}`}${path}?until=${until}`,
     { headers: { Upgrade: "websocket" } },
   );
   const got = [];
   const waiting = [];
   webSocket.addEventListener("message", ({ data }) => {
-    got.push(path === "/live" ? JSON.parse(data) : data);
+    got.push(path === "/live" && data !== "pong" ? JSON.parse(data) : data);
     waiting.shift()?.();
   });
   const closed = new Promise((resolve) => {
@@ -241,6 +241,32 @@ test("the owner looks at any time and acts in a takeover only", { timeout: 60_00
   await screen.closed;
   await page.reach({ screen: 2, working: false });
   assert.equal((await look(`/act/${hand}/`)).status, 404);
+});
+
+test("a page hears of every task until its login ends", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const list = (until) => visit(server, "", until, "/live");
+  const page = await list(Date.now() + 60_000);
+  assert.deepEqual(await page.next(), { profiles: [], tasks: [] });
+  page.type("ping");
+  assert.equal(await page.next(), "pong");
+  const { task, next } = await call(server, "open_session", { profile: "shop" });
+  await call(server, "execute", { task, operation: next, script: "ask" });
+  const states = [];
+  do {
+    // oxlint-disable-next-line no-await-in-loop -- One state after another.
+    states.push(await page.next());
+  } while (states.at(-1).tasks[0]?.state !== "asking");
+  const { profiles, tasks } = states.at(-1);
+  assert.deepEqual(profiles, ["shop"]);
+  assert.deepEqual(tasks, [{ task, profile: "shop", state: "asking", running: true }]);
+  // The first login ends alone.
+  const short = await list(Date.now() + 300);
+  assert.equal((await short.next()).tasks.length, 1);
+  assert.equal(await short.closed, "login");
+  await call(server, "close_session", { task });
+  assert.deepEqual((await page.next()).tasks, []);
 });
 
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {

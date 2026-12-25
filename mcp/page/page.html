@@ -11,10 +11,18 @@
   </head>
   <body>
     <header>
+      <a id="all" href="/" hidden>一覧</a>
       <span id="status" role="status">接続しています。</span>
       <button id="start" class="main" hidden></button>
       <button id="finish" class="main" hidden>操作を終える</button>
     </header>
+    <p id="others" hidden></p>
+    <main id="list" hidden>
+      <h2>プロファイル</h2>
+      <ul id="profiles"></ul>
+      <h2>名前のないタスク</h2>
+      <ul id="unnamed"></ul>
+    </main>
     <section id="asked" hidden>
       <blockquote id="message"></blockquote>
       <small>

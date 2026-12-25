@@ -25,19 +25,82 @@ const lending = "lend/";
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const takeoverPath = new RegExp(`^/task/(${uuid})/(live|look|act)(?:/(${uuid}))?(/.*)?$`, "u");
 const lookLimit = 10 * 60_000;
+// The connection of each page of the owner to the list of tasks.
+const listPath = "/live";
+
+// The page can have gone already.
+function send(socket, text) {
+  try {
+    socket.send(text);
+  } catch {
+    end(socket);
+  }
+}
+function end(socket, reason) {
+  try {
+    socket.close(1000, reason);
+  } catch {
+    // The other side was faster.
+  }
+}
 
 // One object lends the browsers and named profiles of the owner.
 export class Browsers extends DurableObject {
   #browsers = ownerBrowsers(this.ctx.storage);
+  constructor(ctx, env) {
+    super(ctx, env);
+    // A page asks whether its connection still works. This wakes nothing.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
 
   take(run, profile, task) {
-    return this.#browsers.take(run, profile, task);
+    const taken = this.#browsers.take(run, profile, task);
+    this.#push();
+    return taken;
   }
   release(run, state) {
     this.#browsers.release(run, state);
+    this.#push();
+  }
+  tell(task, state) {
+    this.#browsers.tell(task, state);
+    this.#push();
   }
   list() {
     return this.#browsers.list();
+  }
+
+  // The runtime can forget this object while its pages stay connected.
+  #pushed = null;
+  #push() {
+    const text = JSON.stringify(this.#browsers.overview());
+    if (text === this.#pushed) return;
+    this.#pushed = text;
+    for (const socket of this.ctx.getWebSockets()) send(socket, text);
+  }
+  // A page that lists the tasks. Its login ends at until.
+  async fetch(request) {
+    const until = Number(new URL(request.url).searchParams.get("until"));
+    const { 0: client, 1: socket } = new WebSocketPair();
+    this.ctx.acceptWebSocket(socket);
+    socket.serializeAttachment(until);
+    send(socket, JSON.stringify(this.#browsers.overview()));
+    const next = await this.ctx.storage.getAlarm();
+    if (next === null || next > until) await this.ctx.storage.setAlarm(until);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  webSocketClose(socket) {
+    end(socket);
+  }
+  async alarm() {
+    const now = Date.now();
+    const open = [];
+    for (const socket of this.ctx.getWebSockets()) {
+      const until = socket.deserializeAttachment();
+      if (until > now) open.push(until);
+      else end(socket, "login");
+    }
+    if (open.length) await this.ctx.storage.setAlarm(Math.min(...open));
   }
 }
 
@@ -81,6 +144,7 @@ export class Task extends DurableObject {
       take: (...args) => this.#owned().take(...args),
       release: (...args) => this.#owned().release(...args),
       usage: (task) => this.ctx.exports.Task.getByName(task).usage(),
+      tell: (...args) => this.#owned().tell(...args),
     },
     // Storage holds back every reply until this write is safe.
     setAlarm: (at) => this.ctx.waitUntil(this.ctx.storage.setAlarm(at)),
@@ -283,7 +347,9 @@ export class Runtime extends WorkerEntrypoint {
   // WebSockets of the owner's page after it has checked the login.
   fetch(request) {
     checkCaller(this.ctx.props);
-    const [, task] = takeoverPath.exec(new URL(request.url).pathname) ?? [];
+    const { pathname } = new URL(request.url);
+    if (pathname === listPath) return this.ctx.exports.Browsers.getByName(owner).fetch(request);
+    const [, task] = takeoverPath.exec(pathname) ?? [];
     if (task) return this.ctx.exports.Task.getByName(task).fetch(request);
     return transfer(request, {
       bucket: this.env.FILES,

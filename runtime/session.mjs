@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
 import { joinDesk, passes, watches } from "./desk.mjs";
@@ -28,6 +29,8 @@ const callLimit = minute / 2;
 // For a question whose answer only helps the agent to choose when to try again.
 const askLimit = minute / 12;
 const listLimit = 100;
+// Between two tries to tell the list of all tasks.
+const tellPause = minute / 6;
 // How long the files stay after the end of the task. A task that nobody ends
 // can still go on for a day, so it keeps them one day more.
 const hour = 60 * minute;
@@ -70,7 +73,8 @@ async function limited(call, limit = callLimit) {
 // that as cleared. It cannot be stopped. Every one of them lists the open tabs.
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
 // running. browser.report looks for files that were completed after a script.
-// browsers.usage asks another task how it uses its profile.
+// browsers.usage asks another task how it uses its profile, and browsers.tell
+// gets what the owner can see of this one.
 // browser.screen is what the owner sees. guest.start gets changed, which it calls
 // when the screen comes or goes. browser.open and browser.quiet serve the owner's
 // takeover.
@@ -84,6 +88,7 @@ export function session({
   setAlarm,
   waitUntil,
   clock = Date.now,
+  wait = (time) => sleep(time, null, { ref: false }),
 }) {
   const { sql } = storage;
   // held names the run that the browsers object may count, from before its start
@@ -118,12 +123,35 @@ export function session({
   let announced = false;
   // Tell every page, after the change that is being made.
   function announce() {
-    if (announced || pages.size === 0) return;
+    if (announced) return;
     announced = true;
     queueMicrotask(() => {
       announced = false;
+      tell();
       for (const page of pages.keys()) show(page);
     });
+  }
+  // What the list of all tasks has last got of this one.
+  let told = { text: null, version: 0 };
+  // The list is only a way to find this task, so nothing waits for it.
+  function tell() {
+    const seen = overview();
+    const text = JSON.stringify(seen);
+    if (!seen || text === told.text) return;
+    const { task, ...state } = seen;
+    const version = Math.max(clock(), told.version + 1);
+    told = { text, version };
+    async function send(left) {
+      if (told.version !== version) return;
+      try {
+        await limited(() => browsers.tell(task, { version, ...state }));
+      } catch {
+        // Nothing may change in this task for a day.
+        if (left > 0) return wait(tellPause).then(() => send(left - 1));
+        if (told.version === version) told.text = null;
+      }
+    }
+    waitUntil(send(3));
   }
 
   function read() {
@@ -174,6 +202,7 @@ export function session({
     await limited(() => browsers.release(row.held, { used: row.used === 1, snapshot: row.copy }));
     sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
     rest();
+    announce();
   }
   // Without a browser the only thing left to do is to clean up.
   function rest(lifetime = null) {
@@ -192,6 +221,7 @@ export function session({
     if (sql.exec("SELECT 1 FROM session WHERE clean > ?", clock()).toArray().length) return;
     await storage.deleteAll();
     cleaned = true;
+    announce();
   }
 
   // Nothing is known about this browser any more, so the task ends with it.
@@ -595,22 +625,44 @@ export function session({
     if (run.closing || run.savingAt !== null) return "saving";
     return run.browser ? "running" : "starting";
   }
-  // Everything that a page of the owner shows. note says how the last takeover
-  // of this page ended, or why it could not start.
-  function describe(page) {
+  // What goes on in this task, or null if it is over.
+  function view() {
     let state;
     try {
       state = coordinator.status(current());
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
-      return { over: endedByOwner() ? "ended" : "no_task", note: pages.get(page).note };
+      return null;
     }
     const owner = control();
     const operation = run?.operation;
     // An operation of the owner that is over only waits for its end.
     const working = Boolean(operation) && !operation.owner;
     const asks = owner ? owner.asked : !working && state.operation?.personNeeded === true;
+    return { state, owner, operation, working, asks };
+  }
+  // The scope outlives the records, so that the list can lose this task.
+  let known = null;
+  function overview() {
+    if (!cleaned) [known = null] = sql.exec("SELECT task, profile FROM session").toArray();
+    if (!known) return null;
+    const seen = view();
+    const { task, profile } = known;
+    const running = run !== null;
+    let state = running ? "idle" : null;
+    if (seen?.owner) state = seen.owner.away() ? "away" : "owner";
+    else if (seen?.working) state = "working";
+    else if (seen?.asks) state = "asking";
+    return { task, profile, state: seen && state, running };
+  }
+  // Everything that a page of the owner shows. note says how the last takeover
+  // of this page ended, or why it could not start.
+  function describe(page) {
+    const seen = view();
+    if (!seen) return { over: endedByOwner() ? "ended" : "no_task", note: pages.get(page).note };
+    const { state, owner, operation, working, asks } = seen;
     return {
+      profile: read().profile,
       browser: browserState(),
       // A script of the agent runs.
       working,
@@ -680,6 +732,8 @@ export function session({
     connect(page, hand = null) {
       pages.set(page, { text: null, note: null });
       if (hand) control()?.resume(page, hand);
+      // The list can have missed this task.
+      announce();
       show(page);
       return {
         // Without a browser there is nothing to see.
@@ -766,6 +820,8 @@ export function session({
         } catch (error) {
           if (!(error instanceof Refusal)) throw error;
         }
+        // The list still has what an instance before this one told.
+        announce();
         return exclusive(async () => {
           await stopGuest();
           await cleanUp();
