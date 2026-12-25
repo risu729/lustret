@@ -156,6 +156,14 @@ export function operations(storage) {
       check(typeof failed === "boolean" && typeof personNeeded === "boolean");
       return change(scope, id, { dispatched: "completed" }, { failed, personNeeded });
     },
+    // Nothing was sent, and the same ID can be used again.
+    withdraw(scope, id) {
+      return current(scope, () => {
+        admitIf(find(id)?.phase === "accepted", "not_running");
+        sql.exec("DELETE FROM operations WHERE id = ?", id);
+        sql.exec("UPDATE operation_task SET next_id = ?", id);
+      });
+    },
     cancel: (scope, id) => change(scope, id, { accepted: "cancelled", dispatched: "unknown" }),
     // Require independent evidence from the destination, never a client flag.
     reconcile: (scope, id) => change(scope, id, { unknown: "reconciled" }),

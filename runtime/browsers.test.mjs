@@ -88,6 +88,39 @@ test("an unused copy goes back with its age", (t) => {
   assert.deepEqual(state.browsers.take("4", "work"), { snapshot: null });
 });
 
+test("a copy that never works is given up after some tries and an hour", (t) => {
+  const state = setup(t);
+  const { browsers } = state;
+  const copy = { snapshot: "copy" };
+  browsers.take("0", "work");
+  browsers.release("0", saved("copy"));
+  let run = 0;
+  const failing = () => {
+    run += 1;
+    const taken = browsers.take(String(run), "work");
+    browsers.release(String(run), { ...unused, missed: true });
+    return taken;
+  };
+  for (const _ of [1, 2, 3, 4, 5]) assert.deepEqual(failing(), copy);
+  state.at += day / 24;
+  assert.deepEqual(failing(), { ...copy, optional: true });
+  browsers.take("used", "work");
+  browsers.release("used", saved("copy"));
+  // Neither is a single failure after a long time, nor any other one.
+  assert.deepEqual(failing(), copy);
+  state.at += day;
+  for (const again of ["a", "b", "c", "d"]) {
+    assert.deepEqual(browsers.take(again, "work"), copy);
+    browsers.release(again, unused);
+  }
+  // Another copy starts from the beginning.
+  failing();
+  failing();
+  browsers.take("new", "work");
+  browsers.release("new", saved("next"));
+  assert.deepEqual(failing(), { snapshot: "next" });
+});
+
 test("a run that was released before it was taken holds nothing", (t) => {
   const state = setup(t);
   state.browsers.release("1", unused);
