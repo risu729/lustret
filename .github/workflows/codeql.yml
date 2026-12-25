@@ -19,6 +19,9 @@ jobs:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-26.04
     timeout-minutes: 20
+    env:
+      # Go is left only in tests that compile inside TigrisFS.
+      CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: 'true'
     permissions:
       contents: read
       security-events: write  # Publish CodeQL analysis to code scanning.
@@ -27,6 +30,7 @@ jobs:
       matrix:
         language:
           - javascript-typescript
+          - go
           - python
           - rust
           - actions
@@ -37,7 +41,7 @@ jobs:
       - uses: github/codeql-action/init@v4.39.7
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
           queries: security-extended
           trap-caching: false
       - uses: github/codeql-action/analyze@v4.39.7

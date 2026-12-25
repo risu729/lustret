@@ -525,6 +525,12 @@ async fn repeats_a_request_that_met_a_closed_connection() {
         assert_eq!(answer.status(), StatusCode::OK);
         assert_eq!(answer.into_body().collect().await.unwrap().to_bytes(), "ok");
     }
+    // The site may have done what this one asks for.
+    client.ready().await.unwrap();
+    let request = Request::post("http://shop.example.com/").header("Host", "shop.example.com");
+    let request = request.body(Empty::<Bytes>::new()).unwrap();
+    let answer = client.send_request(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
     assert_eq!(asked.lock().unwrap().len(), 3);
 }
 

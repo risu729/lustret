@@ -45,6 +45,7 @@ const VAULT: &str = "pateat.invalid";
 const LINGER: Duration = Duration::from_secs(10);
 /// Other programs of the web accept more headers than hyper does by default.
 const HEADERS: usize = 1000;
+const HEADER_BYTES: usize = 1024 * 1024;
 
 type Answer = Response<Either<Incoming, Empty<Bytes>>>;
 
@@ -242,8 +243,10 @@ impl Network {
             .pool_idle_timeout(Duration::from_secs(30))
             .pool_max_idle_per_host(2)
             .http1_max_headers(HEADERS)
+            .http1_max_buf_size(HEADER_BYTES)
             .http1_preserve_header_case(true)
-            .http1_allow_obsolete_multiline_headers_in_responses(true);
+            .http1_allow_obsolete_multiline_headers_in_responses(true)
+            .http1_allow_spaces_after_header_name_in_responses(true);
         let (sites, vault) = (client.build(Sites(runtime)), client.build(Vault(runtime)));
         Self {
             runtime,
@@ -275,9 +278,10 @@ impl Network {
         });
         // An error only concerns this connection and can name the site.
         let _ = hyper::server::conn::http1::Builder::new()
-            .timer(TokioTimer::new())
-            .header_read_timeout(Duration::from_secs(30))
+            // It would also end connections that Chrome keeps for its next request.
+            .header_read_timeout(None)
             .max_headers(HEADERS)
+            .max_buf_size(HEADER_BYTES)
             .preserve_header_case(true)
             .auto_date_header(false)
             .serve_connection(caller, answer)
@@ -300,9 +304,9 @@ impl Network {
             body,
             ended: ended.clone(),
         };
-        // A site may close an idle connection just before the request arrives. A
-        // request without a body can be sent again.
-        let again = bare.then(|| parts.clone());
+        // A site may close an idle connection just before the request arrives.
+        // Repeat only what changes nothing, as the site may have read it.
+        let again = (bare && parts.method.is_safe()).then(|| parts.clone());
         let request = Request::from_parts(parts, upload((!bare).then_some(body)));
         let mut answer = self.pass_on(request, caller.clone()).await;
         while let (Err(error), Some(parts)) = (&answer, &again)
@@ -344,7 +348,9 @@ impl Network {
             request.headers_mut().insert(UPGRADE, protocol);
         }
         *request.version_mut() = Version::HTTP_11;
-        let mut answer = if request.uri().host() == Some(VAULT) {
+        let to = request.uri();
+        let vault = to.host() == Some(VAULT) && to.port_u16().is_none_or(|port| port == 80);
+        let mut answer = if vault {
             self.vault.request(request).await?
         } else {
             self.sites.request(request).await?
