@@ -39,6 +39,15 @@ const upload = [
   ...["path", "id", "offset", "total", "final"].map((name) => `x-upload-${name}`),
 ];
 
+// A small file comes whole. As the only part of a larger one it has its length in
+// a header, and Selkies refuses it if less arrives.
+const whole = (length) => ({
+  "x-upload-id": crypto.randomUUID(),
+  "x-upload-offset": "0",
+  "x-upload-total": length,
+  "x-upload-final": "1",
+});
+
 const encoded = (name) =>
   encodeURIComponent(name).replaceAll(/['()*]/gu, (sign) => `%${sign.codePointAt(0).toString(16)}`);
 
@@ -62,10 +71,12 @@ export async function deskTransfer(path, request, ask) {
     const length = request.headers.get("content-length");
     if (length === null) return new Response(null, { status: 411 });
     if (!(Number(length) <= partLimit)) return new Response(null, { status: 413 });
-    const headers = upload.map((name) => [name, request.headers.get(name)]);
+    const given = upload.map((name) => [name, request.headers.get(name)]);
+    const headers = Object.fromEntries(given.filter(([, value]) => value !== null));
+    const only = path.endsWith("/upload") && !("x-upload-id" in headers);
     sent.init = {
       method: "POST",
-      headers: Object.fromEntries(headers.filter(([, value]) => value !== null)),
+      headers: { ...headers, ...(only && whole(length)) },
       body: request.body,
       duplex: "half",
     };

@@ -122,13 +122,14 @@ are the times on Cloudflare from the call to the first line of the script:
 | --- | ---: |
 | New profile | up to 16 s |
 | Saved profile, same image | about 6 s |
-| Move of a small profile | 54 s |
-| Move of 126 MB of site data | 56 s |
+| Move of a small profile | 40 to 54 s |
+| Move of 126 MB of site data | 27 to 56 s |
 | Move of a small profile, old image used 4 minutes before | 28 s |
-| Two moves at once, small and 126 MB | 48 s, and 69 s with the logins lost |
+| Move of 126 MB right after another move | 69 s, with the logins lost |
 
 So a large part of the time does not depend on the profile. We assume that
-Cloudflare fetches the old image then.
+Cloudflare fetches the old image then. Two moves at the same moment and a
+refusal have not been tried there.
 
 Every image has its own ID for the browse extension. On 2026-12-25 UTC a trial
 with Chrome 159.0.8154.112 opened one profile with three such IDs in turn. Each

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import pinned from "../mcp/desk.json" with { type: "json" };
-import { inputOf, openDesk, watches } from "./desk.mjs";
+import { inputOf, openDesk, unhurried, watches } from "./desk.mjs";
 
 test("the recorded page belongs to the pinned Selkies", () => {
   const lock = readFileSync(new URL("../guest/selkies.lock", import.meta.url), "utf8");
@@ -26,6 +26,20 @@ test("only what the owner does counts as input", () => {
     [new ArrayBuffer(8), null],
   ])
     assert.deepEqual(inputOf(message), expected, String(message));
+});
+
+test("an upload goes on as through a proxy and without a length", async () => {
+  const headers = { "x-upload-path": "a.bin", "x-upload-total": "9" };
+  const sent = { method: "POST", headers, body: new Blob(["synthetic"]).stream() };
+  const { method, body, ...rest } = unhurried(sent);
+  assert.deepEqual([method, rest.headers], ["POST", { ...headers, via: "1.1 lustret" }]);
+  // Nobody knows the length of what comes out of a transform.
+  assert.notEqual(body, sent.body);
+  assert.equal(await new Response(body).text(), "synthetic");
+  assert.equal(unhurried({ method: "POST", headers, body: null }).body, null);
+  // Without the size nobody would notice a broken one.
+  const unknown = { ...sent, headers: { "x-upload-path": "a.bin" } };
+  assert.deepEqual(unhurried(unknown), unknown);
 });
 
 test("a page that only looks sends nothing but what the picture needs", () => {

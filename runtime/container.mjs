@@ -36,10 +36,12 @@ export function containerGuest({ container, image, instance, prepare, record, le
       lease.throwIfAborted();
       const [id, from] = launch.kind === "restore" ? launch.snapshot.split(" ") : [];
       const outdated = id !== undefined && from !== digest;
+      // A copy of this image has already failed to start several times then.
+      const hopeless = launch.optional && !outdated;
       // This throws if an earlier container still runs. Nothing waits before it,
       // so a stop during a slow start cannot come first.
       container.start({
-        ...(id === undefined || outdated ? { image } : { containerSnapshot: { id } }),
+        ...(id === undefined || outdated || hopeless ? { image } : { containerSnapshot: { id } }),
         instance,
         entrypoint,
         enableInternet: false,
@@ -55,7 +57,7 @@ export function containerGuest({ container, image, instance, prepare, record, le
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
       let files;
-      let emptied = false;
+      let emptied = Boolean(hopeless);
       async function ready() {
         if (outdated)
           emptied = !(await moveProfile({

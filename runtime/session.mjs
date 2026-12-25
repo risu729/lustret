@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
-import { joinDesk, movesFiles, passes, watches } from "./desk.mjs";
+import { joinDesk, movesFiles, passes, unhurried, watches } from "./desk.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
 import { mountable } from "./storage.mjs";
@@ -850,8 +850,9 @@ export function session({
           acts: sent.method !== "GET",
           sends: path.endsWith("/upload"),
         });
+        const moved = path.endsWith("/upload") ? unhurried(sent) : sent;
         const { status, body } = await screen
-          .ask(path, { ...sent, act, signal: closing })
+          .ask(path, { ...moved, act, signal: closing })
           .finally(taken);
         const watch = new TransformStream({
           transform(chunk, controller) {
