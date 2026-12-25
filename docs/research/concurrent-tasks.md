@@ -79,7 +79,7 @@ cover these races:
 - [Owner's browsers](../../runtime/browsers.test.mjs): one run holds a profile,
   and a late or repeated release cannot affect a later run.
 - [Task session](../../runtime/session.test.mjs): a start from a saved copy that
-  fails before Chrome runs ends the task and keeps the copy. Also a call during
+  fails before the first script keeps the copy. Also a call during
   a save, a failed or endless save, a late start, a lost reply about a profile,
   a crash, and a close during a script or a start. A copy that
   cannot be used is reported. An earlier copy never comes back.

@@ -71,11 +71,11 @@ export function containerGuest({ container, image, instance, prepare, record, le
         await prepare({ container, signal });
         files = await mountFiles({ container, signal, record });
       }
-      // Until Chrome starts, a failure costs nothing. A saved copy waits for the
-      // next try then, unless the caller can go on without it.
-      let begun = false;
+      // Nobody has used this browser yet, so a failure costs nothing, also if Chrome
+      // has started. A saved copy waits for the next try then, unless the caller can
+      // go on without it.
       function refuse(error) {
-        const final = begun || lease.aborted || launch.optional;
+        const final = lease.aborted || launch.optional;
         admitIf(final || id === undefined, "logins_unavailable");
         throw error;
       }
@@ -89,7 +89,6 @@ export function containerGuest({ container, image, instance, prepare, record, le
       async function attend() {
         await screen.ready();
         signal.throwIfAborted();
-        begun = true;
         await begin(emptied);
       }
       const browser = await startBrowser({ container, lease: signal, waitUntil, attend }).catch(
