@@ -141,9 +141,10 @@ the guest holds no storage key.
 - While a script runs, the runtime looks for a missing name in both every 20
   seconds. Without an answer within 70 seconds it kills TigrisFS, detaches both
   mounts and mounts again. Calls that waited fail at once, and the script can go
-  on. What was not stored yet is lost. The mount for `in/` asks the storage for
-  every look. The one for `out/` mostly answers from what it knows, so a storage
-  that is silent for it alone is not noticed.
+  on. What was not stored yet is lost. A script that has to stop waits only 10
+  seconds, because the browser is given up after 30. The mount for `in/` asks
+  the storage for every look. The one for `out/` mostly answers from what it
+  knows, so a storage that is silent for it alone is not noticed.
 - This is for a failure on 2026-12-25 UTC, in the first of five Containers after
   a release. Every save hung for minutes, and browse with it. The cause is not
   known. Locally a save also hung for as long as the storage did not answer. A

@@ -17,7 +17,13 @@ const unmountLimit = 15_000;
 // sends it again, so one or two lost ones are no reason to end it.
 const lookInterval = 20_000;
 const lookLimit = 70_000;
+// A script that has to stop gets 30 seconds, or the browser is given up.
+const hurriedLimit = 10_000;
 const ignore = () => {};
+const never = () => new Promise(ignore);
+const gone = () => {
+  throw new Error("Unavailable files");
+};
 const sleep = (limit) =>
   new Promise((resolve) => {
     setTimeout(resolve, limit);
@@ -42,19 +48,20 @@ export async function mountFiles({ container, signal, record }) {
     Promise.all(
       Object.keys(directories).map(async (name) => {
         const { exitCode } = await openMount(container, name, signal);
-        return { name, exited: exitCode.catch(ignore) };
+        // A lost exec says nothing about the mount itself.
+        return { name, exited: exitCode.catch(ignore), died: exitCode.catch(never) };
       }),
     );
   let mounts = await mount();
 
-  // How often the mounts were replaced.
-  let renewals = 0;
+  // Changes with every kill of the mounts.
+  let kills = 0;
   async function read() {
-    const before = renewals;
+    const before = kills;
     const guest = await openReport(container, signal);
     const [code, text] = await Promise.all([guest.exitCode, new Response(guest.stdout).text()]);
-    // A report from before a kill lacks files that are still there.
-    if (code !== 0 || renewals !== before) throw new Error("Unavailable files");
+    // A report during a kill lacks files that are still there.
+    if (code !== 0 || kills !== before) throw new Error("Unavailable files");
     await record(
       text
         .split("\n")
@@ -84,7 +91,17 @@ export async function mountFiles({ container, signal, record }) {
     const guest = await openUnmount(container, name, signal, options);
     if ((await guest.exitCode) !== 0) throw new Error("Unavailable files");
   }
-  const kill = async () => (await openMountKill(container, signal)).exitCode;
+  // A report skips every file that it cannot open any more, so none may count
+  // that ran at the same time.
+  async function kill() {
+    kills += 1;
+    try {
+      const { exitCode } = await openMountKill(container, signal);
+      await exitCode;
+    } finally {
+      kills += 1;
+    }
+  }
 
   // Detaching one that is gone already fails too, but no copy would contain it.
   async function detach({ name }) {
@@ -93,31 +110,28 @@ export async function mountFiles({ container, signal, record }) {
       if ((await exitCode) !== 1) throw error;
     });
   }
-  // Whether the mount lives and answers in time. If the look itself does not
+  // Fails unless the mount lives and answers in time. If the look itself does not
   // start, that says nothing about the mount.
-  async function answers({ name, exited }) {
+  async function answer({ name, died }, stopped) {
     const seen = openLook(container, name, signal)
       .then(({ exitCode }) => exitCode)
       .then(ignore, ignore);
-    const ended = exited.then(() => {
-      throw new Error("Unavailable files");
-    });
-    await within(lookLimit, Promise.race([seen, ended]));
+    const hurried = stopped.then(() => sleep(hurriedLimit)).then(gone);
+    await within(lookLimit, Promise.race([seen, died.then(gone), hurried]));
   }
   // Every call that waits for the old mounts fails at once, so the script can go
   // on. What they had not stored is lost. Both reach the storage in the same way,
   // and the one for out/ answers a look from what it knows.
   async function renew() {
-    renewals += 1;
     await within(unmountLimit, kill());
     await Promise.all(mounts.map((each) => within(unmountLimit, detach(each))));
     mounts = await within(mountLimit, mount());
   }
   let renewing = null;
-  async function watch(until) {
-    await sleep(lookInterval);
+  async function watch(until, stopped, next = stopped) {
+    const early = await Promise.race([sleep(lookInterval), next.then(() => true)]);
     if (until.aborted) return;
-    await Promise.all(mounts.map(answers)).catch(async () => {
+    await Promise.all(mounts.map((each) => answer(each, stopped))).catch(async () => {
       if (until.aborted) return;
       renewing ??= renew()
         .catch(ignore)
@@ -126,7 +140,7 @@ export async function mountFiles({ container, signal, record }) {
         });
       await renewing;
     });
-    await watch(until);
+    await watch(until, stopped, early ? never() : next);
   }
 
   await report(mountLimit);
@@ -134,9 +148,13 @@ export async function mountFiles({ container, signal, record }) {
     // Resolves as work does. Without this, a mount that lost its storage would
     // block Chrome and every later script for good. A slow upload does not count:
     // the mount still answers other names meanwhile.
-    async during(work) {
+    async during(work, stop) {
       const done = new AbortController();
-      watch(done.signal).catch(ignore);
+      const stopped = new Promise((resolve) => {
+        if (stop.aborted) resolve();
+        stop.addEventListener("abort", resolve, { once: true });
+      });
+      watch(done.signal, stopped).catch(ignore);
       try {
         return await work;
       } finally {

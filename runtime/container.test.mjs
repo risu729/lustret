@@ -70,6 +70,16 @@ function filesystem({ report = () => "", unmount = () => 0, look = () => 1, moun
       // Not even an abort ends a process that waits for the storage.
       if (text === unanswered)
         return { exitCode: new Promise(() => {}), stdout: new ReadableStream() };
+      if (text instanceof Promise)
+        return {
+          exitCode: text.then(() => 0),
+          stdout: new ReadableStream({
+            async start(output) {
+              output.enqueue(new TextEncoder().encode(await text));
+              output.close();
+            },
+          }),
+        };
       return quick(text === null ? 1 : 0, text ?? "");
     },
   };
@@ -274,6 +284,45 @@ for (const [what, look, expected] of [
     await wait(t, 60);
     assert.deepEqual(files.steps, []);
   });
+
+test("a script that has to stop does not wait long for a silent mount", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { files, lease, outputs, start } = setup({ look: () => new Promise(() => {}) });
+  const browser = await start();
+  const stop = new AbortController();
+  const script = assert.rejects(browser.run({ script: "1", tab: 1 }, stop.signal));
+  await wait(t, 5);
+  files.steps.length = 0;
+  stop.abort();
+  await wait(t, 5);
+  assert.deepEqual(files.steps, ["look in", "look out"]);
+  await wait(t, 10);
+  assert.equal(files.steps.at(-1), "mount out");
+  lease.abort();
+  outputs.at(-1).close();
+  await script;
+});
+
+test("a report that ran during a kill does not count", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let text = "";
+  const { files, start } = setup({
+    report: () => text,
+    unmount: (argv) => (argv.includes("--lazy") ? 0 : 32),
+  });
+  const browser = await start();
+  const cut = Promise.withResolvers();
+  text = cut.promise;
+  const late = browser.report();
+  await wait(t, 20);
+  await late;
+  closing(browser);
+  await wait(t, 5);
+  assert(files.steps.includes("kill"));
+  cut.resolve('{"name":"a","bytes":1}\n');
+  await wait(t, 5);
+  assert.deepEqual(files.recorded, [[]]);
+});
 
 test("a mount that does not come back is tried again, and the profile is saved", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
