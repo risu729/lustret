@@ -10,35 +10,28 @@
     <script type="module" src="/task/page.js"></script>
   </head>
   <body>
-    <main id="about">
-      <h1>AI のブラウザを操作する</h1>
-      <p id="status" role="status">接続しています。</p>
-      <section id="asked" hidden>
-        <h2>AI からの依頼</h2>
-        <blockquote id="message"></blockquote>
-        <p>
-          依頼の文は AI
-          が書いたものです。操作を始めたら、アドレスバーでサイトが正しいか確かめてください。
-        </p>
-        <p>ブラウザのタブをすべて閉じると、タスクも終わり、この操作でしたログインは残りません。</p>
-      </section>
-      <button id="start" class="main" hidden>操作を始める</button>
-    </main>
-    <div id="acting" hidden>
-      <header>
-        <span id="connecting" hidden>接続し直しています。</span>
-        <button id="finish" class="main">操作を終える</button>
-      </header>
-      <p id="lost" hidden>
-        ブラウザを起動し直したので、AI が見ていたページは閉じています。
-        <button id="open"></button>
-      </p>
-      <iframe
-        id="desk"
-        title="AI のブラウザの画面"
-        allow="clipboard-read; clipboard-write; fullscreen"
-      ></iframe>
-    </div>
+    <header>
+      <span id="status" role="status">接続しています。</span>
+      <button id="start" class="main" hidden></button>
+      <button id="finish" class="main" hidden>操作を終える</button>
+    </header>
+    <section id="asked" hidden>
+      <blockquote id="message"></blockquote>
+      <small>
+        AI が書いた依頼です。操作するときは、アドレスバーでサイトが正しいか確かめてください。
+        タブをすべて閉じると、タスクも終わり、この操作でしたログインは残りません。
+      </small>
+    </section>
+    <p id="lost" hidden>
+      ブラウザを起動し直したので、AI が見ていたページは閉じています。
+      <button id="open"></button>
+    </p>
+    <iframe
+      id="desk"
+      title="AI のブラウザの画面"
+      allow="clipboard-read; clipboard-write; fullscreen"
+      hidden
+    ></iframe>
     <dialog id="ending">
       <h2>操作を終える</h2>
       <p id="typed" hidden>

@@ -428,44 +428,47 @@ await handoff("Type something");`;
     return webSocket;
   };
   const page = await connect("/live");
-  const active = heard(page, (text) => JSON.parse(text).state === "active");
-  page.send(JSON.stringify({ start: true }));
-  await active;
-
+  const state = (fits) => heard(page, (text) => fits(JSON.parse(text)));
   // The files in the image are the recorded ones.
   const { files } = JSON.parse(
     await readFile(new URL("../mcp/desk.json", import.meta.url), "utf8"),
   );
-  const served = await Promise.all(Object.keys(files).map((file) => visit(`${path}/desk${file}`)));
+  const served = await Promise.all(Object.keys(files).map((file) => visit(`${path}/look${file}`)));
   assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
 
-  const screen = await connect("/desk/api/websockets");
-  const pictures = heard(screen, (data) => data instanceof ArrayBuffer);
-  screen.send("START_VIDEO");
-  const picture = await pictures;
-  assert(picture.byteLength > 1000);
-  const typed = heard(page, (text) => JSON.parse(text).typed === true);
+  const picture = async (kind) => {
+    const socket = await connect(`/${kind}/api/websockets`);
+    const pictures = heard(socket, (data) => data instanceof ArrayBuffer);
+    socket.send("START_VIDEO");
+    assert((await pictures).byteLength > 1000);
+    return socket;
+  };
+  // Somebody who only looks types nothing.
+  const looking = await picture("look");
+  for (const input of ["m,900,600,1,0", "m,900,600,0,0", "kd,120", "ku,120"]) looking.send(input);
+
+  const ready = state(({ hands }) => hands?.ready);
+  page.send(JSON.stringify({ start: true }));
+  await ready;
+  const screen = await picture("act");
+  const typed = state(({ hands }) => hands?.typed);
   for (const input of ["m,900,600,1,0", "m,900,600,0,0", "kd,104", "ku,104", "kd,105", "ku,105"])
     screen.send(input);
   await typed;
-  const left = heard(page, (text) => JSON.parse(text).state === "over");
+  const left = state(({ note, working }) => note === "returned" && !working);
   // Nothing tells when Chrome has the last key.
   await sleep(1000);
   page.send(JSON.stringify({ return: true }));
   await left;
-  let state;
-  do {
-    // oxlint-disable-next-line no-await-in-loop -- Ask again until it is there.
-    state = await use("status", { task });
-  } while (!state.next);
+  const after = await use("status", { task });
   const { result } = await use("execute", {
     task,
-    operation: state.next,
-    tab: state.tabs.at(-1).tab,
+    operation: after.next,
+    tab: after.tabs.at(-1).tab,
     script: `return page.evaluate(() => document.querySelector("textarea").value);`,
   });
   assert.equal(result.text, "hi");
-  assert.equal((await visit(`${path}/desk/`)).status, 404);
+  assert.equal((await visit(`${path}/act/`)).status, 404);
   await use("close_session", { task });
 });
 

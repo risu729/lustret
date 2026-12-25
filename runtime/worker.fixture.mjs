@@ -1,4 +1,5 @@
 // The private Worker with a synthetic guest, and a caller for its binding.
+import { keepScreen } from "./screen.mjs";
 import * as worker from "./worker.mjs";
 
 export { Runtime } from "./worker.mjs";
@@ -19,29 +20,34 @@ export class Task extends worker.Task {
   }
   guest() {
     return {
-      async start({ launch, lease, begin }) {
+      async start({ launch, lease, begin, changed }) {
         await begin();
         const ended = Promise.withResolvers();
         lease.addEventListener("abort", ended.resolve, { once: true });
-        return {
-          ended: ended.promise,
-          hold() {},
-          async report() {},
-          quiet: async () => [{ id: 1, title: "Synthetic" }],
-          // Its screen names each request and repeats what the page sends.
-          desk: async () => ({
-            async ask(path, headers) {
+        // Its screen names each request and repeats what the page sends.
+        const screen = keepScreen({
+          changed,
+          open: async () => ({
+            async ask(path, headers, act) {
               if (!headers) return new Response(`Screen ${path}`);
               if (path !== "/socket") return new Response(null, { status: 400 });
               const { 0: client, 1: server } = new WebSocketPair();
               server.accept();
-              server.addEventListener("message", ({ data }) => server.send(data));
+              server.addEventListener("message", ({ data }) => server.send(`${act} ${data}`));
               return new Response(null, { status: 101, webSocket: client });
             },
             async end() {},
             closing: new AbortController().signal,
             ended: new Promise(() => {}),
           }),
+        });
+        screen.ready();
+        return {
+          ended: ended.promise,
+          screen,
+          hold() {},
+          async report() {},
+          quiet: async () => [{ id: 1, title: "Synthetic" }],
           async run({ script }) {
             return {
               failed: false,

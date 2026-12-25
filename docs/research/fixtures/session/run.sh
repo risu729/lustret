@@ -22,7 +22,7 @@ GOTOOLCHAIN=local go -C "${root}/guest/supervisor" mod vendor -o "${modules}/ven
 node=$(node -p 'process.execPath')
 network=$(readlink /proc/self/ns/net)
 files=()
-for name in accounts browser-run browsers container desk guest mount move operations refusal script session site storage takeover temporary-task test-storage unnamed; do
+for name in accounts browser-run browsers container desk guest mount move operations refusal screen script session site storage takeover temporary-task test-storage unnamed; do
 	files+=(--ro-bind "${root}/runtime/${name}.mjs" "/trial/${name}.mjs")
 done
 timeout -k 8s 240s bwrap \

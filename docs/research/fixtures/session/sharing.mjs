@@ -88,6 +88,7 @@ async function start(snapshot) {
     lease: lease.signal,
     waitUntil: () => {},
     begin: async () => {},
+    changed: () => {},
   });
 }
 async function save(browser) {

@@ -92,6 +92,8 @@ export const container = {
       mounts.delete(argv.at(-1));
       return { exitCode: Promise.resolve(0) };
     }
+    // Nobody looks at the browser here.
+    if (argv.includes("desk")) return { exitCode: Promise.resolve(1) };
     const [role] = argv.slice(argv.indexOf("/opt/lustret/role") + 1);
     assert(argv.includes("/opt/lustret/role") && Object.hasOwn(programs, role));
     assert.equal(mounts.size, 2, "Every program needs the task's files");

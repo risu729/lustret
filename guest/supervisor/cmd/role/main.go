@@ -30,7 +30,7 @@ var (
 )
 
 // Selkies shows the whole screen of the supervisor's X server. Sites in Chrome
-// may reach its port, so it needs a password that only the runtime knows.
+// may reach its port, so it needs passwords that only the runtime knows.
 var desk = []string{
 	deskPath, "--public", "--port", "8082",
 	// The screen keeps the size that sites have seen.
@@ -50,7 +50,7 @@ func command(args []string) (program, id string) {
 	if len(args) == 1 && args[0] == "files" {
 		return filesPath, guest
 	}
-	if len(args) == 2 && args[0] == "desk" && password.MatchString(args[1]) {
+	if len(args) == 3 && args[0] == "desk" && password.MatchString(args[1]) && password.MatchString(args[2]) {
 		return deskPath, guest
 	}
 	if len(args) == 0 || args[0] != "pateat" || receipt.Size(args[1:]) == 0 {
@@ -109,8 +109,9 @@ func launch(args []string) {
 	case deskPath:
 		// The build checks that the supervisor's screen gets this number.
 		env = append(env, "DISPLAY=:0", "HOME=/tmp", "XDG_RUNTIME_DIR=/tmp",
-			"SELKIES_BASIC_AUTH_USER=lustret", "SELKIES_BASIC_AUTH_PASSWORD="+args[1])
-		_ = syscall.Exec(deskPath, desk, env) //nolint:gosec // G204: a fixed program with fixed arguments. command validates the password.
+			"SELKIES_BASIC_AUTH_USER=lustret", "SELKIES_BASIC_AUTH_PASSWORD="+args[1],
+			"SELKIES_BASIC_AUTH_VIEWONLY_PASSWORD="+args[2])
+		_ = syscall.Exec(deskPath, desk, env) //nolint:gosec // G204: a fixed program with fixed arguments. command validates the passwords.
 	case browse.Program:
 		// The relay belongs to the supervisor. This process only talks to it.
 		id := browse.Extension()

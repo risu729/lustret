@@ -196,7 +196,7 @@ async function serveFile(request, env) {
 }
 
 const takeoverPath =
-  /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(\/live|\/desk(\/.*))?$/u;
+  /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:\/(live|look|act)(\/.*)?)?$/u;
 
 // The page is the same for every task. Its script asks for the task.
 function pageFiles(host, { html, script, style }) {
@@ -222,10 +222,12 @@ function pageFiles(host, { html, script, style }) {
 // the runtime. The caller has checked the login, which ends at until.
 async function serveTakeover(request, env, page, until) {
   const { pathname, origin } = new URL(request.url);
-  const [, task, rest, path] = takeoverPath.exec(pathname) ?? [];
+  const [, task, kind, path] = takeoverPath.exec(pathname) ?? [];
   if (request.method !== "GET") return respond(405, null, "GET");
-  const live = rest === "/live" || path === socket;
-  const place = `/task/${task}${path ? `/desk${path}` : ""}`;
+  // Selkies' page is there twice, to look and to act.
+  if (kind && (kind === "live") === Boolean(path)) return respond(404);
+  const live = kind === "live" || path === socket;
+  const place = `/task/${task}${path ? `/${kind}${path}` : ""}`;
   const runtime = (headers) =>
     env.RUNTIME.fetch(`https://runtime.internal${place}?until=${until}`, { headers });
   if (path && !live) {

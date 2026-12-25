@@ -1,20 +1,17 @@
-// The page where the owner acts in the browser of a task. Everything that comes
-// from the agent or a site is shown as text only. What the owner types goes to
-// that browser and is kept nowhere.
+// The page where the owner looks at the browser of a task and can act in it.
+// Everything that comes from the agent or a site is shown as text only. What the
+// owner types goes to that browser and is kept nowhere.
 const at = (id) => document.getElementById(id);
 const show = (id, on) => {
   at(id).hidden = !on;
 };
 
-const reasons = {
+const notes = {
   returned: "AI に戻しました。AI とのチャットに戻り、続けるように伝えてください。",
+  late: "しばらく操作がなかったので、操作を終えました。",
+  failed: "画面を表示できないので、操作を終えました。もう一度試せます。",
   ended: "タスクを終えました。このページは閉じてかまいません。",
-  closed: "AI がこのタスクを終えました。",
-  late: "しばらく操作がなかったので終えました。",
   lost: "画面を表示できなくなったので、タスクを終えました。",
-  failed:
-    "画面を表示できないので、操作を終えました。もう一度試すには、このページを読み込み直してください。",
-  unneeded: "いま、このタスクに頼まれている操作はありません。",
   no_task: "このタスクは終わっているか、見つかりません。",
 };
 const refusals = {
@@ -22,118 +19,109 @@ const refusals = {
   profile_in_use: "別のタスクが同じプロファイルを使っています。",
   too_many_browsers: "ほかのタスクがブラウザをすべて使っています。あとでもう一度押してください。",
 };
-const closings = {
-  replaced: "別の画面で操作を続けています。",
-  idle: "しばらく使われなかったので接続を切りました。",
-};
+
+function noted({ reason, refused, freeAt }) {
+  if (!refused) return notes[reason] ?? "";
+  const free = freeAt ? ` ${new Date(freeAt).toLocaleTimeString("ja")} ごろに空く見込みです。` : "";
+  return (refusals[refused] ?? "ブラウザを始められませんでした。") + free;
+}
+
+// What the page says and offers in one state of the runtime.
+function describe({ over, browser, working, request, startable, control, hands, note }) {
+  const noteText = note ? noted(typeof note === "string" ? { reason: note } : note) : "";
+  if (over) return { status: noteText || notes[over] };
+  if (control === "you")
+    return { status: hands.ready ? "あなたが操作しています。" : "操作の準備をしています。" };
+  if (control === "other")
+    return { status: "別の画面で操作しています。", start: "この画面で操作する" };
+  if (control === "away") return { status: "あなたの操作が途中です。", start: "操作を続ける" };
+  const start = startable ? "操作を始める" : null;
+  const say = (text) => ({ status: [noteText, text].filter(Boolean).join(" "), start });
+  if (browser === "saving") return say("ブラウザを保存しています。");
+  if (working) return say("AI が操作しています。その間は見るだけです。");
+  if (request)
+    return say(
+      browser === "stopped"
+        ? "AI が、あなたの操作を待っています。ブラウザは止まっています。始めるとログインは戻りますが、開いていたページは閉じています。"
+        : "AI が、あなたの操作を待っています。",
+    );
+  if (browser === "stopped")
+    return say("ブラウザは止まっています。AI が使い始めると、ここに映ります。");
+  return say("AI は操作していません。");
+}
 
 let socket = null;
-// Whether this page has been the one that acts. It then goes on by itself after
-// a lost connection.
+// Whether this page is the one that acts. It then goes on by itself after a lost
+// connection.
 let acting = false;
-let over = false;
 let typed = false;
 // The screen in the frame. Another one needs a new connection of the frame.
 let shown = null;
 // Connections that failed since the last one that worked.
 let failures = 0;
+let over = false;
 
 const send = (message) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 };
-function tell(text, start = null) {
-  at("status").textContent = text;
+
+function frame(kind, key) {
+  if (key === shown) return;
+  shown = key;
+  if (key === null) at("desk").removeAttribute("src");
+  else at("desk").src = `${location.pathname}/${kind}/`;
+  show("desk", key !== null);
+}
+
+function render(state) {
+  const { status, start = null } = describe(state);
+  const { screen = null, request, control, hands } = state;
+  const ready = control === "you" && hands.ready;
+  at("status").textContent = status;
   show("start", start !== null);
-  if (start !== null) at("start").textContent = start;
-}
-function pause() {
-  at("acting").inert = true;
-  at("ending").close();
-}
-function hide(text, start) {
-  at("desk").removeAttribute("src");
-  pause();
-  show("acting", false);
-  show("about", true);
-  tell(text, start);
-}
-function leave(text, start) {
-  acting = false;
-  hide(text, start);
-}
-
-function offered({ message, running, refused, freeAt }) {
-  failures = 0;
-  at("message").textContent = message;
-  show("asked", message !== "");
-  if (refused) {
-    const free = freeAt
-      ? ` ${new Date(freeAt).toLocaleTimeString("ja")} ごろに空く見込みです。`
-      : "";
-    const why = refusals[refused] ?? "ブラウザを始められませんでした。";
-    return leave(why + free, "もう一度試す");
-  }
-  leave(
-    running
-      ? "AI が、あなたの操作を待っています。"
-      : "AI が、あなたの操作を待っています。ブラウザは止まっています。始めるとログインは戻りますが、開いていたページは閉じています。",
-    "操作を始める",
-  );
-}
-function begin({ address, typed: before, screen }) {
-  failures = 0;
-  typed ||= before;
-  show("lost", address !== null);
-  at("open").textContent = `${address} を開く`;
-  acting = true;
-  at("acting").inert = false;
-  // Selkies' own connection survives a lost one of this page.
-  if (screen !== shown || !at("desk").hasAttribute("src"))
-    at("desk").src = `${location.pathname}/desk/`;
-  shown = screen;
-  show("connecting", false);
-  show("about", false);
-  show("acting", true);
-}
-function change(message) {
-  switch (message.state) {
-    case "offered":
-      return offered(message);
-    case "starting":
-      return hide("ブラウザを準備しています。");
-    case "held":
-      if (acting) return send({ start: true });
-      return tell("このタスクは、あなたが操作している途中です。", "操作を続ける");
-    case "active":
-      return begin(message);
-    case "over":
-      over = true;
-      show("asked", false);
-      leave(reasons[message.reason] ?? reasons.no_task);
-  }
-}
-
-function hear({ data }) {
-  const message = JSON.parse(data);
-  if (message.state) change(message);
-  // The runtime sees what goes to Selkies.
-  if (message.typed) typed = true;
+  at("start").textContent = start ?? "";
+  show("asked", Boolean(request?.message));
+  at("message").textContent = request?.message ?? "";
+  show("finish", ready);
+  show("lost", ready && hands.lost !== null);
+  at("open").textContent = `${hands?.lost} を開く`;
+  if (!ready) at("ending").close();
+  typed = ready && hands.typed;
+  const kind = ready ? "act" : "look";
+  frame(kind, screen === null ? null : [kind, screen, ready && hands.hand].join(" "));
 }
 
 function connect() {
   const next = new WebSocket(`${location.origin.replace("http", "ws")}${location.pathname}/live`);
   socket = next;
-  next.addEventListener("message", hear);
+  let first = true;
+  next.addEventListener("message", ({ data }) => {
+    const state = JSON.parse(data);
+    failures = 0;
+    over = Boolean(state.over);
+    if (first && acting && !over && state.control !== "you") send({ start: true });
+    else acting = state.control === "you";
+    first = false;
+    at("desk").inert = false;
+    render(state);
+  });
   next.addEventListener("close", ({ reason }) => {
-    if (over || next !== socket) return;
-    if (closings[reason]) return leave(closings[reason], "接続し直す");
+    if (over) return;
     // The login has ended. The browser asks for a new one.
     if (reason === "login") return location.reload();
     failures += 1;
-    if (failures > 5) return leave("接続できません。", "接続し直す");
-    pause();
-    tell("接続し直しています。");
-    show("connecting", true);
+    if (reason === "idle" || failures > 5) {
+      at("status").textContent =
+        reason === "idle" ? "ブラウザが止まっているので、接続を切りました。" : "接続できません。";
+      at("start").textContent = "接続し直す";
+      show("start", true);
+      return;
+    }
+    // No input may go to a browser whose state this page does not know.
+    at("desk").inert = true;
+    at("ending").close();
+    show("start", false);
+    at("status").textContent = "接続し直しています。";
     setTimeout(connect, 500 * 2 ** failures);
   });
 }
@@ -141,13 +129,9 @@ function connect() {
 at("start").addEventListener("click", () => {
   // The login can have ended, too.
   if (socket.readyState !== WebSocket.OPEN) return location.reload();
-  acting = true;
   send({ start: true });
 });
-at("open").addEventListener("click", () => {
-  show("lost", false);
-  send({ open: true });
-});
+at("open").addEventListener("click", () => send({ open: true }));
 at("finish").addEventListener("click", () => {
   show("typed", typed);
   // Ending is the safe choice after the owner has typed something.

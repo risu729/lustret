@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import pinned from "../mcp/desk.json" with { type: "json" };
-import { inputOf, openDesk } from "./desk.mjs";
+import { inputOf, openDesk, watches } from "./desk.mjs";
 
 test("the recorded page belongs to the pinned Selkies", () => {
   const lock = readFileSync(new URL("../guest/selkies.lock", import.meta.url), "utf8");
@@ -28,6 +28,13 @@ test("only what the owner does counts as input", () => {
     assert.deepEqual(inputOf(message), expected, String(message));
 });
 
+test("a page that only looks sends nothing but what the picture needs", () => {
+  for (const message of ["SETTINGS,{}", "START_VIDEO", "r,1920x1080", "_still"])
+    assert.equal(watches(message), true, message);
+  for (const message of ["kd,97", "m,1,2,1,0", "co,end,a", "cw,aGk=", "", new ArrayBuffer(8)])
+    assert.equal(watches(message), false, String(message));
+});
+
 // Selkies in a synthetic container. answers has the status of each request, null
 // for none. exec and exit say how its process starts and ends.
 function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(137) } = {}) {
@@ -36,8 +43,8 @@ function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(13
   const state = { asked, ended, lease: new AbortController() };
   state.container = {
     async exec(argv, { user, signal }) {
-      assert.deepEqual([argv.at(-2), user], ["desk", "0:0"]);
-      state.password = argv.at(-1);
+      assert.deepEqual([argv.at(-3), user], ["desk", "0:0"]);
+      state.passwords = argv.slice(-2);
       signal.addEventListener("abort", () => ended.resolve(exit()), { once: true });
       await exec();
       return { exitCode: ended.promise };
@@ -47,7 +54,8 @@ function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(13
       return {
         async fetch(url, { headers, signal }) {
           signal.throwIfAborted();
-          assert.equal(headers.Authorization, `Basic ${btoa(`lustret:${state.password}`)}`);
+          const [, password] = atob(headers.Authorization.slice("Basic ".length)).split(":");
+          state.acts = [true, false][state.passwords.indexOf(password)];
           asked.push(new URL(url).pathname);
           const status = answers.length > 1 ? answers.shift() : answers[0];
           if (status === 0) throw new Error("Refused");
@@ -71,16 +79,20 @@ const failed = async () => {
 test("the screen is ready once Selkies takes the password, and ends for good", async () => {
   const state = guest([0, 401, 200]);
   const desk = await state.open();
-  assert.match(state.password, /^[0-9a-f]{64}$/u);
+  for (const password of state.passwords) assert.match(password, /^[0-9a-f]{64}$/u);
   assert.deepEqual(state.asked, ["/", "/", "/"]);
   assert.equal((await desk.ask("/a.js", { Accept: "text/html" })).status, 200);
+  // Only a page that acts gets the password for that.
+  assert.equal(state.acts, false);
+  await desk.ask("/a.js", {}, true);
+  assert.equal(state.acts, true);
   assert.equal(desk.closing.aborted, false);
   await desk.end();
   assert.equal(desk.closing.aborted, true);
   await assert.rejects(desk.ask("/"));
   const other = guest([200]);
   await other.open();
-  assert.notEqual(other.password, state.password);
+  assert.equal(new Set([...other.passwords, ...state.passwords]).size, 4);
 });
 
 test("a Selkies that does not start leaves no screen", async () => {

@@ -24,10 +24,12 @@ const named = (argv) => /^\/files\/(in|out)$/u.exec(argv.at(-1))[1];
 // ones. A mount ends once it is unmounted.
 function filesystem({ report = () => "", unmount = () => 0, look = () => 1, mount = () => true }) {
   const steps = [];
+  const screens = [];
   const recorded = [];
   const mounted = {};
   return {
     steps,
+    screens,
     recorded,
     record: async (files) => recorded.push(files),
     exec(argv) {
@@ -113,6 +115,16 @@ function setup({
       signal.throwIfAborted();
       const process = files.exec(argv);
       if (process) return process;
+      if (argv.includes("desk")) {
+        files.screens.push("open");
+        const { promise, resolve } = Promise.withResolvers();
+        const end = () => {
+          files.screens.push("end");
+          resolve(137);
+        };
+        signal.addEventListener("abort", end, { once: true });
+        return { exitCode: promise };
+      }
       calls.push(["exec", argv.at(-1)]);
       signals.push(signal);
       const output = new ReadableStream({
@@ -124,6 +136,7 @@ function setup({
       });
       return { exitCode: new Promise(() => {}), stdout: output, stdin: new WritableStream() };
     },
+    getTcpPort: () => ({ fetch: async () => new Response("") }),
     async snapshotContainer() {
       calls.push(["snapshot"]);
       return { id: "copy", size: 1 };
@@ -155,7 +168,8 @@ function setup({
     outputs,
     signals,
     names: () => calls.map(([name, detail]) => (name === "exec" ? detail : name)),
-    start: (launch = fresh) => guest.start({ launch, lease: lease.signal, waitUntil() {}, begin }),
+    start: (launch = fresh) =>
+      guest.start({ launch, lease: lease.signal, waitUntil() {}, begin, changed() {} }),
     crash(error) {
       container.running = false;
       exited.reject(error);
@@ -200,14 +214,16 @@ const closing = (browser) => {
   browser.close().catch(() => {});
 };
 
-test("the mount is gone before Chrome is asked to close", async () => {
+test("the mount and the screen are gone before Chrome is asked to close", async () => {
   const { files, lease, start } = setup();
   const browser = await start();
+  assert.equal(await browser.screen.ready(), true);
   files.steps.length = 0;
   closing(browser);
   await turn();
   await turn();
   assert.deepEqual(files.steps, ["report", "unmount in", "unmount out"]);
+  assert.deepEqual(files.screens, ["open", "end"]);
   lease.abort();
 });
 

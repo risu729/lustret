@@ -54,10 +54,11 @@ export function openBrowse(container, signal) {
   });
 }
 
-// The screen of the browser for its owner, on the port of desk.mjs.
-export function openScreen(container, password, signal) {
+// The screen of the browser for its owner, on the port of desk.mjs. look is the
+// password of a page that cannot act.
+export function openScreen(container, { act, look }, signal) {
   signal.throwIfAborted();
-  return container.exec([...guest, "desk", password], {
+  return container.exec([...guest, "desk", act, look], {
     user: "0:0",
     cwd: "/",
     signal,
