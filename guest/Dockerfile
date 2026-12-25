@@ -47,7 +47,7 @@ ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off
 RUN --network=none mkdir -p cmd/files cmd/pateat cmd/role cmd/view internal/browse internal/receipt internal/share internal/view
 COPY --chmod=0444 supervisor/go.mod supervisor/go.sum ./
 RUN GOPROXY=https://proxy.golang.org go mod download
-COPY --chmod=0444 supervisor/field.go supervisor/field.js supervisor/field_test.go supervisor/main.go supervisor/main_test.go supervisor/network.go supervisor/network_test.go supervisor/relay.go supervisor/relay_test.go supervisor/reset.go supervisor/reset.js supervisor/reset_test.go supervisor/view.go supervisor/view_test.go chrome.lock ./
+COPY --chmod=0444 supervisor/display.go supervisor/display_test.go supervisor/field.go supervisor/field.js supervisor/field_test.go supervisor/main.go supervisor/main_test.go supervisor/network.go supervisor/network_test.go supervisor/relay.go supervisor/relay_test.go supervisor/reset.go supervisor/reset.js supervisor/reset_test.go supervisor/view.go supervisor/view_test.go chrome.lock ./
 COPY --chmod=0444 supervisor/cmd/files/main.go supervisor/cmd/files/main_test.go ./cmd/files/
 COPY --chmod=0444 supervisor/cmd/pateat/main.go supervisor/cmd/pateat/main_test.go ./cmd/pateat/
 COPY --chmod=0444 supervisor/cmd/role/main.go supervisor/cmd/role/main_test.go ./cmd/role/

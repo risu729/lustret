@@ -1,8 +1,8 @@
 # Browser image
 
 The [Dockerfile](Dockerfile) builds the Linux x64 browser component. It includes
-Google Chrome Stable, CJK fonts, the native browse CLI and relay, the matching
-local Chrome extension and the TigrisFS binary. The
+Google Chrome Stable, Xvfb, CJK fonts, the native browse CLI and relay, the
+matching local Chrome extension and the TigrisFS binary. The
 [process supervisor](supervisor/main.go) can start and close one browser with
 its relay. The image has no automatic session entrypoint. Managed sign-in and
 deployment still require integration. The managed CRX is supplied at launch.
@@ -80,6 +80,18 @@ rejects a symlink, an unexpected owner, group or other permissions, Chrome locks
 and a debugging port file. It never removes such files. The controller must
 ensure exclusive ownership before launch.
 
+The supervisor first starts Xvfb with one [screen](supervisor/display.go) of
+1920 by 1080 and then Chrome with a window of that size. A headless Chrome calls
+itself HeadlessChrome to every site. Pages see the time zone Asia/Tokyo and the
+languages `en-US,en,ja-JP,ja`. Nobody sees this window or answers in it. A flag
+denies permission prompts, as a headless Chrome does. The
+[policies](policies.json) switch off file dialogs, printing and the translation.
+Without them `print()` and a click on a file field never return. A request for a
+passkey or for sharing the screen still waits, in a headless Chrome too, until
+the tab goes elsewhere. The supervisor stops Xvfb before it confirms a close.
+Chrome with a window ends when its last tab closes, so the first, blank tab
+stays open.
+
 1. Expect `started` on a line after Chrome reports its pinned version and the
    [relay](supervisor/relay.go) has paired the packaged extension. Each run gets
    a new relay token in `/tmp/lustret-browse`. The supervisor refuses to start
@@ -146,7 +158,7 @@ Run from the repository root on Linux amd64 with the repository tools
 and Docker BuildKit. The unit tests use local fixtures. The image build
 needs network access to the release sources. For the isolated image test
 use a normal user with Python 3.11 or later, bubblewrap, unprivileged
-user namespaces and the shared libraries needed by Chrome on the host.
+user namespaces, and Xvfb and the shared libraries needed by Chrome on the host.
 
 ```sh
 go -C guest/supervisor test ./...
