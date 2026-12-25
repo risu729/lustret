@@ -134,16 +134,17 @@ test("a reset of the shared object strands no profile", { timeout: 60_000 }, asy
   assert.equal(busy, false);
 });
 
-// A page of the owner, as the public Worker connects it.
-async function visit(server, task, until) {
+// A page of the owner, or its connection to Selkies, as the public Worker
+// connects it.
+async function visit(server, task, until, path = "") {
   const { webSocket } = await server.dispatchFetch(
-    `http://local/OWNER/task/${task}?until=${until}`,
+    `http://local/OWNER/task/${task}${path}?until=${until}`,
     { headers: { Upgrade: "websocket" } },
   );
   const got = [];
   const waiting = [];
   webSocket.addEventListener("message", ({ data }) => {
-    got.push(JSON.parse(data));
+    got.push(path ? data : JSON.parse(data));
     waiting.shift()?.();
   });
   const closed = new Promise((resolve) => {
@@ -157,7 +158,11 @@ async function visit(server, task, until) {
       });
     return got.shift();
   }
-  return { next, closed, say: (message) => webSocket.send(JSON.stringify(message)) };
+  async function reach(state) {
+    if ((await next()).state !== state) await reach(state);
+  }
+  const type = (text) => webSocket.send(text);
+  return { next, reach, closed, type, say: (message) => type(JSON.stringify(message)) };
 }
 
 test("the owner acts in a task over one connection", { timeout: 60_000 }, async (t) => {
@@ -180,6 +185,7 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
     address: null,
     title: null,
     typed: false,
+    desk: true,
   });
   assert.deepEqual(await call(server, "execute", { task, operation: asked.next, script: "1" }), {
     refused: "owner_in_control",
@@ -206,6 +212,36 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
   const late = await visit(server, crypto.randomUUID(), Date.now() + 50);
   assert.deepEqual(await late.next(), { state: "over", reason: "no_task" });
   assert.equal(await late.closed, "login");
+});
+
+test("the owner sees the screen during a takeover only", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.after(() => server.dispose());
+  const { task, next } = await call(server, "open_session");
+  await call(server, "execute", { task, operation: next, script: "ask" });
+  const look = (path, headers = {}) =>
+    server.dispatchFetch(
+      `http://local/OWNER/task/${task}/desk${path}?until=${Date.now() + 60_000}`,
+      {
+        headers,
+      },
+    );
+  assert.equal((await look("/")).status, 404);
+  const page = await visit(server, task, Date.now() + 60_000);
+  page.say({ start: true });
+  await page.reach("active");
+  assert.equal(await (await look("/a.js")).text(), "Screen /a.js");
+  assert.equal((await look("/other", { Upgrade: "websocket" })).status, 400);
+
+  const screen = await visit(server, task, Date.now() + 60_000, "/desk/socket");
+  screen.type("kd,97");
+  assert.equal(await screen.next(), "kd,97");
+  assert.deepEqual(await page.next(), { typed: true });
+  const short = await visit(server, task, Date.now() + 300, "/desk/socket");
+  assert.equal(await short.closed, "");
+  page.say({ return: true });
+  await page.reach("over");
+  assert.equal((await look("/")).status, 404);
 });
 
 test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {

@@ -633,6 +633,8 @@ export function session({
         },
       };
     },
+    // What the owner's page asks of Selkies in the browser.
+    desk: async (path, options) => (await control()?.desk(path, options)) ?? null,
     // One question of managed Pateat in the current browser.
     answerPateat: (body) => (cleaned ? null : named.answer(body)),
     // Whether this task runs an operation in its browser, leaves it idle or is

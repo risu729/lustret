@@ -1,4 +1,5 @@
 import { startBrowser } from "./browser-run.mjs";
+import { openDesk } from "./desk.mjs";
 import { mountFiles } from "./mount.mjs";
 import { moveProfile, profileLoan } from "./move.mjs";
 import { openPage, openTabs, quietTabs, runScript } from "./script.mjs";
@@ -79,6 +80,7 @@ export function containerGuest({ container, image, instance, prepare, record, le
           if (!outcome.stopped) await files.report().catch(ignore);
           return outcome;
         },
+        desk: () => openDesk({ container, signal }),
         open: (url) => openPage({ container, lease: signal }, url),
         quiet: () => quietTabs({ container, lease: signal }),
         report: () => files.report().catch(ignore),

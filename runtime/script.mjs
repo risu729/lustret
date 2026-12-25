@@ -19,6 +19,7 @@ const replyId = /^\{"jsonrpc":"2\.0","id":(\d+),/u;
 const relayLost = /^execute failed: the browse relay at /u;
 // The task stops a script earlier. Without this browse stops it after a minute.
 const scriptLimit = 15 * 60 * 1000;
+const showLimit = 5000;
 const pollInterval = 250;
 const handoffInterval = 1000;
 
@@ -216,7 +217,13 @@ async function withClient({ container, lease }, action) {
 }
 
 export const openTabs = (guest) => withClient(guest, listTabs);
-export const openPage = (guest, url) => withClient(guest, (client) => openTab(client, { url }));
+export const openPage = (guest, url) =>
+  withClient(guest, async (client) => show(client, await openTab(client, { url })));
+// The owner sees the whole window, so put this tab in front.
+async function show(client, tab) {
+  const code = "await page.bringToFront()";
+  await client.call("execute", { tab, code, timeoutMs: showLimit }).result;
+}
 // Also end what earlier scripts left running.
 export const quietTabs = (guest) =>
   withClient(guest, async (client) => {
@@ -248,7 +255,9 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     if (result && !("asked" in result)) return { ...render(result), tabs: await listTabs(client) };
     await client.cancel(running.id);
     const tabs = await idleTabs(client);
-    return result ? askedOutcome(result.asked, tabs) : { stopped: true, tabs };
+    if (!result) return { stopped: true, tabs };
+    await show(client, result.asked.tab);
+    return askedOutcome(result.asked, tabs);
   });
 }
 

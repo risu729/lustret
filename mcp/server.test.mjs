@@ -292,9 +292,12 @@ test("Only the owner's page can open a connection to a task", async () => {
       },
     },
   };
-  const open = async (headers) =>
+  const open = async (headers, path = "live") =>
     serve(
-      request(await token(), new URL(`/task/${task}/live`, endpoint), { method: "GET", headers }),
+      request(await token(), new URL(`/task/${task}/${path}`, endpoint), {
+        method: "GET",
+        headers,
+      }),
       env,
       { page, resolveKeys: keys },
     );
@@ -305,9 +308,30 @@ test("Only the owner's page can open a connection to a task", async () => {
   assert.equal((await open({ upgrade, origin: "https://other.example.test" })).status, 403);
   assert.equal(seen.length, 0);
   assert.equal(await open({ upgrade, origin }), switched);
+  const screen = "desk/api/websockets";
+  assert.equal((await open({ upgrade }, screen)).status, 403);
+  assert.equal(await open({ upgrade, origin }, screen), switched);
+  const until = `?until=${(now + 600) * 1000}`;
   assert.deepEqual(seen, [
-    [`https://runtime.internal/task/${task}?until=${(now + 600) * 1000}`, { Upgrade: "websocket" }],
+    [`https://runtime.internal/task/${task}${until}`, { Upgrade: "websocket" }],
+    [`https://runtime.internal/task/${task}/${screen}${until}`, { Upgrade: "websocket" }],
   ]);
+});
+
+test("The screen's files come from the guest only as recorded", async () => {
+  const env = { ...conf, RUNTIME: { fetch: async () => new Response("alert(1)") } };
+  const get = async (path) =>
+    serve(
+      request(await token(), new URL(`/task/${task}/desk${path}`, endpoint), { method: "GET" }),
+      env,
+      {
+        page,
+        resolveKeys: keys,
+      },
+    );
+  assert.equal((await get("/")).status, 502);
+  assert.equal((await get("/other.js")).status, 404);
+  assert.equal((await get("/constructor")).status, 404);
 });
 
 test("A task that needs a person comes with the link to its page", async (t) => {

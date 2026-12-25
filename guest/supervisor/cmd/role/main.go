@@ -23,9 +23,24 @@ const (
 	pateatPath     = "/opt/lustret/pateat"
 	filesPath      = "/opt/lustret/files"
 	viewPath       = "/opt/lustret/view"
+	deskPath       = "/opt/lustret/selkies"
 )
 
-var statusValue = regexp.MustCompile("^[0-9 \t]*$")
+var (
+	statusValue = regexp.MustCompile("^[0-9 \t]*$")
+	password    = regexp.MustCompile("^[0-9a-f]{64}$")
+)
+
+// Selkies shows the whole screen of the supervisor's X server. Sites in Chrome
+// may reach its port, so it needs a password that only the runtime knows.
+var desk = []string{
+	deskPath, "--public", "--port", "8082",
+	// The screen keeps the size that sites have seen.
+	"--manual-width", "1920", "--manual-height", "1080", "--framerate", "10,8-30",
+	"--use-cpu", "true", "--audio-enabled", "false", "--microphone-enabled", "false",
+	"--webcam-enabled", "false", "--gamepad-enabled", "false", "--file-transfers", "none",
+	"--printing-enabled", "false", "--enable-sharing", "false",
+}
 
 func command(args []string) (program, id string) {
 	if len(args) == 1 && args[0] == "supervisor" {
@@ -39,6 +54,9 @@ func command(args []string) (program, id string) {
 	}
 	if len(args) == 2 && args[0] == "view" && view.Directory(args[1]) != "" {
 		return viewPath, guest
+	}
+	if len(args) == 2 && args[0] == "desk" && password.MatchString(args[1]) {
+		return deskPath, guest
 	}
 	if len(args) == 0 || args[0] != "pateat" || receipt.Size(args[1:]) == 0 {
 		return "", ""
@@ -95,6 +113,11 @@ func launch(args []string) {
 		_ = syscall.Exec(program, []string{program}, env) //nolint:gosec // G204: one of two fixed programs.
 	case viewPath:
 		_ = syscall.Exec(viewPath, []string{viewPath, args[1]}, env) //nolint:gosec // G204, G702: a fixed program. command validates the argument.
+	case deskPath:
+		// The build checks that the supervisor's screen gets this number.
+		env = append(env, "DISPLAY=:0", "HOME=/tmp", "XDG_RUNTIME_DIR=/tmp",
+			"SELKIES_BASIC_AUTH_USER=lustret", "SELKIES_BASIC_AUTH_PASSWORD="+args[1])
+		_ = syscall.Exec(deskPath, desk, env) //nolint:gosec // G204: a fixed program with fixed arguments. command validates the password.
 	case browse.Program:
 		// The relay belongs to the supervisor. This process only talks to it.
 		id := browse.Extension()

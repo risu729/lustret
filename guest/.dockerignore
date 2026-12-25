@@ -5,6 +5,8 @@
 !browse.mjs
 !pack.sh
 !browse.sh
+!selkies.lock
+!selkies.sh
 !prepare.mjs
 !install.sh
 !policies.json

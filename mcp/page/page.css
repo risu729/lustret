@@ -89,6 +89,16 @@ header {
   padding: 0.4rem;
 }
 
+#older {
+  display: contents;
+}
+
+#desk {
+  border: 0;
+  flex: 1;
+  min-height: 0;
+}
+
 #origin {
   flex: 1 1 100%;
   overflow-wrap: anywhere;

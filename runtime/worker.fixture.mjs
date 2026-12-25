@@ -33,6 +33,18 @@ export class Task extends worker.Task {
             const { readable, writable } = new TransformStream();
             return { stdin: writable, stdout: readable, async end() {} };
           },
+          // Its screen names each request and repeats what the page sends.
+          desk: async () => ({
+            async ask(path, headers) {
+              if (!headers) return new Response(`Screen ${path}`);
+              if (path !== "/socket") return new Response(null, { status: 400 });
+              const { 0: client, 1: server } = new WebSocketPair();
+              server.accept();
+              server.addEventListener("message", ({ data }) => server.send(data));
+              return new Response(null, { status: 101, webSocket: client });
+            },
+            async end() {},
+          }),
           async run({ script }) {
             return {
               failed: false,
@@ -57,11 +69,11 @@ export class Task extends worker.Task {
 
 export default {
   async fetch(request, env, { exports }) {
-    if (request.headers.has("upgrade")) {
+    if (request.method === "GET") {
       const { pathname, search } = new URL(request.url);
       const [, name, ...path] = pathname.split("/");
       return env[name].fetch(`https://runtime.internal/${path.join("/")}${search}`, {
-        headers: { Upgrade: "websocket" },
+        headers: request.headers.has("upgrade") ? { Upgrade: "websocket" } : {},
       });
     }
     const [binding, name, args] = await request.json();

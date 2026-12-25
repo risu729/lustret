@@ -2,6 +2,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
 import * as v from "valibot";
 import { authorize } from "./access.mjs";
+import { deskFile, socket } from "./desk.mjs";
 import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 
 // Answer before the Portal ends the request at 60 seconds. Status reports what
@@ -194,7 +195,8 @@ async function serveFile(request, env) {
   }
 }
 
-const takeoverPath = /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(\/live)?$/u;
+const takeoverPath =
+  /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(\/live|\/desk(\/.*))?$/u;
 
 // The page is the same for every task. Its script asks for the task.
 function pageFiles(host, { html, script, style }) {
@@ -204,6 +206,7 @@ function pageFiles(host, { html, script, style }) {
     "style-src 'self'",
     "img-src data:",
     `connect-src wss://${host}`,
+    "frame-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
@@ -219,15 +222,26 @@ function pageFiles(host, { html, script, style }) {
 // the runtime. The caller has checked the login, which ends at until.
 async function serveTakeover(request, env, page, until) {
   const { pathname, origin } = new URL(request.url);
-  const [, task, live] = takeoverPath.exec(pathname) ?? [];
+  const [, task, rest, path] = takeoverPath.exec(pathname) ?? [];
   if (request.method !== "GET") return respond(405, null, "GET");
+  const live = rest === "/live" || path === socket;
+  const place = `/task/${task}${path ? `/desk${path}` : ""}`;
+  const runtime = (headers) =>
+    env.RUNTIME.fetch(`https://runtime.internal${place}?until=${until}`, { headers });
+  if (path && !live) {
+    try {
+      const file = await deskFile(path, () => runtime({}), env.MCP_HOST);
+      return respond(file.status, file);
+    } catch {
+      return respond(500);
+    }
+  }
   if (live) {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return respond(426);
     // A browser sends the login with a WebSocket of any site.
     if (request.headers.get("origin") !== origin) return respond(403);
-    const url = `https://runtime.internal/task/${task}?until=${until}`;
     try {
-      return await env.RUNTIME.fetch(url, { headers: { Upgrade: "websocket" } });
+      return await runtime({ Upgrade: "websocket" });
     } catch {
       return respond(500);
     }
