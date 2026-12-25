@@ -24,9 +24,13 @@ const ignore = () => {};
 // goes on.
 export function takeover({ clock, expired, changed, finished, asked, address }) {
   let page = null;
-  // Ends the input of a page that another one has replaced.
-  let hand = new AbortController();
-  let hands = 1;
+  // What the page that acts has. Another page that takes over gets a new one, so
+  // nothing that is left of the first page can act.
+  let hand = null;
+  const grab = () => {
+    hand?.link.abort();
+    hand = { id: crypto.randomUUID(), link: new AbortController() };
+  };
   let open = null;
   let acted = false;
   // The page warns its owner before the agent can read that.
@@ -43,7 +47,7 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
   function finish(reason) {
     if (result) return;
     result = reason;
-    hand.abort();
+    hand?.link.abort();
     finished(page, reason);
     over.resolve();
     changed();
@@ -61,17 +65,18 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
     finish,
     over: () => result !== null,
     // What only the page that acts has to know.
-    state: () => ({ ready: ready(), typed, lost, hand: hands }),
+    state: () => ({ ready: ready(), typed, lost, hand: hand.id }),
     away: () => page === null,
     holds: (other) => other === page,
     attach(next) {
       if (next === page) return;
-      if (page) {
-        hand.abort();
-        hand = new AbortController();
-        hands += 1;
-      }
+      grab();
       page = next;
+      changed();
+    },
+    // The same page has connected again.
+    resume(next, id) {
+      if (result === null && hand.id === id) page = next;
       changed();
     },
     detach(other) {
@@ -91,9 +96,9 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
     },
     // One new connection of the page that acts to Selkies. heard returns whether
     // a message may pass.
-    join() {
-      if (!ready()) return null;
-      const { signal } = hand;
+    join(id) {
+      if (!ready() || hand.id !== id) return null;
+      const { signal } = hand.link;
       return {
         closing: signal,
         heard(message) {
@@ -144,11 +149,13 @@ export function takeover({ clock, expired, changed, finished, asked, address }) 
       const goesOn = result === "returned" || unused;
       // The agent must not go on while the owner's connection still works or
       // Selkies has what the owner copied.
-      await (goesOn ? browser.screen.renew() : browser.screen.stop());
-      // The site still asks for a person if nobody did anything.
-      if (goesOn)
+      if (goesOn) {
+        await browser.screen.renew();
+        // The site still asks for a person if nobody did anything.
         return { failed: false, personNeeded: asked && unused, tabs: await browser.quiet() };
+      }
       // The task ends. A browser that no longer answers must not cost the logins.
+      await browser.screen.stop().catch(ignore);
       return { stopped: true, tabs: [] };
     },
   };

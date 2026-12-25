@@ -40,6 +40,7 @@ export class Task extends worker.Task {
             closing: new AbortController().signal,
             ended: new Promise(() => {}),
           }),
+          waitUntil: (work) => this.ctx.waitUntil(work),
         });
         screen.ready();
         return {

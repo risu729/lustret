@@ -20,10 +20,10 @@ const prefixOf = (task) => `tasks/${task}/`;
 const instance = "standard-1";
 // The object that lends an old profile once. No task has such a name.
 const lending = "lend/";
-// The owner's page of one task, with Selkies' page to look or to act, and how long
-// it may stay open without a browser.
-const takeoverPath =
-  /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:\/(look|act)(\/.*))?$/u;
+// The connection of the owner's page of one task and Selkies' page there, with the
+// hand of a page that acts, and how long the first may stay open without a browser.
+const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
+const takeoverPath = new RegExp(`^/task/(${uuid})/(live|look|act)(?:/(${uuid}))?(/.*)?$`, "u");
 const lookLimit = 10 * 60_000;
 
 // One object lends the browsers and named profiles of the owner.
@@ -138,10 +138,10 @@ export class Task extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     const until = Number(url.searchParams.get("until"));
-    const [, , kind, path] = takeoverPath.exec(url.pathname);
-    if (path) {
+    const [, , kind, hand = null, path] = takeoverPath.exec(url.pathname);
+    if (kind !== "live") {
       const upgrade = request.headers.has("upgrade");
-      const answer = await this.#session.desk(path, { act: kind === "act", upgrade, until });
+      const answer = await this.#session.desk(path, { hand, upgrade, until });
       return answer ?? new Response(null, { status: 404 });
     }
     const { 0: client, 1: socket } = new WebSocketPair();
@@ -167,7 +167,7 @@ export class Task extends DurableObject {
       }
       left();
     };
-    page = this.#session.connect({
+    const connection = {
       close,
       send(text) {
         try {
@@ -176,7 +176,8 @@ export class Task extends DurableObject {
           close("lost");
         }
       },
-    });
+    };
+    page = this.#session.connect(connection, hand);
     // A timer cannot wait longer than about 24 days.
     expiry = setTimeout(close, Math.min(until - Date.now(), 2 ** 31 - 1), "login");
     look = setInterval(() => page.needed() || close("idle"), lookLimit);

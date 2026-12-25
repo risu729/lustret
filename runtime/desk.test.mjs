@@ -29,7 +29,7 @@ test("only what the owner does counts as input", () => {
 });
 
 test("a page that only looks sends nothing but what the picture needs", () => {
-  for (const message of ["SETTINGS,{}", "START_VIDEO", "r,1920x1080", "_still"])
+  for (const message of ["SETTINGS,{}", "START_VIDEO", "REQUEST_KEYFRAME", "_still"])
     assert.equal(watches(message), true, message);
   for (const message of ["kd,97", "m,1,2,1,0", "co,end,a", "cw,aGk=", "", new ArrayBuffer(8)])
     assert.equal(watches(message), false, String(message));

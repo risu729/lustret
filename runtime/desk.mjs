@@ -34,7 +34,7 @@ export function inputOf(message) {
 
 // All that a page has to send to see the screen. Selkies itself accepts no input
 // either from a page that only looks.
-const looking = new Set(["SETTINGS", "START_VIDEO", "STOP_VIDEO", "cr", "r", "_still"]);
+const looking = new Set(["SETTINGS", "START_VIDEO", "STOP_VIDEO", "REQUEST_KEYFRAME", "_still"]);
 export const watches = (message) =>
   typeof message === "string" && looking.has(/^\w*/u.exec(message)[0]);
 
@@ -127,8 +127,8 @@ export function joinDesk(upstream, { heard, until, closing }) {
     from.addEventListener("close", close);
     from.addEventListener("error", close);
   }
+  expiry = setTimeout(close, Math.min(until - Date.now(), 2 ** 31 - 1));
   closing.addEventListener("abort", close, { once: true });
   if (closing.aborted) close();
-  expiry = setTimeout(close, Math.min(until - Date.now(), 2 ** 31 - 1));
   return new Response(null, { status: 101, webSocket: client });
 }

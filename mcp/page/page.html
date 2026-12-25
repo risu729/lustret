@@ -19,19 +19,18 @@
       <blockquote id="message"></blockquote>
       <small>
         AI が書いた依頼です。操作するときは、アドレスバーでサイトが正しいか確かめてください。
-        タブをすべて閉じると、タスクも終わり、この操作でしたログインは残りません。
       </small>
     </section>
+    <p id="before" hidden>
+      <small>
+        操作中にタブをすべて閉じると、タスクも終わり、この操作でしたログインは残りません。
+      </small>
+    </p>
     <p id="lost" hidden>
       ブラウザを起動し直したので、AI が見ていたページは閉じています。
       <button id="open"></button>
     </p>
-    <iframe
-      id="desk"
-      title="AI のブラウザの画面"
-      allow="clipboard-read; clipboard-write; fullscreen"
-      hidden
-    ></iframe>
+    <iframe id="desk" title="AI のブラウザの画面" hidden></iframe>
     <dialog id="ending">
       <h2>操作を終える</h2>
       <p id="typed" hidden>

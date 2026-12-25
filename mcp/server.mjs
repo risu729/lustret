@@ -195,8 +195,8 @@ async function serveFile(request, env) {
   }
 }
 
-const takeoverPath =
-  /^\/task\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:\/(live|look|act)(\/.*)?)?$/u;
+const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
+const takeoverPath = new RegExp(`^/task/(${uuid})(?:/(live|look|act)(?:/(${uuid}))?(/.*)?)?$`, "u");
 
 // The page is the same for every task. Its script asks for the task.
 function pageFiles(host, { html, script, style }) {
@@ -222,14 +222,15 @@ function pageFiles(host, { html, script, style }) {
 // the runtime. The caller has checked the login, which ends at until.
 async function serveTakeover(request, env, page, until) {
   const { pathname, origin } = new URL(request.url);
-  const [, task, kind, path] = takeoverPath.exec(pathname) ?? [];
+  const [, task, kind, hand, path] = takeoverPath.exec(pathname) ?? [];
   if (request.method !== "GET") return respond(405, null, "GET");
-  // Selkies' page is there twice, to look and to act.
+  // Selkies' page is there twice, to look and to act. Only a page that acts, or
+  // comes back to that, has a hand.
   if (kind && (kind === "live") === Boolean(path)) return respond(404);
+  if ((kind === "look" && hand) || (kind === "act" && !hand)) return respond(404);
   const live = kind === "live" || path === socket;
-  const place = `/task/${task}${path ? `/${kind}${path}` : ""}`;
   const runtime = (headers) =>
-    env.RUNTIME.fetch(`https://runtime.internal${place}?until=${until}`, { headers });
+    env.RUNTIME.fetch(`https://runtime.internal${pathname}?until=${until}`, { headers });
   if (path && !live) {
     try {
       const file = await deskFile(path, () => runtime({}), env.MCP_HOST);

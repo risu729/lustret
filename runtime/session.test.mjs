@@ -91,7 +91,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
         },
       };
     }
-    const screen = keepScreen({ open: desk, changed });
+    const screen = keepScreen({ open: desk, changed, waitUntil: () => {} });
     screen.ready();
     return {
       ended: exit.promise,
@@ -1219,17 +1219,18 @@ const asking = () =>
     address: "https://a.example/",
     text: "Asked",
   });
+const act = (state, hand) =>
+  state.task.desk("/live", { hand, upgrade: true, until: Date.now() + 1000 });
 // A page of the owner. It keeps every state that it gets and why its connection
 // closed.
-function visit(state) {
+function visit(state, hand = null) {
   const screen = { got: [] };
-  const { hear, ...rest } = state.task.connect({
-    send: (text) => screen.got.push(JSON.parse(text)),
-  });
+  const connection = { send: (text) => screen.got.push(JSON.parse(text)) };
+  const { hear, ...rest } = state.task.connect(connection, hand);
   screen.now = () => screen.got.at(-1);
   // What Selkies' page sends, on a new connection.
   screen.type = async (...messages) => {
-    await state.task.desk("/live", { act: true, upgrade: true, until: Date.now() + 1000 });
+    await act(state, screen.now().hands?.hand ?? crypto.randomUUID());
     for (const data of messages)
       typing.dispatchEvent(Object.assign(new Event("message"), { data }));
   };
@@ -1281,7 +1282,7 @@ test("the owner looks at the browser while a script runs", async (t) => {
 
   // It only looks. The runtime passes on no input, and nothing starts.
   const look = () =>
-    state.task.desk("/live", { act: false, upgrade: true, until: Date.now() + 1000 });
+    state.task.desk("/live", { hand: null, upgrade: true, until: Date.now() + 1000 });
   await look();
   for (const data of ["SETTINGS,{}", "START_VIDEO", "kd,97", "m,1,2,1,0", "cw,aGk="])
     typing.dispatchEvent(Object.assign(new Event("message"), { data }));
@@ -1289,7 +1290,7 @@ test("the owner looks at the browser while a script runs", async (t) => {
     [false, "SETTINGS,{}"],
     [false, "START_VIDEO"],
   ]);
-  assert.equal(await state.task.desk("/live", { act: true, upgrade: true, until: 0 }), null);
+  assert.equal(await act(state, crypto.randomUUID()), null);
   screen.ask({ start: true });
   screen.ask({ end: true });
   await turn();
@@ -1310,7 +1311,8 @@ test("the owner starts between two scripts without a request", async (t) => {
   const screen = visit(state);
   assert.deepEqual([screen.now().request, screen.now().startable], [null, true]);
   const { hands } = await screen.start();
-  assert.deepEqual(hands, { ready: true, typed: false, lost: null, hand: 1 });
+  assert.deepEqual([hands.ready, hands.typed, hands.lost], [true, false, null]);
+  assert.equal(await act(state, crypto.randomUUID()), null);
   assert.equal(screen.now().request, null);
   assert.deepEqual(await state.execute(next), { refused: "owner_in_control" });
   // Nobody asked for a person, so nobody does after a page that was left alone.
@@ -1333,6 +1335,7 @@ test("the owner acts instead of the agent and gives the browser back", async (t)
   // The outcome of an earlier operation is still there.
   assert.equal((await state.execute(state.first)).operation.phase, "completed");
 
+  const { hand } = screen.now().hands;
   // Only the messages of the page that acts have a meaning.
   for (const wish of [{ url: "x" }, { text: "x" }, null, 1]) screen.ask(wish);
   await screen.type("_gz,1", "m,1,2,1,0", "kd,97");
@@ -1344,18 +1347,23 @@ test("the owner acts instead of the agent and gives the browser back", async (t)
 
   screen.ask({ return: true });
   typing.dispatchEvent(Object.assign(new Event("message"), { data: "kd,98" }));
-  assert.equal(await state.task.desk("/live", { act: true, upgrade: true, until: 0 }), null);
+  assert.equal(await act(state, hand), null);
   assert.equal(passed.length, 2);
   // The old screen has ended before the agent goes on, and the page sees a new one.
-  const after = await screen.heard((message) => message.screen === 2 && !message.working);
+  const after = await screen.heard((message) => message.screen === 2 && message.startable);
   assert.deepEqual(
     [after.note, after.control, after.request, after.startable],
     ["returned", null, null, true],
   );
+  // Nothing says "working" while the takeover ends, and nothing can start.
+  const ending = screen.got.filter(({ note }) => note === "returned");
+  assert(ending.every(({ working }) => !working) && !ending[0].startable);
   const status = await state.call("status");
   assert.deepEqual([status.operation.phase, status.operation.personNeeded], ["completed", false]);
   assert.notEqual(status.next, next);
   assert.equal((await state.execute(status.next)).operation.phase, "completed");
+  // The page no longer asks to go back to the agent.
+  assert.equal(screen.now().note, null);
   const names = state.names();
   assert(names.indexOf("quiet") < names.indexOf("end desk"));
   assert(names.indexOf("end desk") < names.lastIndexOf("quiet"));
@@ -1527,9 +1535,9 @@ test("a page cannot start while the browser is given back", async (t) => {
   const late = visit(state);
   late.ask({ start: true });
   await turn();
-  assert.deepEqual([late.now().working, late.now().control], [true, null]);
+  assert.deepEqual([late.now().startable, late.now().control], [false, null]);
   listing.resolve();
-  await late.reach((message) => !message.working);
+  await late.reach((message) => message.startable);
   assert.equal((await state.call("status")).operation.phase, "completed");
 });
 
@@ -1549,31 +1557,60 @@ test("the page knows whether the owner has typed something", async (t) => {
 const press = (from, data) =>
   from.dispatchEvent(Object.assign(new Event("message"), { data: `kd,${data}` }));
 
-test("a lost connection leaves the browser to the next one", async (t) => {
+test("a page that comes back goes on, unless another one acts", async (t) => {
   const { state, screen } = await takeOver(t);
+  const { hand } = screen.now().hands;
   await screen.type();
   const kept = typing;
   screen.left();
-  const again = visit(state);
-  assert.equal(again.now().control, "away");
-  // Only the page that acts can say anything.
-  again.ask({ end: true });
-  again.ask({ start: true });
-  await turn();
-  assert.deepEqual([again.now().control, again.now().hands.hand], ["you", 1]);
+  assert.equal(visit(state, crypto.randomUUID()).now().control, "away");
+  const again = visit(state, hand);
+  assert.deepEqual([again.now().control, again.now().hands.hand], ["you", hand]);
   // Its frame may have lived on.
   press(kept, 97);
   assert.equal(state.desk.passed.length, 1);
-  const third = visit(state);
-  third.ask({ start: true });
+
+  // Another page takes over while the first one is away.
+  again.left();
+  const other = visit(state);
+  assert.equal(other.now().control, "away");
+  // Only the page that acts can say anything.
+  other.ask({ end: true });
+  other.ask({ start: true });
   await turn();
-  assert.deepEqual(
-    [again.now().control, third.now().control, third.now().hands.hand],
-    ["other", "you", 2],
-  );
+  assert.equal(other.now().control, "you");
+  assert.notEqual(other.now().hands.hand, hand);
   press(kept, 98);
   assert.equal(state.desk.passed.length, 1);
-  assert.equal(state.screens, 1);
+  assert.equal(await act(state, hand), null);
+  const late = visit(state, hand);
+  assert.deepEqual([late.now().control, other.now().control], ["other", "you"]);
+
+  // And nothing starts by itself after the end.
+  other.ask({ return: true });
+  await other.heard((message) => message.startable);
+  assert.equal(visit(state, hand).now().control, null);
+  await turn();
+  assert.equal((await state.call("status")).operation.phase, "completed");
+});
+
+test("an end that Selkies does not confirm costs no logins", async (t) => {
+  const { state, screen } = await takeOver(t, { profile: "shop" });
+  state.faults.endDesk = () => Promise.reject(new Error("synthetic"));
+  screen.ask({ end: true });
+  await screen.heard((message) => message.over);
+  await turn();
+  assert(state.names().includes("snapshot"));
+});
+
+test("only the page of the last request can be lost", async (t) => {
+  const outcomes = [asking];
+  const state = setup(t, { run: () => (outcomes.shift() ?? outcome)() });
+  await state.execute(state.first);
+  await state.until(state.at + 12 * minute);
+  await state.execute((await state.call("status")).next);
+  const { hands } = await visit(state).start();
+  assert.equal(hands.lost, null);
 });
 
 for (const [what, acts, minutes, refused] of [

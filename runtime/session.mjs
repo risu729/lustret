@@ -364,6 +364,8 @@ export function session({
         };
       // No wait between admission and these lines.
       kept = null;
+      // What the pages say of an earlier takeover is out of date.
+      for (const shown of pages.values()) shown.note = null;
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
@@ -604,15 +606,17 @@ export function session({
       return { over: endedByOwner() ? "ended" : "no_task", note: pages.get(page).note };
     }
     const owner = control();
-    const working = Boolean(run?.operation) && !owner;
+    const operation = run?.operation;
+    // An operation of the owner that is over only waits for its end.
+    const working = Boolean(operation) && !operation.owner;
     const asks = owner ? owner.asked : !working && state.operation?.personNeeded === true;
     return {
       browser: browserState(),
-      // A script of the agent runs, or the runtime ends a takeover.
+      // A script of the agent runs.
       working,
       request: asks ? asked() : null,
       // The owner acts only between two scripts.
-      startable: !owner && !working && state.next !== null,
+      startable: !owner && !operation && state.next !== null,
       control: owner && (owner.holds(page) ? "you" : owner.away() ? "away" : "other"),
       ...(owner?.holds(page) && { hands: owner.state() }),
       screen: run?.browser?.screen.number() ?? null,
@@ -633,13 +637,14 @@ export function session({
 
   async function take(page) {
     const { next: operation, operation: last } = coordinator.status(current());
+    const asks = last?.personNeeded === true;
     const owner = takeover({
       clock,
       expired: endByOwner,
       changed: announce,
       finished: note,
-      asked: last?.personNeeded === true,
-      address: run?.hadPage ? null : asked().address,
+      asked: asks,
+      address: asks && !run?.hadPage ? asked().address : null,
     });
     pending = owner;
     try {
@@ -670,9 +675,11 @@ export function session({
 
   return {
     // One open page of the owner, whose connection can send a text and close.
-    // Opening it changes nothing in the task.
-    connect(page) {
+    // Opening it changes nothing in the task. A page that has acted and lost its
+    // connection names its hand to go on, unless another page acts by now.
+    connect(page, hand = null) {
       pages.set(page, { text: null, note: null });
+      if (hand) control()?.resume(page, hand);
       show(page);
       return {
         // Without a browser there is nothing to see.
@@ -698,9 +705,11 @@ export function session({
     },
     // What a page of the owner asks of Selkies in the browser, to look or to act.
     // The public Worker has checked the login, which ends at until.
-    async desk(path, { act, upgrade, until }) {
+    // hand is the one of the page that acts, and null to look.
+    async desk(path, { hand, upgrade, until }) {
       const screen = run?.browser?.screen.current();
-      const joined = act ? control()?.join() : { heard: watches };
+      const act = hand !== null;
+      const joined = act ? control()?.join(hand) : { heard: watches };
       if (!screen || !joined) return null;
       if (!upgrade) return screen.ask(path);
       const { status, webSocket } = await screen.ask(path, { Upgrade: "websocket" }, act);

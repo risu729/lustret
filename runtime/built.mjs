@@ -449,13 +449,13 @@ await handoff("Type something");`;
 
   const ready = state(({ hands }) => hands?.ready);
   page.send(JSON.stringify({ start: true }));
-  await ready;
-  const screen = await picture("act");
+  const { hand } = JSON.parse(await ready).hands;
+  const screen = await picture(`act/${hand}`);
   const typed = state(({ hands }) => hands?.typed);
   for (const input of ["m,900,600,1,0", "m,900,600,0,0", "kd,104", "ku,104", "kd,105", "ku,105"])
     screen.send(input);
   await typed;
-  const left = state(({ note, working }) => note === "returned" && !working);
+  const left = state(({ note, startable }) => note === "returned" && startable);
   // Nothing tells when Chrome has the last key.
   await sleep(1000);
   page.send(JSON.stringify({ return: true }));
@@ -468,7 +468,7 @@ await handoff("Type something");`;
     script: `return page.evaluate(() => document.querySelector("textarea").value);`,
   });
   assert.equal(result.text, "hi");
-  assert.equal((await visit(`${path}/act/`)).status, 404);
+  assert.equal((await visit(`${path}/act/${hand}/`)).status, 404);
   await use("close_session", { task });
 });
 

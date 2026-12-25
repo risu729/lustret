@@ -169,7 +169,9 @@ end first.
 6. The owner sees and uses the whole screen of the browser through
    [Selkies](#the-whole-screen-with-selkies). Nothing of this is logged or
    stored. Only one page acts at a time. Another page of the same task can take
-   that over with the start button, and the first one then only watches.
+   that over with the start button, and the first one then only watches. The
+   page that acts gets a random ID. With it the page goes on by itself after a
+   lost connection, unless another one acts by then.
 7. The owner gives the browser back or ends the task, also after typing
    something. The owner decided on 2026-12-24 to make this choice each time. The
    agent then gets a new operation ID from `status` and has to read the page
@@ -216,9 +218,10 @@ which was removed once Selkies had worked on Cloudflare.
   the same user, and shows the X server that Chrome already has. The screen
   keeps its 1920 × 1080 pixels.
 - **Connection.** The page has Selkies' own page in a frame, below
-  `/task/<id>/look/` to watch and `/task/<id>/act/` to act. Both Workers pass
-  its WebSocket on to [port 8082](../../runtime/desk.mjs) of the Container, for
-  the same login and with the same end as the page's own connection.
+  `/task/<id>/look/` to watch and `/task/<id>/act/<page ID>/` to act. Both
+  Workers pass its WebSocket on to [port 8082](../../runtime/desk.mjs) of the
+  Container, for the same login and with the same end as the page's own
+  connection.
 - **Password.** Sites run in the same Container and could connect to the port.
   Selkies therefore asks for a random password. The runtime makes one to act and
   one to watch for each start of Selkies and tells them to nobody, not even the

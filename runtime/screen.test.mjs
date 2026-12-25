@@ -24,6 +24,7 @@ function setup(...answers) {
       };
     },
     changed: () => state.numbers.push(screen.number()),
+    waitUntil: () => {},
   });
   return Object.assign(state, { screen });
 }
@@ -49,6 +50,33 @@ test("a screen that keeps ending is given up until somebody asks for it", async 
   assert.equal(state.screen.number(), 6);
 });
 
+test("a takeover has all the restarts for itself", async () => {
+  const state = setup(true);
+  await state.screen.ready();
+  for (let left = 8; left > 0; left -= 1) {
+    state.crash();
+    // oxlint-disable-next-line no-await-in-loop -- One crash after another.
+    await turn();
+    // oxlint-disable-next-line no-await-in-loop -- One crash after another.
+    if (left === 5) await state.screen.ready();
+  }
+  assert.equal(state.screen.number(), 9);
+});
+
+test("a new screen waits for one that starts again by itself", async () => {
+  const again = Promise.withResolvers();
+  const state = setup(true, again.promise, true);
+  await state.screen.ready();
+  state.crash();
+  await turn();
+  const renewed = state.screen.renew();
+  again.resolve(true);
+  await renewed;
+  await state.screen.ready();
+  // Whatever has started and not crashed has ended, except the last one.
+  assert.deepEqual(state.log, ["open", "open", "end", "open"]);
+});
+
 test("a screen that does not start is no error", async () => {
   const { screen } = setup(false, Promise.reject(new Error("synthetic")), true);
   assert.deepEqual([await screen.ready(), screen.failed()], [false, true]);
@@ -59,7 +87,9 @@ test("a screen that does not start is no error", async () => {
 test("a new screen starts only after the old one has ended", async () => {
   const state = setup(true);
   await state.screen.ready();
-  assert.equal(await state.screen.renew(), true);
+  await state.screen.renew();
+  assert.deepEqual(state.log, ["open", "end", "open"]);
+  assert.equal(await state.screen.ready(), true);
   assert.deepEqual(
     [state.log, state.numbers],
     [

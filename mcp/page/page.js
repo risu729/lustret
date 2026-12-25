@@ -29,7 +29,10 @@ function noted({ reason, refused, freeAt }) {
 // What the page says and offers in one state of the runtime.
 function describe({ over, browser, working, request, startable, control, hands, note }) {
   const noteText = note ? noted(typeof note === "string" ? { reason: note } : note) : "";
-  if (over) return { status: noteText || notes[over] };
+  if (over) {
+    if (note === "lost") return { status: notes.lost };
+    return { status: [note === "late" && notes.late, notes[over]].filter(Boolean).join(" ") };
+  }
   if (control === "you")
     return { status: hands.ready ? "あなたが操作しています。" : "操作の準備をしています。" };
   if (control === "other")
@@ -47,13 +50,14 @@ function describe({ over, browser, working, request, startable, control, hands, 
     );
   if (browser === "stopped")
     return say("ブラウザは止まっています。AI が使い始めると、ここに映ります。");
-  return say("AI は操作していません。");
+  // Nothing can start until the last takeover has come to its end.
+  return say(startable ? "AI は操作していません。" : "操作を終えています。");
 }
 
 let socket = null;
-// Whether this page is the one that acts. It then goes on by itself after a lost
-// connection.
-let acting = false;
+// Names this page while it acts. With it the page goes on by itself after a lost
+// connection, unless another page acts by then.
+let hand = null;
 let typed = false;
 // The screen in the frame. Another one needs a new connection of the frame.
 let shown = null;
@@ -65,11 +69,14 @@ const send = (message) => {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 };
 
-function frame(kind, key) {
+function frame(path, screen) {
+  const key = screen === null ? null : `${path} ${screen}`;
   if (key === shown) return;
   shown = key;
+  // Selkies reads the clipboard when it gets the focus.
+  at("desk").allow = `${hand ? "clipboard-read; clipboard-write; " : ""}fullscreen`;
   if (key === null) at("desk").removeAttribute("src");
-  else at("desk").src = `${location.pathname}/${kind}/`;
+  else at("desk").src = `${location.pathname}/${path}/`;
   show("desk", key !== null);
 }
 
@@ -79,6 +86,7 @@ function render(state) {
   const ready = control === "you" && hands.ready;
   at("status").textContent = status;
   show("start", start !== null);
+  show("before", start !== null);
   at("start").textContent = start ?? "";
   show("asked", Boolean(request?.message));
   at("message").textContent = request?.message ?? "";
@@ -87,21 +95,18 @@ function render(state) {
   at("open").textContent = `${hands?.lost} を開く`;
   if (!ready) at("ending").close();
   typed = ready && hands.typed;
-  const kind = ready ? "act" : "look";
-  frame(kind, screen === null ? null : [kind, screen, ready && hands.hand].join(" "));
+  frame(ready ? `act/${hand}` : "look", screen);
 }
 
 function connect() {
-  const next = new WebSocket(`${location.origin.replace("http", "ws")}${location.pathname}/live`);
+  const origin = location.origin.replace("http", "ws");
+  const next = new WebSocket(`${origin}${location.pathname}/live${hand ? `/${hand}` : ""}`);
   socket = next;
-  let first = true;
   next.addEventListener("message", ({ data }) => {
     const state = JSON.parse(data);
     failures = 0;
     over = Boolean(state.over);
-    if (first && acting && !over && state.control !== "you") send({ start: true });
-    else acting = state.control === "you";
-    first = false;
+    hand = state.hands?.hand ?? null;
     at("desk").inert = false;
     render(state);
   });
@@ -109,6 +114,10 @@ function connect() {
     if (over) return;
     // The login has ended. The browser asks for a new one.
     if (reason === "login") return location.reload();
+    // No input may go to a browser whose state this page does not know.
+    at("desk").inert = true;
+    at("ending").close();
+    for (const id of ["start", "before", "finish", "lost"]) show(id, false);
     failures += 1;
     if (reason === "idle" || failures > 5) {
       at("status").textContent =
@@ -117,10 +126,6 @@ function connect() {
       show("start", true);
       return;
     }
-    // No input may go to a browser whose state this page does not know.
-    at("desk").inert = true;
-    at("ending").close();
-    show("start", false);
     at("status").textContent = "接続し直しています。";
     setTimeout(connect, 500 * 2 ** failures);
   });

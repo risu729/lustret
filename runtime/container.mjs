@@ -72,8 +72,10 @@ export function containerGuest({ container, image, instance, prepare, record, le
         signal.removeEventListener("abort", lose),
       );
       const browser = await startBrowser({ container, lease: signal, waitUntil });
-      const screen = keepScreen({ open: () => openDesk({ container, signal }), changed });
-      waitUntil(screen.ready());
+      const open = () => openDesk({ container, signal });
+      const screen = keepScreen({ open, changed, waitUntil });
+      // Its start takes seconds, and the agent does not need it.
+      screen.ready();
       return {
         ...browser,
         screen,
