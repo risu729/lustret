@@ -233,7 +233,7 @@ async function ownerPage(env) {
     "script-src 'self'",
     "style-src 'self'",
     "img-src data:",
-    `connect-src wss://${env.MCP_HOST}`,
+    `connect-src 'self' wss://${env.MCP_HOST}`,
     "frame-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -283,6 +283,14 @@ async function serveTakeover(request, env, until) {
     try {
       const file = await deskPage(path, () => runtime(), env);
       return respond(file.status, file);
+    } catch {
+      return respond(500);
+    }
+  }
+  if (pathname === listPath && !request.headers.has("upgrade")) {
+    try {
+      const list = await runtime();
+      return respond(list.status, list);
     } catch {
       return respond(500);
     }

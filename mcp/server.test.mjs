@@ -274,7 +274,7 @@ test("The owner's page is served without anything about the task", async () => {
   const policy = served.headers.get("content-security-policy");
   for (const part of ["default-src 'none'", "frame-ancestors 'none'", "script-src 'self'"])
     assert(policy.split("; ").includes(part));
-  assert(policy.includes(`connect-src wss://${conf.MCP_HOST};`));
+  assert(policy.includes(`connect-src 'self' wss://${conf.MCP_HOST};`));
   assert.equal(served.headers.get("cache-control"), "no-store");
   for (const path of ["/", "/profile/shopping"])
     // oxlint-disable-next-line no-await-in-loop -- Two local requests.
@@ -344,6 +344,22 @@ test("Only the owner's page can open a connection to a task", async () => {
     [`https://runtime.internal/task/${task}/live/${hand}${until}`, sent],
     [`https://runtime.internal/live${until}`, sent],
   ]);
+});
+
+test("The page gets the list once without a WebSocket", async () => {
+  const env = {
+    ...conf,
+    RUNTIME: {
+      fetch: async ({ url, headers }) =>
+        Response.json([new URL(url).pathname, headers.get("lustret-caller")]),
+    },
+  };
+  const get = async (jwt) =>
+    serve(request(jwt, new URL("/live", endpoint), { method: "GET" }), env, { resolveKeys: keys });
+  const list = await get(await token());
+  assert.deepEqual(await list.json(), ["/live", "synthetic token"]);
+  assert.equal(list.headers.get("cache-control"), "no-store");
+  assert.equal((await get(null)).status, 401);
 });
 
 test("The screen's files never come from the guest", async () => {

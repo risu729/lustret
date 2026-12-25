@@ -24,7 +24,8 @@ build.
   needed two of them, one after the other. Now the connection to the list stays
   open while the owner goes from page to page. The page of a browser therefore
   knows its task at once and loads the screen before the task has told its
-  state.
+  state. The document asks for the first list itself, over the connection that
+  it came with. A request over such a connection took 0.3 seconds.
 - **React.** The page of a browser has many states, and the statistics are meant
   to grow. With React the look of a page follows from its state instead of from
   changes to single elements. Recharts and shadcn/ui's chart exist only for
