@@ -1377,12 +1377,27 @@ test("Selkies that ends by itself starts again, but not for ever", async (t) => 
   assert.equal(state.names().filter((name) => name === "desk").length, 5);
 });
 
+test("a return while Selkies starts again stays a return", async (t) => {
+  const starts = gate();
+  const { state, screen } = await takeOver(t);
+  await screen.type("m,1,2,1,0");
+  state.faults.desk = () => starts.promise.then(() => null);
+  screen.got.length = 0;
+  state.desk.exit();
+  await screen.heard(inState("starting"));
+  screen.ask({ return: true });
+  starts.resolve();
+  await turn();
+  await turn();
+  assert.equal((await state.call("status")).operation.phase, "completed");
+});
+
 test("an owner who has acted ends the task if Selkies fails", async (t) => {
   const { state, screen } = await takeOver(t);
   await screen.type("m,1,2,1,0");
   state.faults.desk = () => null;
   state.desk.exit();
-  assert.equal((await screen.heard(inState("over"))).reason, "failed");
+  assert.equal((await screen.heard(inState("over"))).reason, "lost");
   await turn();
   assert.deepEqual(await state.call("status"), { refused: "ended_by_owner" });
 });
@@ -1488,7 +1503,12 @@ test("a lost connection leaves the browser to the next one", async (t) => {
   again.ask({ end: true });
   again.ask({ start: true });
   assert.equal(again.acting(), true);
-  assert.deepEqual(again.got.at(-1), { state: "active", address: null, typed: false });
+  assert.deepEqual(again.got.at(-1), {
+    state: "active",
+    address: null,
+    typed: false,
+    screen: 1,
+  });
   const third = visit(state);
   third.ask({ start: true });
   assert.equal(again.closed, "replaced");

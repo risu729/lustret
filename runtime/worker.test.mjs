@@ -184,6 +184,7 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
     state: "active",
     address: null,
     typed: false,
+    screen: 1,
   });
   assert.deepEqual(await call(server, "execute", { task, operation: asked.next, script: "1" }), {
     refused: "owner_in_control",

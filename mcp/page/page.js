@@ -11,6 +11,7 @@ const reasons = {
   ended: "タスクを終えました。このページは閉じてかまいません。",
   closed: "AI がこのタスクを終えました。",
   late: "しばらく操作がなかったので終えました。",
+  lost: "画面を表示できなくなったので、タスクを終えました。",
   failed:
     "画面を表示できないので、操作を終えました。もう一度試すには、このページを読み込み直してください。",
   unneeded: "いま、このタスクに頼まれている操作はありません。",
@@ -32,6 +33,8 @@ let socket = null;
 let acting = false;
 let over = false;
 let typed = false;
+// The screen in the frame. Another one needs a new connection of the frame.
+let shown = null;
 // Connections that failed since the last one that worked.
 let failures = 0;
 
@@ -77,7 +80,7 @@ function offered({ message, running, refused, freeAt }) {
     "操作を始める",
   );
 }
-function begin({ address, typed: before }) {
+function begin({ address, typed: before, screen }) {
   failures = 0;
   typed ||= before;
   show("lost", address !== null);
@@ -85,8 +88,9 @@ function begin({ address, typed: before }) {
   acting = true;
   at("acting").inert = false;
   // Selkies' own connection survives a lost one of this page.
-  const place = `${location.pathname}/desk/`;
-  if (at("desk").getAttribute("src") !== place) at("desk").src = place;
+  if (screen !== shown || !at("desk").hasAttribute("src"))
+    at("desk").src = `${location.pathname}/desk/`;
+  shown = screen;
   show("connecting", false);
   show("about", false);
   show("acting", true);

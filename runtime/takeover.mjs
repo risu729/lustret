@@ -35,11 +35,14 @@ export function takeover({ clock, expired, address }) {
   let leftAt;
   let result = null;
   let desk = null;
+  let screen = 0;
   let lost = address;
   const over = Promise.withResolvers();
   const say = (message) => connection?.send(JSON.stringify(message));
 
-  const greet = () => say(desk ? { state: "active", address: lost, typed } : { state: "starting" });
+  // screen tells the page whether it still shows the same one.
+  const greet = () =>
+    say(desk ? { state: "active", address: lost, typed, screen } : { state: "starting" });
 
   function attach(next) {
     if (next === connection) return greet();
@@ -63,6 +66,7 @@ export function takeover({ clock, expired, address }) {
 
   // For an end that nobody chose.
   function expire(reason) {
+    if (result) return;
     finish(reason);
     if (acted) expired();
   }
@@ -70,16 +74,17 @@ export function takeover({ clock, expired, address }) {
   // Show the screen until the takeover ends, also if Selkies does not last.
   async function serve(browser, starts = deskLimit) {
     if (result) return;
-    const screen = starts > 0 && (await browser.desk());
-    if (!screen) return expire("failed");
-    desk = screen;
+    const next = starts > 0 && (await browser.desk());
+    if (!next) return expire(acted ? "lost" : "failed");
+    desk = next;
+    screen += 1;
     greet();
-    await Promise.race([over.promise, screen.ended]);
+    await Promise.race([over.promise, next.ended]);
     desk = null;
     // The page has to load the next screen again.
     if (!result) greet();
     // The agent must not go on while the owner's connection still works.
-    await screen.end();
+    await next.end();
     await serve(browser, starts - 1);
   }
 

@@ -634,7 +634,9 @@ export function session({
           } else if (!owner?.holds(connection)) return;
           else if (text === '{"return":true}') owner.finish("returned");
           else if (text === '{"end":true}') endByOwner();
-          else if (text === '{"open":true}') run.hadPage ||= owner.open();
+          else if (text === '{"open":true}') {
+            if (owner.open()) run.hadPage = true;
+          }
         },
       };
     },
