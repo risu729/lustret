@@ -202,6 +202,14 @@ The owner's page shows the browser whenever it runs, also while a script of the
 agent does. Watching keeps no browser running: without use it still stops after
 three minutes, or ten after a request.
 
+The owner sees the whole window, but browse opens tabs in the background. So the
+[script client](../../runtime/script.mjs) puts the tab of a script in front
+before it runs and looks once a second which tab it uses. A tab that the script
+opens comes to the front as well. When the script goes back to its first tab,
+the other one stays in front until the script ends, because browse runs nothing
+else in that first tab before then. We checked this with a picture of the screen
+in the [local trial](fixtures/session/README.md) on 2026-12-25.
+
 The page of a named profile, `/profile/` and its name, stays open across tasks.
 It shows the task that runs with this profile, or the last one that asked for a
 person. The page of one task goes on to the next task of its profile once its

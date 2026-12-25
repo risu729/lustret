@@ -21,7 +21,7 @@ const relayLost = /^execute failed: the browse relay at /u;
 const scriptLimit = 15 * 60 * 1000;
 const showLimit = 5000;
 const pollInterval = 250;
-const handoffInterval = 1000;
+const followInterval = 1000;
 
 const ignore = () => {};
 
@@ -173,22 +173,41 @@ function addressOf(address) {
   return kept.length <= addressLimit ? kept : url.origin;
 }
 
-// A script that calls handoff() or demonstrate() would wait ten minutes for a
-// person, who cannot come while it runs. Resolves to its message, or never. An
-// earlier script can have left a request that nobody waits for.
+// The owner can watch the whole window, so put this tab in front.
+async function show(client, tab) {
+  const code = "await page.bringToFront()";
+  const shown = client.call("execute", { tab, code, timeoutMs: showLimit }).result;
+  await Promise.race([shown, later(showLimit)]).catch(ignore);
+}
+
+// The tab that the script used last. Browse marks every tab of a running script.
+function usedTab(tabs) {
+  const used = tabs.filter(({ busy }) => busy);
+  return used.toSorted((a, b) => Date.parse(b.lastUsed) - Date.parse(a.lastUsed))[0]?.tab;
+}
+
+// Follow a running script until it ends. A script that calls handoff() or
+// demonstrate() would wait ten minutes for a person, who cannot come while it
+// runs. Resolves to its message, or to nothing at the end. An earlier script can
+// have left a request that nobody waits for.
 const requestOf = (tab) => tab?.handoff?.startedAt;
-async function askedForPerson(client, earlier, ended) {
-  await later(handoffInterval);
-  if (ended.aborted) return new Promise(ignore);
+async function follow(client, { target, front, earlier, ended }) {
+  await Promise.race([later(followInterval), ended.promise]);
+  if (ended.done) return null;
   const tabs = await readTabs(client).catch(() => []);
   const asking = tabs.find((tab) => requestOf(tab) && !earlier.has(requestOf(tab)));
-  return asking
-    ? {
-        tab: asking.tab,
-        message: String(asking.handoff.message),
-        address: addressOf(asking.url),
-      }
-    : askedForPerson(client, earlier, ended);
+  if (asking)
+    return {
+      tab: asking.tab,
+      message: String(asking.handoff.message),
+      address: addressOf(asking.url),
+    };
+  const used = usedTab(tabs) ?? front;
+  // Browse runs nothing else in the script's first tab before the script ends.
+  if (used === front || used === target || ended.done)
+    return follow(client, { target, front, earlier, ended });
+  await show(client, used);
+  return follow(client, { target, front: used, earlier, ended });
 }
 const askedOutcome = ({ message, address }, tabs) => ({
   failed: false,
@@ -217,11 +236,6 @@ async function withClient({ container, lease }, action) {
 export const openTabs = (guest) => withClient(guest, listTabs);
 export const openPage = (guest, url) =>
   withClient(guest, async (client) => show(client, await openTab(client, { url })));
-// The owner sees the whole window, so put this tab in front.
-async function show(client, tab) {
-  const code = "await page.bringToFront()";
-  await client.call("execute", { tab, code, timeoutMs: showLimit }).result.catch(() => {});
-}
 // Also end what earlier scripts left running.
 export const quietTabs = (guest) =>
   withClient(guest, async (client) => {
@@ -236,20 +250,23 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     // Without a tab the first page.goto would open one in the background.
     const target = tab ?? (await openTab(client));
     const earlier = new Set((await readTabs(client)).map(requestOf));
+    await show(client, target);
     // Nothing was sent to a site yet. Await nothing from here to the listener.
     if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
     const running = client.call("execute", { tab: target, code: script, timeoutMs: scriptLimit });
     const stopped = Promise.withResolvers();
     const request = () => stopped.resolve(null);
     stop.addEventListener("abort", request, { once: true });
-    const ended = new AbortController();
-    const asked = askedForPerson(client, earlier, ended.signal).then((found) => ({
-      asked: found,
-    }));
+    const ended = { ...Promise.withResolvers(), done: false };
+    const following = follow(client, { target, front: target, earlier, ended });
+    const asked = following.then((found) => ({ asked: found }));
     const result = await Promise.race([running.result, stopped.promise, asked]).finally(() => {
       stop.removeEventListener("abort", request);
-      ended.abort();
+      ended.done = true;
+      ended.resolve();
     });
+    // What it still does in a tab would show there as a running script.
+    await following;
     if (result && !("asked" in result)) return { ...render(result), tabs: await listTabs(client) };
     await client.cancel(running.id);
     const tabs = await idleTabs(client);
