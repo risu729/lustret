@@ -482,6 +482,14 @@ test("a copy that was given up is not needed", async () => {
   assert.deepEqual(begun, [true]);
 });
 
+test("nor does a copy of this image start again then", async () => {
+  const begun = [];
+  const { calls, start } = setup({ begin: async (emptied) => begun.push(emptied) });
+  await start({ kind: "restore", snapshot: copy, optional: true });
+  assert.deepEqual(calls[0][1], { image, ...fixed });
+  assert.deepEqual(begun, [true]);
+});
+
 const endings = {
   "a crash": ({ crash }) => crash(new Error("synthetic")),
   "a lost lease": ({ lease }) => lease.abort(),
