@@ -244,6 +244,24 @@ test("opening starts nothing and the first script starts one browser", async (t)
   assert.equal(log.length, 3);
 });
 
+test("a result waits for a caller that has given up until the next operation", async (t) => {
+  const held = gate();
+  const state = setup(t, { run: () => held.promise });
+  const { first, call } = state;
+  const running = state.execute(first);
+  await state.reached("run");
+  assert.equal((await call("status", { operation: first })).result, null);
+  held.resolve(outcome({ text: "late" }));
+  const { result, next } = await running;
+  assert.equal(result.text, "late");
+  assert.deepEqual((await call("status", { operation: first })).result, result);
+  assert(!("result" in (await call("status"))));
+  assert.deepEqual((await state.execute(first)).result, result);
+  await state.execute(next);
+  assert.equal((await call("status", { operation: first })).result, null);
+  assert.deepEqual((await call("status", { operation: next })).result, result);
+});
+
 test("a task that was never opened refuses every call", async (t) => {
   const state = setup(t);
   const empty = session({
@@ -390,7 +408,7 @@ test("a refused or repeated call names no account", async (t) => {
   // The same script with another account is another operation.
   assert.deepEqual(await state.execute(next, { accounts: [job] }), { refused: "stale_operation" });
   assert.deepEqual(await state.execute(next), { refused: "stale_operation" });
-  assert.equal((await state.execute(next, { accounts: [home] })).result, null);
+  assert.equal((await state.execute(next, { accounts: [home] })).operation.phase, "completed");
   assert.deepEqual(accounts(), [home]);
 });
 
