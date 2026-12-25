@@ -55,7 +55,7 @@ const tools = {
   },
   create_upload: {
     description:
-      "Get a link to upload one file of up to 100 MB to a task. PUT exactly that many bytes to url, for example with curl -T, before it expires. After a 201 a script can use the file at path within about a second. A 409 means that an earlier PUT was complete. After a 429 wait a minute. The link needs no login, so do not show it to others.",
+      "Get a link to upload one file of up to 100 MB to a task. PUT exactly that many bytes to url, for example with curl -T, before it expires. After a 201 a script can use the file at path within about a second, with setInputFiles for up to 50 MB in one call. Only the user can give a larger one to a site, so ask with handoff. A 409 means that an earlier PUT was complete. After a 429 wait a minute. The link needs no login, so do not show it to others.",
     annotations: { ...change, openWorldHint: false },
   },
   create_download: {
