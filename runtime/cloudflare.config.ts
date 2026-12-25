@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
 import * as entrypoint from "./worker.mjs" with { type: "cf-worker" };
 
@@ -9,6 +10,9 @@ const guest = defineContainer({
   ssh: { enabled: false },
 });
 
+// Written by managed/fetch.mjs after it has verified the pinned release.
+const receipt = JSON.parse(readFileSync(new URL("release/receipt.json", import.meta.url), "utf8"));
+
 export default defineConfig({
   worker: {
     name: "lustret-runtime",
@@ -19,6 +23,8 @@ export default defineConfig({
     previewUrls: false,
     // Logs would record the links to files, which need no login.
     observability: { enabled: false },
+    // Nothing here is for the public: the Worker has no address of its own.
+    assets: { htmlHandling: "none", notFoundHandling: "none", runWorkerFirst: true },
     env: {
       // The way to the sites, and also to the owner's private hosts. The relay
       // refuses those.
@@ -39,6 +45,23 @@ export default defineConfig({
       MCP_WORKER_ID: bindings.secret(),
       RUNTIME_WORKER_ID: bindings.secret(),
       OBJECTS_TOKEN: bindings.oidcToken({ audience: "lustret-runtime/objects-v1" }),
+      // Managed Pateat: the release that each Container gets, the owner's vault in
+      // Recludat, and Pateat's service for settings, recipes and codes. Both check
+      // that the token names this Worker.
+      PATEAT: bindings.json(receipt),
+      ASSETS: bindings.assets(),
+      VAULT: bindings.worker({
+        worker: "recludat-vault",
+        exportName: "Browser",
+        props: { consumer: "lustret-runtime", scope: "browser-v1" },
+      }),
+      VAULT_TOKEN: bindings.oidcToken({ audience: "recludat-vault/browser-v1" }),
+      SERVICE: bindings.worker({
+        worker: "pateat-api",
+        exportName: "ManagedBrowser",
+        props: { consumer: "lustret-runtime", scope: "device-v1" },
+      }),
+      SERVICE_TOKEN: bindings.oidcToken({ audience: "pateat-api/device-v1" }),
     },
     exports: {
       Files: exports.worker(),

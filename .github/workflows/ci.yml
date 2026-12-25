@@ -111,6 +111,8 @@ jobs:
           echo "${change}" >> "${GITHUB_OUTPUT}"
       - name: Build the production Workers and the image
         if: ${{ steps.change.outputs.required != 'false' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: mise run build
       # The public Worker calls the private one. Release the private one first.

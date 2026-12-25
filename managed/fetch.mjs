@@ -68,7 +68,9 @@ if (import.meta.main) {
   const pin = await readFile(lock, "utf8");
   const { crx, receipt } = await fetchManaged({ pin, token: process.env.GITHUB_TOKEN });
   await mkdir(directory);
-  await writeFile(join(directory, "pateat-managed.crx"), crx);
+  // Vite uploads what is in assets/. The receipt goes into the configuration.
+  await mkdir(join(directory, "assets"));
+  await writeFile(join(directory, "assets", "pateat-managed.crx"), crx);
   await writeFile(join(directory, "receipt.json"), `${JSON.stringify(receipt)}\n`);
   console.log(`Verified managed Pateat ${receipt.version} (${receipt.id})`);
 }

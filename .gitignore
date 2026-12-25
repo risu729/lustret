@@ -4,6 +4,7 @@
 /mcp/.wrangler/
 /runtime/.cloudflare/
 /runtime/.wrangler/
+/runtime/release/
 node_modules/
 .dev.vars
 .dev.vars.*

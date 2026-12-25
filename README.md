@@ -23,8 +23,9 @@ browser tools over MCP. The [private Worker](runtime/worker.mjs) runs each task
 in a Durable Object of its own. Its Containers reach sites only through
 that Worker.
 These components have local tests. CI also builds both Workers and validates
-their uploads. On `main` it [deploys them](docs/deployment.md) for a trial with
-synthetic data.
+their uploads. On `main` it [deploys them](docs/deployment.md) together with
+[managed Pateat](docs/deployment.md#managed-pateat), which signs in with the
+owner's vault.
 
 The [design review](docs/research/lustret.md) distinguishes initial targets
 from proposals. See the [measurements and reproduction code](docs/research/)

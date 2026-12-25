@@ -1,5 +1,5 @@
 // The way of managed Pateat to its own service, for settings, recipes and codes.
-// The service trusts the binding. This side checks who asks.
+// The service trusts this Worker. This side checks who asks in the guest.
 const base = "http://pateat.invalid/v1/";
 const methods = new Set(["GET", "POST", "PUT", "DELETE"]);
 const bodies = new Set(["POST", "PUT"]);

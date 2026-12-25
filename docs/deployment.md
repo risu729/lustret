@@ -1,8 +1,9 @@
 # Deployment
 
 The [CI workflow](../.github/workflows/ci.yml) deploys both Workers from `main`
-after its checks and CodeQL. The first deployment is a trial with synthetic
-data. Do not sign in to a real site with it.
+after its checks and CodeQL. On 2026-12-25 at 09:38 UTC (18:38 JST) the owner
+allowed sign-ins to real sites as a test, with managed Pateat and the owner's
+vault. Begin with an account of little value.
 
 | Worker | Reached through |
 | --- | --- |
@@ -37,10 +38,12 @@ must exist beforehand:
 - both Workers, created without a version
 - the R2 bucket `lustret-files`, with a rule that deletes old files
 - the Access application of the tools' host
+- the entry points of Recludat and of Pateat's server for
+  [managed Pateat](#managed-pateat)
 
-The owner's infrastructure repository declares the last two, the `production`
-environment and both public hosts. A release names no host, and cf 1.4.0 then
-leaves the attached ones as they are.
+The owner's infrastructure repository declares the bucket, the Access
+application, the `production` environment and both public hosts. A release names
+no host, and cf 1.4.0 then leaves the attached ones as they are.
 
 `MCP_HOST` and `FILES_HOST` must equal the attached hosts. The public Worker
 answers 404 on any other host, and a release does not notice the difference.
@@ -88,5 +91,27 @@ refuses them. After a change to that check, to the binding or to the account's
 private ranges, repeat the
 [test](research/lustret-files.md#refusing-private-destinations) with synthetic
 names. If a private host is reachable, remove the binding, deploy,
-have the permission removed and tell the owner. A sign-in to a real site needs
-its own approval.
+have the permission removed and tell the owner.
+
+## Managed Pateat
+
+`mise run build` downloads the [pinned release](../managed/README.md) and
+verifies it. The private Worker carries the package as its only asset and the
+receipt as a setting, and installs both in each new Container. It has no public
+address, so the asset has none either.
+
+| Binding | Reaches | Purpose |
+| --- | --- | --- |
+| `VAULT` | `Browser` of `recludat-vault` | The logins of the owner's vault |
+| `SERVICE` | `ManagedBrowser` of `pateat-api` | Settings, recipes and codes |
+
+With each call the Worker sends a token of its own (`VAULT_TOKEN`,
+`SERVICE_TOKEN`). Both sides compare the Worker ID in it with their setting
+`LUSTRET_WORKER_ID`, which the owner's infrastructure repository declares.
+Change it there if `lustret-runtime` is ever created again. If either side
+refuses, Chrome still starts and Pateat fills nothing.
+[This page](research/lustret-pateat.md#startup-and-subsequent-reads) describes
+how a request from Chrome gets there.
+
+To go back to a browser without Pateat, revert the commit that added these
+bindings. An older release of Pateat needs only its line in `pateat.lock`.

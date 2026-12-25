@@ -103,8 +103,9 @@ Lustret calls the `ManagedBrowser` entrypoint of `pateat-api`
 ([API](https://github.com/risu729/pateat/blob/main/services/api/README.md#managedbrowser))
 over a Service Binding, whose props must be
 `{ consumer: "lustret-runtime", scope: "device-v1" }`. The service gets the real
-method, the URL, the content type and the body, and no other header or
-credential. It limits the sizes, and its answers reach the extension unchanged.
+method, the URL, the content type and the body. The only other header is
+`Authorization` with the OIDC token of `lustret-runtime`, which the guest never
+sees. It limits the sizes, and its answers reach the extension unchanged.
 A failure ends with an empty 503.
 
 **An origin does not authenticate a process.** Another program in the container,
@@ -131,12 +132,11 @@ or request API either. It refused to change headers, to intercept requests and
 to open the extension's address in a tab. Repeat that trial for each update of
 browse.
 
-Nothing is configured for a deployment: the Worker has neither a release nor
-bindings to Recludat and to Pateat's service, and starts Chrome without Pateat.
-On a real Container, confirm that the private name is intercepted and that an
-old launch gets no answer. Test concurrent requests, lost replies, extension
-service worker restarts, revoked builds and snapshot recovery with the real
-extension.
+The [deployment](../deployment.md#managed-pateat) contains the pinned release
+and the bindings to both. On a real Container, confirm that the private name is
+intercepted and that an old launch gets no answer. Test concurrent requests,
+lost replies, extension service worker restarts, revoked builds and snapshot
+recovery with the real extension.
 
 An accepted launch says nothing about current vault contents. Exercise an edit
 from a second client while the browser stays open. The next selection must
@@ -270,10 +270,7 @@ page.
 Pateat decides after the page has loaded, so the reply to the first `execute`
 can come too early. `status` shows the notice then. Pateat does not report every
 stop: a passkey request without a login, for example, ends without a notice.
-Both Workers need this change before the deployment loads a Pateat that asks
-these questions, because the public one refuses replies with unknown properties.
-The pinned Pateat 0.1.0 does not ask these questions yet, and the deployed
-Lustret does not load Pateat.
+Pateat asks these questions since 0.2.0.
 
 ## Automatic delivery without a cross-repository writer
 
