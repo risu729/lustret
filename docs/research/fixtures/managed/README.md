@@ -1,18 +1,18 @@
 # Managed extension installation in an isolated browser
 
-Build the [role launcher](../../../../guest/supervisor/cmd/role/main.go)
-and [installer](../../../../guest/supervisor/cmd/pateat/main.go) offline.
-Use the launcher for every managed package check and installation.
-Chrome's local packer signs the synthetic packages with fresh test keys.
-Run Chrome with one fixed registration and one managed registration on
-a disposable profile. No real Pateat release, browse relay, account,
-vault or Cloudflare binding is involved.
+Build the [role launcher](../../../../guest/supervisor/src/bin/role.rs) and
+[installer](../../../../guest/supervisor/src/bin/pateat/main.rs) before the
+sandbox starts. Use the launcher for every managed package check and
+installation. Chrome's local packer signs the synthetic packages with fresh test
+keys. Run Chrome with one fixed registration and one managed registration on a
+disposable profile. No real Pateat release, browse relay, account, vault or
+Cloudflare binding is involved.
 
 ## Reproduce on Linux
 
 Use an unprivileged Linux amd64 host with nested user namespaces, bubblewrap,
 Python 3.11 or later at `/usr/bin/python3`, util-linux, GNU coreutils,
-binutils, OpenSSL, the repository's Go toolchain and Chrome's shared
+OpenSSL, the repository's Rust toolchain and Chrome's shared
 libraries. The launcher uses `/etc/fonts`, `/etc/ld.so.cache` and these
 directories under `/usr/share`: `fonts`, `fontconfig`, `locale`, `mime`,
 `X11` and `zoneinfo`.
@@ -33,7 +33,7 @@ MISE_OFFLINE=1 MISE_AUTO_INSTALL=0 mise exec -- bash \
 The launcher selects one allowed CPU and runs at reduced priority. Set
 `TRIAL_CPU` to choose a specific permitted CPU. The controller and every
 child have separate user, PID, network, IPC and UTS namespaces. Only
-loopback is available. The controller builds in tmpfs, packs each extension
+loopback is available. The controller packs each extension in tmpfs
 with a distinct key and removes the keys before startup. It keeps the
 synthetic CRXs, registration files and browser state on disposable mounts.
 
@@ -52,10 +52,9 @@ from the manifest and computes the byte length and SHA-256 of the CRX.
 The trusted inputs are synthetic. Release provenance and approval still
 belong to the caller.
 
-The offline build uses the
-[shared receipt parser](../../../../guest/supervisor/internal/receipt/receipt.go)
-and disables CGO. Check that neither executable has an ELF interpreter or
-dynamic segment. The installer namespace calls `/opt/lustret/role pateat`
+Both programs use the
+[shared receipt parser](../../../../guest/supervisor/src/receipt.rs).
+The installer namespace calls `/opt/lustret/role pateat`
 followed by the action and receipt arguments. The actual role launcher validates
 the process state again before replacing itself with the installer. A launcher
 refusal stops the trial.

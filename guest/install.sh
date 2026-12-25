@@ -17,7 +17,7 @@ install -D -m 0444 /selkies/LICENSE /usr/share/doc/selkies/LICENSE
 # The runtime mounts the files of the task on the last two.
 install -d -m 0755 /files /files/in /files/out
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
-install -D -m 0444 /websocket-license /usr/share/doc/coder-websocket/LICENSE
+install -D -m 0444 /licenses /usr/share/doc/lustret/licenses
 install -D -m 0555 /scripts/browse.sh /usr/local/bin/browse
 install -m 0444 out/browse.crx out/extension.id /opt/lustret/
 install -d -m 0755 /opt/google/chrome/extensions

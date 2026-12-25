@@ -404,14 +404,15 @@ The remaining choices are proposals. They are implemented and open to change.
   and Unicode before the deletion. A private suffix such as `github.io` counts
   as a public suffix. It refuses a public suffix, an IP address and a host
   without a dot.
-- The [guest](../../guest/supervisor/reset.go) closes the task's tabs of that
-  site first, so that no page keeps its sessionStorage or writes during the
+- The [guest](../../guest/supervisor/src/reset.rs) closes the task's tabs of
+  that site first, so that no page keeps its sessionStorage or writes during the
   deletion. A `beforeunload` handler cannot prevent that. An `about:blank` popup
   of the site stays open. So does a tab that has moved on to another site. Going
   back in it can bring the old page with its sessionStorage and scripts back.
-- It then makes the [same calls](../../guest/supervisor/reset.js) as the button
-  in Chrome's settings instead of using a cleanup extension or a list of storage
-  calls. It waits until that page would show no data of the site any more.
+- It then makes the [same calls](../../guest/supervisor/src/reset.js) as the
+  button in Chrome's settings instead of using a cleanup extension or a list of
+  storage calls. It waits until that page would show no data of the site any
+  more.
 - A request that outlives its page, such as an analytics beacon, can set a
   cookie after the reset. So can a navigation that another site has started. In
   a test both restored a cookie. Check the page before relying on the logged-out

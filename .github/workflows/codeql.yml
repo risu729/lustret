@@ -27,38 +27,19 @@ jobs:
       matrix:
         language:
           - javascript-typescript
-          - go
           - python
+          - rust
           - actions
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Install the pinned Go compiler
-        if: ${{ matrix.language == 'go' }}
-        uses: jdx/mise-action@v5.7.0
-        with:
-          version: 2026.12.16
-          install_args: --locked go
-          cache: false
       - uses: github/codeql-action/init@v4.39.7
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
+          build-mode: none
           queries: security-extended
           trap-caching: false
-      - name: Compile the guest commands
-        if: ${{ matrix.language == 'go' }}
-        shell: bash
-        working-directory: guest/supervisor
-        env:
-          GOTOOLCHAIN: local
-          CGO_ENABLED: '0'
-        run: |-
-          go build -mod=readonly -o "${RUNNER_TEMP}/supervisor" .
-          go build -mod=readonly -o "${RUNNER_TEMP}/pateat" ./cmd/pateat
-          go build -mod=readonly -o "${RUNNER_TEMP}/role" ./cmd/role
-          go build -mod=readonly -o "${RUNNER_TEMP}/files" ./cmd/files
       - uses: github/codeql-action/analyze@v4.39.7
         with:
           category: /language:${{ matrix.language }}

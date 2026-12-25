@@ -1,0 +1,341 @@
+//! browse, which drives Chrome for the controller.
+
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use supervisor::browse;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::process::Command;
+use tokio::time::{Instant, sleep, timeout, timeout_at};
+use tokio_util::sync::CancellationToken;
+
+use crate::POLL;
+use crate::browser::{Browser, Lost};
+use crate::process::Process;
+
+/// The program that drives the browser for the controller.
+pub trait Companion {
+    async fn connect(&mut self, browser: &mut Browser, end: Instant) -> bool;
+    /// Waits for its unexpected end.
+    async fn gone(&self);
+    async fn stop(&self) -> bool;
+    /// Removes what the driver's scripts left outside the profile. Nothing that
+    /// can write there may still run then.
+    async fn clean(&self) -> bool;
+}
+
+/// Runs browse next to Chrome and pairs its extension for this run only.
+pub struct Relay {
+    program: PathBuf,
+    address: String,
+    state: PathBuf,
+    scratch: PathBuf,
+    id: Option<String>,
+    environment: Vec<(&'static str, String)>,
+    server: Option<Process>,
+    helpers: Vec<Process>,
+}
+
+impl Relay {
+    pub fn new(helpers: Vec<Process>) -> Self {
+        let id = browse::extension();
+        Self {
+            program: browse::PROGRAM.into(),
+            address: browse::ADDRESS.to_owned(),
+            state: browse::STATE.into(),
+            scratch: browse::TEMPORARY.into(),
+            environment: id.as_deref().map_or_default(browse::environment),
+            id,
+            server: None,
+            helpers,
+        }
+    }
+
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(arguments).current_dir(&self.state).env_clear();
+        command.envs(self.environment.iter().map(|(name, value)| (name, value)));
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command
+    }
+
+    pub async fn stop_helpers(&self) {
+        for helper in &self.helpers {
+            helper.stop().await;
+        }
+    }
+
+    async fn started(&mut self, browser: &mut Browser, end: Instant) -> Result<(), Lost> {
+        let origin = format!("chrome-extension://{}/", self.id.as_ref().ok_or(Lost)?);
+        // An existing directory belongs to a run that nobody confirmed as closed.
+        DirBuilder::new()
+            .mode(0o700)
+            .create(&self.state)
+            .map_err(|_| Lost)?;
+        // An interruption ends Chrome, and then this one is stopped.
+        let server = Process::start(self.command(&["serve"]), &CancellationToken::new());
+        self.server = Some(server.map_err(|_| Lost)?);
+        while !matches!(
+            timeout(POLL, TcpStream::connect(&self.address)).await,
+            Ok(Ok(_))
+        ) {
+            sleep(POLL).await;
+        }
+        // Chrome installs the packaged extension shortly after the first start.
+        while browser.targets(&origin, end).await?.is_empty() {
+            sleep(POLL).await;
+        }
+        self.pair(browser, &origin, end).await?;
+        browser.close_pages(&origin, end).await?;
+        browser.fill(end).await
+    }
+
+    /// Resolves only once the extension answers this relay.
+    async fn pair(&self, browser: &mut Browser, origin: &str, end: Instant) -> Result<(), Lost> {
+        let mut command = self.command(&["pair", "--wait-seconds", "15"]);
+        let mut child = command
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| Lost)?;
+        let output = child.stdout.take().ok_or(Lost)?;
+        let mut line = String::new();
+        let mut output = BufReader::new(output).take(4 << 10);
+        output.read_line(&mut line).await.map_err(|_| Lost)?;
+        let code = code(&line).ok_or(Lost)?;
+        browser
+            .open_page(&format!("{origin}welcome.html#code={code}"), end)
+            .await?;
+        let status = child.wait().await.map_err(|_| Lost)?;
+        if status.success() { Ok(()) } else { Err(Lost) }
+    }
+}
+
+/// The code of the line that browse prints for a person, without its hyphens.
+fn code(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("Pairing code: ")?;
+    let code = rest
+        .split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '-')
+        .next()?;
+    let code = code.replace('-', "");
+    (!code.is_empty()).then_some(code)
+}
+
+/// Removes a file or a whole directory. Another program may be faster.
+fn remove(path: &Path) -> io::Result<()> {
+    let removed = fs::symlink_metadata(path).and_then(|found| {
+        if found.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+    });
+    match removed {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Leaves files of other users alone: the runtime keeps its own there.
+fn remove_own(directory: &Path) -> io::Result<()> {
+    let own = rustix::process::getuid().as_raw();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        match entry.metadata() {
+            Ok(found) if found.uid() == own => remove(&entry.path())?,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+impl Companion for Relay {
+    async fn connect(&mut self, browser: &mut Browser, end: Instant) -> bool {
+        matches!(
+            timeout_at(end, self.started(browser, end)).await,
+            Ok(Ok(()))
+        )
+    }
+
+    async fn gone(&self) {
+        match &self.server {
+            Some(server) => drop(server.exited().await),
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Also removes the relay's token. Without that the profile is not saved.
+    async fn stop(&self) -> bool {
+        if let Some(server) = &self.server {
+            server.stop().await;
+        }
+        remove(&self.state).is_ok()
+    }
+
+    async fn clean(&self) -> bool {
+        self.stop_helpers().await;
+        remove_own(&self.scratch).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use serde_json::json;
+    use tokio::net::TcpListener;
+
+    use super::*;
+    use crate::browser::answered;
+
+    const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+    /// The browse program of these tests. The page that Chrome opens lets pair
+    /// end.
+    const SCRIPT: &str = r#"#!/bin/sh
+test "$HOME" = "$STATE" && test "$(pwd)" = "$STATE" || exit 9
+case "$1:$MODE" in
+serve:dies) exit 0 ;;
+serve:*) exec sleep 30 ;;
+pair:silent) exit 0 ;;
+pair:refused) echo "Pairing code: AB-12"; exit 3 ;;
+pair:*) echo "Pairing code: AB-12" ;;
+esac
+"#;
+
+    /// Answers like Chrome's private pipe, without any browser.
+    fn chrome() -> (Browser, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let commands = seen.clone();
+        let browser = answered(move |command| {
+            let result = match command["method"].as_str().unwrap() {
+                "Target.getTargets" => json!({ "targetInfos": [
+                    { "targetId": "W", "type": "service_worker", "url": format!("chrome-extension://{ID}/background.js") },
+                    { "targetId": "P", "type": "page", "url": format!("chrome-extension://{ID}/welcome.html") },
+                    { "targetId": "B", "type": "page", "url": "about:blank" },
+                ] }),
+                "Browser.getWindowForTarget" => json!({ "windowId": 7, "bounds": {} }),
+                _ => json!({}),
+            };
+            commands
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", command["method"], command["params"]));
+            vec![json!({ "id": command["id"], "result": result }).to_string()]
+        });
+        (browser, seen)
+    }
+
+    #[tokio::test]
+    async fn pairs_the_extension() {
+        for (mode, want) in [
+            ("pairs", true),
+            ("silent", false),
+            ("refused", false),
+            ("dies", true),
+            ("deaf", false),
+            ("stale", false),
+            ("unknown", false),
+        ] {
+            println!("{mode}");
+            let directory = tempfile::tempdir().unwrap();
+            let state = directory.path().join("state");
+            let program = directory.path().join("browse");
+            fs::write(&program, SCRIPT).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap().to_string();
+            let own = state.to_str().unwrap().to_owned();
+            let mut relay = Relay {
+                program,
+                address,
+                state: state.clone(),
+                scratch: PathBuf::new(),
+                id: (mode != "unknown").then(|| ID.to_owned()),
+                environment: vec![
+                    ("PATH", "/usr/bin:/bin".to_owned()),
+                    ("HOME", own.clone()),
+                    ("STATE", own),
+                    ("MODE", mode.to_owned()),
+                ],
+                server: None,
+                helpers: Vec::new(),
+            };
+            let listener = (mode != "deaf").then_some(listener);
+            if mode == "stale" {
+                fs::create_dir(&state).unwrap();
+            }
+            let (mut browser, seen) = chrome();
+            let end = Instant::now() + Duration::from_secs(1);
+            assert_eq!(relay.connect(&mut browser, end).await, want);
+            if mode == "dies" {
+                timeout(Duration::from_secs(1), relay.gone()).await.unwrap();
+            }
+            if mode == "pairs" {
+                let page = format!("chrome-extension://{ID}/welcome.html#code=AB12");
+                let bounds = json!({ "height": 1080, "left": 0, "top": 0, "width": 1920 });
+                let want = [
+                    ("Target.getTargets", json!(null)),
+                    ("Target.createTarget", json!({ "url": page })),
+                    ("Target.getTargets", json!(null)),
+                    ("Target.closeTarget", json!({ "targetId": "P" })),
+                    ("Target.getTargets", json!(null)),
+                    ("Browser.getWindowForTarget", json!({ "targetId": "B" })),
+                    (
+                        "Browser.setWindowBounds",
+                        json!({ "bounds": bounds, "windowId": 7 }),
+                    ),
+                ];
+                let want = want.map(|(method, params)| format!("\"{method}\" {params}"));
+                assert_eq!(*seen.lock().unwrap(), want);
+            }
+            for _ in 0..2 {
+                assert!(relay.stop().await);
+            }
+            assert!(!state.exists());
+            if let Some(server) = &relay.server {
+                assert!(server.exited().await.is_some());
+            }
+            drop(listener);
+        }
+    }
+
+    #[test]
+    fn reads_the_code_of_browse() {
+        assert_eq!(
+            code("Pairing code: AB-12 (one minute)\n").as_deref(),
+            Some("AB12")
+        );
+        for line in ["", "Pairing code: \n", "Another code: AB-12\n"] {
+            assert_eq!(code(line), None);
+        }
+    }
+
+    #[test]
+    fn removes_what_the_scripts_left() {
+        let kept = tempfile::tempdir().unwrap();
+        let outside = kept.path().join("kept");
+        let scratch = tempfile::tempdir().unwrap();
+        let scratch = scratch.path();
+        fs::write(&outside, "").unwrap();
+        fs::create_dir_all(scratch.join("left/deep")).unwrap();
+        fs::write(scratch.join("left/deep/file"), "").unwrap();
+        fs::write(scratch.join(".hidden"), "").unwrap();
+        symlink(&outside, scratch.join("link")).unwrap();
+        symlink(kept.path(), scratch.join("folder")).unwrap();
+        remove_own(scratch).unwrap();
+        assert_eq!(fs::read_dir(scratch).unwrap().count(), 0);
+        assert!(outside.exists());
+        assert!(remove_own(&scratch.join("missing")).is_err());
+    }
+}

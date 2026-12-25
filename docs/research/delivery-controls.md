@@ -202,14 +202,14 @@ cleanly. We verified the expected worker markers, IDs and versions in
 old file remained on disk. A missing reply after startup cannot rule out
 earlier execution of withdrawn code.
 
-Repeat with the [guest installer](../../guest/supervisor/cmd/pateat/main.go)
-compiled offline with Go 1.27.5. Generate the two managed CRXs with
-different signing keys and compare each worker's reply with its ID,
-version and a fresh challenge. The first probe budget of seven seconds
-from launch missed A under load even though both install events arrived.
-Wait for both events before beginning active probes. The first event wait
-reached 11.99 seconds in the final run. These timings are specific to a
-contended, single-CPU fixture.
+Repeat with the
+[guest installer](https://github.com/risu729/lustret/blob/b0a8506daa887613bc61ed8bcd8c4b9f41e995c2/guest/supervisor/cmd/pateat/main.go)
+compiled offline with Go 1.27.5. Generate the two managed CRXs with different
+signing keys and compare each worker's reply with its ID, version and a fresh
+challenge. The first probe budget of seven seconds from launch missed A under
+load even though both install events arrived. Wait for both events before
+beginning active probes. The first event wait reached 11.99 seconds in the final
+run. These timings are specific to a contended, single-CPU fixture.
 
 All five launches then closed cleanly. Initial install, replacement and
 a simulated approved rollback returned 3, 0 and 0 for check, install

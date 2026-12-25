@@ -14,19 +14,18 @@ browse release that [browse.lock](../../../../guest/browse.lock) names. The lock
 has the digest of the extension, and
 [the image's setup](../../../../guest/browse.mjs) shows how to verify the native
 package. Use an unprivileged user on Linux amd64 with nested user namespaces,
-bubblewrap, OpenSSL, Xvfb and Chrome's shared libraries, the repository's Go and
-Node versions and its installed packages.
+bubblewrap, OpenSSL, Xvfb and Chrome's shared libraries, the repository's Rust
+and Node versions and its installed packages.
 
 ```sh
 mise exec -- bash docs/research/fixtures/session/run.sh "$chrome" "$scratch"
 ```
 
 [The launcher](run.sh) starts a new network namespace with only loopback and
-temporary writable mounts. It first copies the supervisor's Go modules, which
-`go.sum` verifies, into a temporary directory for the sandbox.
-[The setup](guest.sh) packs the extension with a new key and builds the guest
-programs offline, as the image does. [The driver](control.mjs) prints one line
-per script and `PASS` at the end.
+temporary writable mounts. It first builds the guest programs, because the
+sandbox has no network for the crates that `Cargo.lock` verifies.
+[The setup](guest.sh) packs the extension with a new key, as the image does.
+[The driver](control.mjs) prints one line per script and `PASS` at the end.
 
 1. Fill in a form and click in the first script. Follow the link in the second.
    The page accepts trusted input only.

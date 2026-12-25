@@ -121,7 +121,7 @@ the guest holds no storage key.
   asked the storage twice in a row. The same steps with 0.4 seconds per call
   took 10.5 seconds locally with one mount, and less than 0.1 seconds with two.
 - Chrome renames a download once it is complete. The guest's
-  [report](../../guest/supervisor/cmd/files/main.go) therefore skips the
+  [report](../../guest/supervisor/src/bin/files.rs) therefore skips the
   temporary names, calls `fsync` on every other file and names those that
   succeeded with their size. The task [records](../../runtime/files.mjs) a file
   only if the bucket has it in the same size, together with its ETag. A file
@@ -248,8 +248,8 @@ deployment.
 ### The site relay
 
 Chrome uses an HTTP proxy inside its guest for every site. For each connection
-the [proxy](../../guest/supervisor/network.go) opens a WebSocket to a name that
-only the Container's
+the [proxy](../../guest/supervisor/src/network.rs) opens a WebSocket to a name
+that only the Container's
 [HTTP intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
 knows. The [private Worker](../../runtime/network.mjs) checks the destination
 and connects to one of the site's addresses through the
@@ -292,8 +292,8 @@ TLS stays between Chrome and the site. For plain HTTP the proxy adds no header.
 The [local run](lustret.md#building-the-workers) sends an HTTP request, a 3 MB
 upload and its echo and one WebSocket from Chrome through this path to a
 stand-in for the virtual network. It covers neither HTTPS nor a real network.
-The [proxy's tests](../../guest/supervisor/network_test.go) cover HTTPS without
-Chrome.
+The [proxy's tests](../../guest/supervisor/src/network/tests.rs) cover the
+tunnels of HTTPS, without TLS and Chrome.
 
 #### Refusing private destinations
 

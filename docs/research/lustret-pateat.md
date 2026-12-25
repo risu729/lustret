@@ -74,9 +74,9 @@ passes the others to Recludat with the account of the launch, so that the guest
 cannot name another one.
 
 An earlier version of this proposal used HTTPS. Chrome sends every request to
-the [guest's proxy](../../guest/supervisor/network.go), which would then need a
-certificate that Chrome trusts. With plain HTTP the request goes from Chrome to
-that proxy inside the Container and from there to the Durable Object's
+the [guest's proxy](../../guest/supervisor/src/network.rs), which would then
+need a certificate that Chrome trusts. With plain HTTP the request goes from
+Chrome to that proxy inside the Container and from there to the Durable Object's
 interception, as the [site relay](lustret-files.md#the-site-relay) does.
 
 On 2026-12-23 at 21:21 UTC the owner chose that Pateat does the same here as in

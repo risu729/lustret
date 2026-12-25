@@ -1,17 +1,23 @@
 # Idle recovery with a real Chrome process
 
-Run the [temporary task coordinator](../../../../runtime/temporary-task.mjs)
-and [guest supervisor](../../../../guest/supervisor/main.go) with a
-disposable SQLite database and a new isolated guest for each Chrome launch.
-The test simulates inactivity, time, authorization and the snapshot store.
-The browser, supervisor, process signals and SQLite transitions are real.
+Run the [temporary task coordinator](../../../../runtime/temporary-task.mjs) and
+[guest supervisor](https://github.com/risu729/lustret/blob/9a8f34503e1d347b23789d6e34069ec6aae904f0/guest/supervisor/main.go)
+with a disposable SQLite database and a new isolated guest for each Chrome
+launch. The test simulates inactivity, time, authorization and the snapshot
+store. The browser, supervisor, process signals and SQLite transitions are real.
+
+Run it from a checkout of
+[that commit](https://github.com/risu729/lustret/tree/9a8f34503e1d347b23789d6e34069ec6aae904f0/docs/research/fixtures/idle).
+The supervisor has since gained a screen, a relay and a proxy, which this
+launcher does not supply. The [task session's trial](../session/README.md)
+covers an idle stop and the restored profile with the current one.
 
 ## Reproduce on Linux
 
 Use an unprivileged user on Linux amd64 with nested user namespaces,
 bubblewrap, Python 3.11 or newer at `/usr/bin/python3`, GNU coreutils and
 the shared libraries for the [pinned Chrome](../../../../guest/chrome.lock).
-Use the repository's Go and Node versions. Supply the directory containing
+Use the Go and Node versions of that commit. Supply the directory containing
 the installed Chrome binary and its resources. The launcher mounts it
 read-only and hides the extension directory.
 

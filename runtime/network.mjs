@@ -3,7 +3,7 @@ import { parse } from "tldts";
 
 // Site connections of a guest. Its proxy opens a WebSocket for each and names
 // the host. TLS stays between Chrome and the site.
-// The proxy is guest/supervisor/network.go. It uses the same window.
+// The proxy is guest/supervisor/src/tunnel.rs. It uses the same window.
 const window = 256 << 10;
 const patience = 15_000;
 // A name's owner chooses how many addresses it has.
