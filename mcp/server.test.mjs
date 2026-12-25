@@ -12,6 +12,7 @@ const conf = {
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
   MCP_HOST: "mcp.example.test",
+  RUNTIME_TOKEN: { getToken: async () => "synthetic token" },
 };
 const endpoint = new URL(`https://${conf.MCP_HOST}/mcp`);
 const { privateKey, publicKey } = await generateKeyPair("RS256");
@@ -107,7 +108,8 @@ async function connected(t, call) {
   const env = {
     ...conf,
     RUNTIME: {
-      call(name, args) {
+      call(name, args, caller) {
+        assert.equal(caller, "synthetic token");
         calls.push([name, args]);
         return call(name, args);
       },
@@ -142,6 +144,7 @@ test("The host for files only passes on links", async () => {
     },
     RUNTIME: {
       async fetch(got) {
+        assert.equal(got.headers.get("lustret-caller"), "synthetic token");
         seen.push([got.method, new URL(got.url).pathname]);
         return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
       },
@@ -150,7 +153,9 @@ test("The host for files only passes on links", async () => {
   const link = `/${"a".repeat(64)}`;
   const get = (host, { path = link, address = "192.0.2.1", ...extra } = {}) =>
     serve(
-      new Request(`https://${host}${path}`, { headers: { "cf-connecting-ip": address } }),
+      new Request(`https://${host}${path}`, {
+        headers: { "cf-connecting-ip": address, "lustret-caller": "chosen by a client" },
+      }),
       {
         ...env,
         ...extra,
@@ -292,8 +297,8 @@ test("Only the owner's page can open a connection to a task", async () => {
   const env = {
     ...conf,
     RUNTIME: {
-      async fetch(url, { headers }) {
-        seen.push([url, headers]);
+      async fetch({ url, headers }) {
+        seen.push([url, Object.fromEntries(headers)]);
         return switched;
       },
     },
@@ -324,11 +329,12 @@ test("Only the owner's page can open a connection to a task", async () => {
   assert.equal((await open({ upgrade }, list)).status, 403);
   assert.equal(await open({ upgrade, origin }, list), switched);
   const until = `?until=${(now + 600) * 1000}`;
+  const sent = { upgrade, "lustret-caller": "synthetic token" };
   assert.deepEqual(seen, [
-    [`https://runtime.internal/task/${task}/live${until}`, { Upgrade: "websocket" }],
-    [`https://runtime.internal/task/${task}/${screen}${until}`, { Upgrade: "websocket" }],
-    [`https://runtime.internal/task/${task}/live/${hand}${until}`, { Upgrade: "websocket" }],
-    [`https://runtime.internal/live${until}`, { Upgrade: "websocket" }],
+    [`https://runtime.internal/task/${task}/live${until}`, sent],
+    [`https://runtime.internal/task/${task}/${screen}${until}`, sent],
+    [`https://runtime.internal/task/${task}/live/${hand}${until}`, sent],
+    [`https://runtime.internal/live${until}`, sent],
   ]);
 });
 

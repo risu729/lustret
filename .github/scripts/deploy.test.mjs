@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { deploy, released } from "./deploy.mjs";
+import { deploy, released, workerIds } from "./deploy.mjs";
 
 const env = {
   CLOUDFLARE_ACCOUNT_ID: "synthetic-account",
@@ -13,6 +13,8 @@ const env = {
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
   BLOCKED_HOSTS: "own.example.com other.example.com",
+  MCP_WORKER_ID: "b".repeat(32),
+  RUNTIME_WORKER_ID: "c".repeat(32),
 };
 
 function sent(worker, values = env) {
@@ -98,6 +100,28 @@ for (const [name, messages] of [
   test(`a release is not complete when ${name}`, async () => {
     assert.equal(await released(env, cloudflare(messages)), null);
   });
+
+test("the release reads the IDs of both Workers", async () => {
+  const ids = { mcp: env.MCP_WORKER_ID, runtime: env.RUNTIME_WORKER_ID };
+  const answers =
+    (known) =>
+    (url, { headers }) => {
+      assert.equal(headers.Authorization, `Bearer ${env.CLOUDFLARE_API_TOKEN}`);
+      const id = known[new URL(url).pathname.split("/workers/workers/lustret-")[1]];
+      return Response.json({ result: { id } });
+    };
+  assert.deepEqual(await workerIds(env, answers(ids)), {
+    MCP_WORKER_ID: ids.mcp,
+    RUNTIME_WORKER_ID: ids.runtime,
+  });
+  for (const mcp of [undefined, "", "synthetic", `${ids.mcp}0`])
+    // oxlint-disable-next-line no-await-in-loop -- One answer after another.
+    await assert.rejects(
+      workerIds(env, answers({ ...ids, mcp })),
+      /^Error: No ID for lustret-mcp$/u,
+    );
+  await assert.rejects(workerIds(env, refuse), /^Error: Cloudflare answered 403 about the ID of/u);
+});
 
 const refuse = () => new Response("synthetic-account", { status: 403 });
 

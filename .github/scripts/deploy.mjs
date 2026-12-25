@@ -9,7 +9,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const settings = {
-  runtime: ["FILES_HOST", "BLOCKED_HOSTS"],
+  runtime: [
+    "FILES_HOST",
+    "BLOCKED_HOSTS",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "MCP_WORKER_ID",
+    "RUNTIME_WORKER_ID",
+  ],
   mcp: ["MCP_HOST", "FILES_HOST", "ACCESS_ISSUER", "ACCESS_AUDIENCE", "OWNER_SUBJECT"],
 };
 
@@ -20,26 +26,42 @@ function check(env, names) {
   if (missing.length > 0) throw new Error(`Missing or padded: ${missing.join(", ")}`);
 }
 
+// What Cloudflare knows about a Worker, or null.
+async function read(env, path, subject, request) {
+  check(env, []);
+  const root = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
+  const answer = await request(`${root}/workers/${path}`, {
+    headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (answer.status === 404) return null;
+  // The body can name the account. Keep it out of the log.
+  if (!answer.ok) throw new Error(`Cloudflare answered ${answer.status} about ${subject}`);
+  return (await answer.json()).result;
+}
+
+// The IDs that Cloudflare gave both Workers. Their tokens name them.
+export async function workerIds(env, request = fetch) {
+  const id = async (worker) => {
+    const found = (await read(env, `workers/${worker}`, `the ID of ${worker}`, request))?.id;
+    if (!/^[0-9a-f]{32}$/u.test(found)) throw new Error(`No ID for ${worker}`);
+    return found;
+  };
+  const [MCP_WORKER_ID, RUNTIME_WORKER_ID] = await Promise.all(
+    ["lustret-mcp", "lustret-runtime"].map(id),
+  );
+  return { MCP_WORKER_ID, RUNTIME_WORKER_ID };
+}
+
 // The commit that a complete release left behind, which both Workers run. null
 // asks for a new release.
 export async function released(env, request = fetch) {
-  check(env, []);
-  const read = async (path) => {
-    const root = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
-    const answer = await request(`${root}/workers/scripts/${path}`, {
-      headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` },
-      redirect: "error",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (answer.status === 404) return null;
-    // The body can name the account. Keep it out of the log.
-    if (!answer.ok) throw new Error(`Cloudflare answered ${answer.status} about the last release`);
-    return (await answer.json()).result;
-  };
   const running = async (worker) => {
-    const active = (await read(`${worker}/deployments`))?.deployments[0];
+    const ask = (path) => read(env, `scripts/${worker}/${path}`, "the last release", request);
+    const active = (await ask("deployments"))?.deployments[0];
     if (!active) return null;
-    const version = await read(`${worker}/versions/${active.versions[0].version_id}`);
+    const version = await ask(`versions/${active.versions[0].version_id}`);
     return version?.annotations?.["workers/message"];
   };
   const [commit, other] = await Promise.all(["lustret-mcp", "lustret-runtime"].map(running));
@@ -74,5 +96,7 @@ function cf(worker, file, commit) {
 if (import.meta.main) {
   const [, , worker] = process.argv;
   if (worker === "released") console.log((await released(process.env)) ?? "");
+  else if (worker === "runtime")
+    deploy(worker, { ...process.env, ...(await workerIds(process.env)) });
   else deploy(worker, process.env);
 }

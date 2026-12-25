@@ -13,6 +13,7 @@ import { Miniflare } from "miniflare";
 import { build, id, pack, release } from "../managed/release.fixture.mjs";
 import { verifyManaged } from "../managed/verify.mjs";
 import { docker, engine } from "./engine.mjs";
+import { ids, signer, signingKeys, tokens } from "./signer.fixture.mjs";
 
 const settings = {
   MCP_HOST: "mcp.example.test",
@@ -21,6 +22,7 @@ const settings = {
   OWNER_SUBJECT: "test-user",
   FILES_HOST: "files.example.test",
   BLOCKED_HOSTS: "own.example.com",
+  ...ids,
 };
 
 async function built(directory, handler = assert.fail) {
@@ -36,6 +38,8 @@ async function built(directory, handler = assert.fail) {
   const local = {
     secret: (name) => ({ type: "text", value: settings[name] }),
     "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
+    "oidc-token": (_, { audience }) =>
+      tokens(audience, directory === "mcp" ? ids.MCP_WORKER_ID : ids.RUNTIME_WORKER_ID),
   };
   const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
     name,
@@ -141,7 +145,7 @@ async function connected(t, { pateat = false } = {}) {
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
   const [front, back] = await Promise.all([
     built("mcp", () => Response.json(keys)),
-    built("runtime", dns),
+    built("runtime", (request) => signingKeys(request) ?? dns(request)),
   ]);
   const { Task } = back.config.exports;
   const guest = JSON.parse(
@@ -188,7 +192,7 @@ async function connected(t, { pateat = false } = {}) {
       cf: false,
       containerEngine: `unix://${socket}`,
       resourcePersistencePath: join(directory, "storage"),
-      workers: [front, back, network, ...vaults],
+      workers: [front, back, network, signer, ...vaults],
     });
   }
   await serve(images);
