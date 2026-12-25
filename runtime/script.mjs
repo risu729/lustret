@@ -115,14 +115,34 @@ async function listTabs(client) {
   });
 }
 
+// Browse adds in one line where the page has gone, with the start of each whole
+// address. The query of a login can hold a key, and the script did not ask for it.
+// An address of the scheme data: can have spaces.
+const clipped = String.raw`(\n… \[truncated \d+ characters\])?`;
+const moved = new RegExp(
+  String.raw`^(Page: moved from )(.+?)${clipped} to (.+?)${clipped}(?=; |\n|$)`,
+  "gmu",
+);
+function shorten(address, rest = "") {
+  const kept = address.replace(/[?#].*/u, "");
+  return kept === address ? address + rest : kept;
+}
+const withoutQueries = (text) =>
+  text.replaceAll(
+    moved,
+    (_, start, from, fromRest, to, toRest) =>
+      `${start}${shorten(from, fromRest)} to ${shorten(to, toRest)}`,
+  );
+
 function render({ content, isError = false, oversized: cut = false }) {
   check(Array.isArray(content) && typeof isError === "boolean");
   // Browse starts with its own numbers for the tabs. The task has other handles.
-  const text = content
+  const whole = content
     .filter(({ type }) => type === "text")
     .map((part) => part.text)
     .join("\n")
     .replace(/^tab: \d+(?: \(also used: [\d, ]+\))?\n\n/u, "");
+  const text = withoutQueries(whole);
   check(!isError || !relayLost.test(text));
   const all = content.filter(({ type }) => type === "image");
   const screenshots = all
