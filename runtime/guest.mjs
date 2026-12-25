@@ -54,19 +54,6 @@ export function openBrowse(container, signal) {
   });
 }
 
-// The supervisor's view of this ID, once it has said that it waits for it.
-export function openView(container, id, signal) {
-  signal.throwIfAborted();
-  return container.exec([...guest, "view", id], {
-    user: "0:0",
-    cwd: "/",
-    signal,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "ignore",
-  });
-}
-
 // The screen of the browser for its owner, on the port of desk.mjs.
 export function openScreen(container, password, signal) {
   signal.throwIfAborted();

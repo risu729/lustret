@@ -202,7 +202,6 @@ test("a script that asks for a person ends there", async () => {
     personNeeded: true,
     message: "Solve the CAPTCHA",
     address: "https://a.example/pay",
-    title: "Pay",
     text: "The script asked for a person and was stopped there: Solve the CAPTCHA",
     truncated: false,
     screenshots: [],

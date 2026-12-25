@@ -18,8 +18,8 @@ const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
 // How long a script may take to stop when asked.
 const stopLimit = minute / 2;
-// The supervisor may take a minute to close the owner's view.
-const viewStopLimit = 1.5 * minute;
+// Ending the owner's screen and the captures of scripts takes seconds.
+const ownerStopLimit = 1.5 * minute;
 // A site reset cannot stop. The supervisor ends it within about 65 seconds.
 const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
@@ -70,7 +70,7 @@ async function limited(call, limit = callLimit) {
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
 // running. browser.report looks for files that were completed after a script.
 // browsers.usage asks another task how it uses its profile.
-// browser.view, browser.open and browser.quiet serve the owner's takeover.
+// browser.desk, browser.open and browser.quiet serve the owner's takeover.
 // files lists the complete files of the task and deletes them all. setAlarm
 // replaces the one alarm of the object, which calls alarm.
 export function session({
@@ -253,12 +253,11 @@ export function session({
     lease.throwIfAborted();
     label(outcome.tabs);
     if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
-    const { failed, personNeeded, message, address = null, title = null } = outcome;
+    const { failed, personNeeded, message, address = null } = outcome;
     const { text, truncated, screenshots } = outcome;
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
     if (message !== undefined) {
       sql.exec("INSERT OR REPLACE INTO takeover VALUES (1, ?, ?, 0)", message, address);
-      owned.title = title;
     }
     const idle = personNeeded ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
     const result = { text, truncated, screenshots };
@@ -573,9 +572,9 @@ export function session({
     return owner?.over() ? null : owner;
   }
   async function take(connection) {
-    // Only the browser in which the agent asked still has that tab.
-    const title = run?.title ?? null;
-    const owner = takeover({ clock, expired: endByOwner, address: asked().address, title });
+    // The browser in which the agent asked still has that tab.
+    const address = run ? null : asked().address;
+    const owner = takeover({ clock, expired: endByOwner, address });
     pending = owner;
     try {
       owner.attach(connection);
@@ -586,7 +585,7 @@ export function session({
         keepOpenMinutes: personMinutes,
         // Two takeovers are never the same operation.
         input: ["takeover", crypto.randomUUID()],
-        limit: viewStopLimit,
+        limit: ownerStopLimit,
         owner,
         send(browser, stopping) {
           pending = null;
@@ -629,7 +628,6 @@ export function session({
           else if (text === '{"return":true}') owner.finish("returned");
           else if (text === '{"end":true}') endByOwner();
           else if (text === '{"open":true}') owner.open();
-          else owner.wish(text);
         },
       };
     },

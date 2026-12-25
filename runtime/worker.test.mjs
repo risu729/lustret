@@ -183,17 +183,14 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
   assert.deepEqual(await page.next(), {
     state: "active",
     address: null,
-    title: null,
     typed: false,
-    desk: true,
   });
   assert.deepEqual(await call(server, "execute", { task, operation: asked.next, script: "1" }), {
     refused: "owner_in_control",
   });
-  // Wait for the view. Until then a wish is dropped.
-  const again = setInterval(() => page.say({ text: "山" }), 50);
-  assert.deepEqual(await page.next(), { text: "山" });
-  clearInterval(again);
+  const screen = await visit(server, task, Date.now() + 60_000, "/desk/socket");
+  screen.type("kd,97");
+  assert.deepEqual(await page.next(), { typed: true });
 
   // A login that ends in the middle. Nothing that arrives later counts.
   const short = await visit(server, task, Date.now() + 300);

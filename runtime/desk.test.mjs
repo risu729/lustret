@@ -86,17 +86,17 @@ test("the screen is ready once Selkies takes the password, and ends for good", a
 test("a Selkies that does not start leaves no screen", async () => {
   const died = guest([0]);
   died.ended.resolve(1);
-  await assert.rejects(died.open(), /Unavailable desk/u);
+  assert.equal(await died.open(), null);
   // It takes the connection but never answers.
   const stuck = guest([null]);
-  await assert.rejects(stuck.open(50), /Unavailable desk/u);
+  assert.equal(await stuck.open(50), null);
   const stopped = guest([0]);
   setTimeout(() => stopped.lease.abort(), 20);
-  await assert.rejects(stopped.open(), /Unavailable desk/u);
+  assert.equal(await stopped.open(), null);
 });
 
 test("a lost exec counts as an end only if nothing answers any more", async () => {
-  await assert.rejects(guest([0], { exec: failed }).open(), /Unavailable desk/u);
+  assert.equal(await guest([0], { exec: failed }).open(), null);
   await assert.rejects(guest([401], { exec: failed }).open(), /Unconfirmed end/u);
   const quiet = guest([200, 0], { exit: failed });
   await (await quiet.open()).end();

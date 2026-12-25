@@ -28,11 +28,6 @@ export class Task extends worker.Task {
           hold() {},
           async report() {},
           quiet: async () => [{ id: 1, title: "Synthetic" }],
-          // Sends each wish back as if it were a frame.
-          async view() {
-            const { readable, writable } = new TransformStream();
-            return { stdin: writable, stdout: readable, async end() {} };
-          },
           // Its screen names each request and repeats what the page sends.
           desk: async () => ({
             async ask(path, headers) {
@@ -45,6 +40,7 @@ export class Task extends worker.Task {
             },
             async end() {},
             closing: new AbortController().signal,
+            ended: new Promise(() => {}),
           }),
           async run({ script }) {
             return {

@@ -12,7 +12,6 @@ import (
 
 	"github.com/risu729/lustret/guest/supervisor/internal/browse"
 	"github.com/risu729/lustret/guest/supervisor/internal/receipt"
-	"github.com/risu729/lustret/guest/supervisor/internal/view"
 )
 
 const (
@@ -22,7 +21,6 @@ const (
 	supervisorPath = "/opt/lustret/supervisor"
 	pateatPath     = "/opt/lustret/pateat"
 	filesPath      = "/opt/lustret/files"
-	viewPath       = "/opt/lustret/view"
 	deskPath       = "/opt/lustret/selkies"
 )
 
@@ -51,9 +49,6 @@ func command(args []string) (program, id string) {
 	}
 	if len(args) == 1 && args[0] == "files" {
 		return filesPath, guest
-	}
-	if len(args) == 2 && args[0] == "view" && view.Directory(args[1]) != "" {
-		return viewPath, guest
 	}
 	if len(args) == 2 && args[0] == "desk" && password.MatchString(args[1]) {
 		return deskPath, guest
@@ -111,8 +106,6 @@ func launch(args []string) {
 	switch program {
 	case supervisorPath, filesPath:
 		_ = syscall.Exec(program, []string{program}, env) //nolint:gosec // G204: one of two fixed programs.
-	case viewPath:
-		_ = syscall.Exec(viewPath, []string{viewPath, args[1]}, env) //nolint:gosec // G204, G702: a fixed program. command validates the argument.
 	case deskPath:
 		// The build checks that the supervisor's screen gets this number.
 		env = append(env, "DISPLAY=:0", "HOME=/tmp", "XDG_RUNTIME_DIR=/tmp",

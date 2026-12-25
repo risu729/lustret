@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -140,37 +139,25 @@ type request struct {
 }
 
 type answer struct {
-	ID                    int
-	Method, SessionID     string
-	Error, Result, Params json.RawMessage
+	ID            int
+	Method        string
+	Error, Result json.RawMessage
 }
 
-// receive reads one bounded NUL-delimited frame. A page can make some replies as
-// long as it likes. With skip, such a reply arrives without its content.
-func (b *browser) receive(skip bool) (answer, bool) {
+// receive reads one bounded NUL-delimited frame.
+func (b *browser) receive() (answer, bool) {
 	var frame []byte
-	long := false
 	for {
 		part, err := b.frames.ReadSlice(0)
-		if !long {
-			frame = append(frame, part...)
-		}
+		frame = append(frame, part...)
 		if err == nil {
 			break
 		}
-		long = long || len(frame) > frameLimit
-		if !errors.Is(err, bufio.ErrBufferFull) || long && !skip {
+		if !errors.Is(err, bufio.ErrBufferFull) || len(frame) > frameLimit {
 			return answer{}, false
 		}
 	}
 	var a answer
-	if long {
-		start := string(frame[:128])
-		if _, err := fmt.Sscanf(start, `{"id":%d,`, &a.ID); err != nil {
-			_, _ = fmt.Sscanf(start, `{"method":%q,`, &a.Method)
-		}
-		return a, true
-	}
 	return a, json.Unmarshal(frame[:len(frame)-1], &a) == nil
 }
 
@@ -191,9 +178,9 @@ func (b *browser) exchange(method string, params any, deadline time.Time) (json.
 	if b.reply.SetReadDeadline(deadline) != nil || !b.write(request{b.last, method, params, b.session}, deadline) {
 		return nil, false
 	}
-	a, ok := b.receive(false)
+	a, ok := b.receive()
 	if ok && a.ID == 0 && b.event != "" && a.Method == b.event {
-		a, ok = b.receive(false)
+		a, ok = b.receive()
 	}
 	b.event = ""
 	if !ok || b.frames.Buffered() != 0 || a.ID != b.last || (a.Error == nil) == (a.Result == nil) {
@@ -212,7 +199,7 @@ func (b *browser) verified(deadline time.Time) bool {
 	return b.call("Browser.getVersion", nil, &version, deadline) && version.Product == product
 }
 
-type target struct{ TargetID, Type, URL, Title string }
+type target struct{ TargetID, Type, URL string }
 
 func (b *browser) targets(origin string, deadline time.Time) []target {
 	var list struct{ TargetInfos []target }
@@ -251,7 +238,7 @@ func (b *browser) closePages(origin string, deadline time.Time) bool {
 // Only a reply repeating it can confirm that request.
 type order struct{ verb, id, domain string }
 
-var line = regexp.MustCompile(`^(close|clear|view) ([0-9a-f-]{36})(?: ([a-z0-9.-]{1,253}))?\n$`)
+var line = regexp.MustCompile(`^(close|clear) ([0-9a-f-]{36})(?: ([a-z0-9.-]{1,253}))?\n$`)
 
 // orders ends at the first input that is no request.
 func orders(input io.Reader, received chan<- order, done <-chan struct{}) {
@@ -311,27 +298,17 @@ func supervise(cmd *exec.Cmd, path string, driver companion, input io.Reader, ou
 	defer close(done)
 	go orders(input, received, done)
 	var name string
-	var follow *order
 	for running := true; running; {
 		var next order
-		if follow == nil {
-			select {
-			case <-b.exited:
-				return false
-			case <-driver.gone():
-				running = false
-				continue
-			case next = <-received:
-			}
-		} else {
-			next, follow = *follow, nil
+		select {
+		case <-b.exited:
+			return false
+		case <-driver.gone():
+			running = false
+			continue
+		case next = <-received:
 		}
 		switch next.verb {
-		case "view":
-			var ok bool
-			if follow, ok = b.watch(next, output, received, driver.gone()); !ok {
-				return false
-			}
 		case "clear":
 			gone, ok := b.clear(next.domain)
 			if !ok {
