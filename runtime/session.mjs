@@ -202,6 +202,11 @@ export function session({
       return signIn ? { tab, title, signIn } : { tab, title };
     });
 
+  // If Chrome never starts, the named profile keeps its saved copy. It also
+  // does until the agent knows that the copy could not be used, or until
+  // something else than a script acts in the empty browser.
+  const use = () => sql.exec("UPDATE session SET used = 1");
+
   async function perform(owned, scope, { launch, profile }, send, idleLimit) {
     const { id, stopping } = owned.operation;
     const { signal: lease } = owned.lease;
@@ -212,10 +217,6 @@ export function session({
       schedule();
       return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
     }
-    // If Chrome never starts, the named profile keeps its saved copy. It also
-    // does until the agent knows that the copy could not be used, or until
-    // something else than a script acts in the empty browser.
-    const use = () => sql.exec("UPDATE session SET used = 1");
     function begin(emptied = false) {
       lease.throwIfAborted();
       owned.emptied = emptied;
@@ -252,10 +253,13 @@ export function session({
     lease.throwIfAborted();
     label(outcome.tabs);
     if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
-    const { failed, personNeeded, message, address = null, text, truncated, screenshots } = outcome;
+    const { failed, personNeeded, message, address = null, title = null } = outcome;
+    const { text, truncated, screenshots } = outcome;
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
-    if (message !== undefined)
+    if (message !== undefined) {
       sql.exec("INSERT OR REPLACE INTO takeover VALUES (1, ?, ?, 0)", message, address);
+      owned.title = title;
+    }
     const idle = personNeeded ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
     const result = { text, truncated, screenshots };
     if (text !== undefined) {
@@ -569,7 +573,9 @@ export function session({
     return owner?.over() ? null : owner;
   }
   async function take(connection) {
-    const owner = takeover({ clock, expired: endByOwner, address: asked().address });
+    // Only the browser in which the agent asked still has that tab.
+    const title = run?.title ?? null;
+    const owner = takeover({ clock, expired: endByOwner, address: asked().address, title });
     pending = owner;
     try {
       owner.attach(connection);

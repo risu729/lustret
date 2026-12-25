@@ -185,6 +185,7 @@ test("a script that asks for a person ends there", async () => {
     if (polls === 2) return { content: [], isError: true };
     const asking = {
       ...request("Solve the CAPTCHA", 7),
+      title: "Pay",
       url: "https://user:key@a.example/pay?card=1#x",
       busy: !cancelled,
     };
@@ -195,10 +196,14 @@ test("a script that asks for a person ends there", async () => {
     personNeeded: true,
     message: "Solve the CAPTCHA",
     address: "https://a.example/pay",
+    title: "Pay",
     text: "The script asked for a person and was stopped there: Solve the CAPTCHA",
     truncated: false,
     screenshots: [],
-    tabs: [1, 7].map((id) => ({ id, title: "Synthetic", busy: false })),
+    tabs: [
+      { id: 1, title: "Synthetic", busy: false },
+      { id: 7, title: "Pay", busy: false },
+    ],
   });
   assert.equal(polls, 5);
 });

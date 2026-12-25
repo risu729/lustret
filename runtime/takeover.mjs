@@ -49,11 +49,12 @@ async function readLines(stream, take) {
 // agent. It passes messages between one connection to the owner's page and the
 // supervisor, and neither logs nor stores them. expired is called when the owner
 // has done something but did not come back. address is the page on which the agent
-// asked. A restarted browser has lost it, so the owner can open it again.
+// asked. A restarted browser has lost it, so the owner can open it again. title is
+// the title of its tab, which the page shows first.
 //
 // A lost connection or view never fails the browser. The owner's page connects
 // again and goes on.
-export function takeover({ clock, expired, address }) {
+export function takeover({ clock, expired, address, title }) {
   let connection = null;
   let arrived = Promise.withResolvers();
   let left = Promise.withResolvers();
@@ -71,7 +72,7 @@ export function takeover({ clock, expired, address }) {
   const say = (message) => connection?.send(JSON.stringify(message));
 
   const greet = () =>
-    say(startedAt === null ? { state: "starting" } : { state: "active", address, typed });
+    say(startedAt === null ? { state: "starting" } : { state: "active", address, title, typed });
 
   function attach(next) {
     if (next === connection) return greet();

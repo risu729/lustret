@@ -41,6 +41,8 @@ let wanted = "";
 // How many wishes for a tab this connection has sent.
 let asked = 0;
 let address = null;
+// The title of the tab in which the agent asked.
+let titled = null;
 // The owner asked for the page at address. Change to it once it is there.
 let opening = false;
 // The list or the picker of the site that the dialog shows.
@@ -105,7 +107,7 @@ function offered({ message, running, refused, freeAt }) {
   );
 }
 function begin(message) {
-  ({ address } = message);
+  ({ address, title: titled } = message);
   typed ||= message.typed;
   at("open").textContent = `${address} を開く`;
   acting = true;
@@ -141,6 +143,17 @@ function look(tab) {
   clear();
   send({ tab });
 }
+// The browser names its tabs in another way than the agent's tools do. The title
+// can have changed since, but the origin rarely has.
+function askedIn(tabs) {
+  if (titled === null) return;
+  const from = address === null ? null : new URL(address).origin;
+  const same = tabs.filter(({ origin }) =>
+    from === null ? !/^https?:/u.test(origin) : origin === from,
+  );
+  // The browser shortens a long title.
+  return same.find((tab) => tab.title === [...titled].slice(0, 256).join("")) ?? same[0];
+}
 // The browser sends this before the first frame of another tab, too. tab is empty
 // while it changes. heard counts the wishes for a tab that it knew.
 function list({ tab, tabs, asked: heard }) {
@@ -157,8 +170,9 @@ function list({ tab, tabs, asked: heard }) {
   if (!has(wanted)) wanted = "";
   if (opening && web) look(web.id);
   // A new connection shows no tab yet. Prefer the one that was there before, then
-  // the first one with a site.
-  else if (!shown && !wanted && tabs.length > 0) look(has(current) ? current : (web ?? tabs[0]).id);
+  // the one in which the agent asked, then the first one with a site.
+  else if (!shown && !wanted && tabs.length > 0)
+    look(has(current) ? current : (askedIn(tabs) ?? web ?? tabs[0]).id);
   if (web) opening = false;
   show("lost", address !== null && !web);
   at("tabs").replaceChildren(
