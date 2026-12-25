@@ -106,11 +106,10 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
     },
   };
   const guest = {
-    accepts: (snapshot) => snapshot !== "outdated",
     async start({ launch, lease, begin }) {
       log.push(["start", launch]);
       await faults.prepare?.();
-      await begin();
+      await begin(launch.snapshot === "outdated");
       await faults.start?.(lease);
       return browser(lease);
     },
@@ -990,12 +989,62 @@ test("a refused operation gives a named copy back unused", async (t) => {
   assert.deepEqual(started(state).at(-1), { kind: "restore", snapshot: "private-handle" });
 });
 
-test("a copy from an earlier image starts a fresh named profile", async (t) => {
+test("a copy that could not be used is reported with the first result", async (t) => {
   const state = setup(t, work({ snapshot: () => "outdated" }));
+  const first = await state.execute(state.first);
+  assert.equal(first.result.loginsLost, undefined);
+  await state.until(100 + 3 * minute);
+  const second = await state.execute(first.next);
+  assert.deepEqual(started(state).at(-1), { kind: "restore", snapshot: "outdated" });
+  assert.equal(second.result.loginsLost, true);
+  // Also for a caller that asks later.
+  const { result } = await state.call("status", { operation: first.next });
+  assert.equal(result.loginsLost, true);
+  assert.equal((await state.execute(second.next)).result.loginsLost, undefined);
+});
+
+// What the profile holds after act was the first thing in an empty browser.
+async function replaced(t, faults, act) {
+  const copies = ["outdated", "newer"];
+  const state = setup(t, work({ ...faults, snapshot: () => copies.shift() }));
   const { next } = await state.execute(state.first);
   await state.until(100 + 3 * minute);
-  assert.equal((await state.execute(next)).operation.phase, "completed");
-  assert.deepEqual(started(state).at(-1), { kind: "fresh" });
+  await act(state, next);
+  await state.call("close_session");
+  return state.pool.take("last", "work").snapshot;
+}
+
+test("an empty browser replaces the copy once the agent knows", async (t) => {
+  assert.equal(await replaced(t, {}, (state, next) => state.execute(next)), "newer");
+});
+
+test("a site that was cleared in an empty browser stays cleared", async (t) => {
+  const faults = { clear: async () => ({ cleared: true, tabs: [page(1)] }) };
+  const site = "example.com";
+  const copy = await replaced(t, faults, (state, operation) =>
+    state.call("clear_site_data", { operation, site, confirm: site }),
+  );
+  assert.equal(copy, "newer");
+});
+
+test("an empty browser that nobody heard of keeps the copy", async (t) => {
+  const held = gate();
+  const begun = gate();
+  let starts = 0;
+  function start() {
+    starts += 1;
+    if (starts < 2) return undefined;
+    begun.resolve();
+    return held.promise;
+  }
+  const copy = await replaced(t, { start }, async (state, next) => {
+    const running = state.execute(next);
+    await begun.promise;
+    const cancelled = state.call("cancel", { operation: next });
+    held.resolve();
+    await Promise.all([running, cancelled]);
+  });
+  assert.equal(copy, "outdated");
 });
 
 test("an alarm is set before a browser is taken", async (t) => {

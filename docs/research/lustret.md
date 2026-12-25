@@ -217,9 +217,10 @@ address of its page without the query.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
-  After an image update a task with an unnamed profile ends at its next script,
-  so that no task keeps an outdated Chrome. A
-  [named profile](#named-profiles) starts fresh.
+  After an image update the next start uses the new image and
+  [moves the profile into it](profile-updates.md), so that no task keeps an
+  outdated Chrome. If that fails, the browser starts without its logins and the
+  first result says so with `loginsLost`.
 - A confirmed shutdown means that Cloudflare no longer reports the Container as
   running. A trial must check how that behaves when the connection to the
   Container fails.
@@ -437,9 +438,9 @@ script of a task borrows the profile under a new random ID. The profile returns
 only after the guest is confirmed stopped. If a browser had started, its new
 copy replaces the earlier one, also if there is none. A crash after a logout
 therefore cannot bring the earlier login back. A timeout alone never returns a
-profile. A repeated or late message cannot affect a later run. A copy from
-another image, or one that Cloudflare may already have deleted, starts a fresh
-profile under the same name.
+profile. A repeated or late message cannot affect a later run. A copy
+that Cloudflare may already have deleted starts a fresh profile under the same
+name.
 
 An idle save returns the profile as well. The task keeps its ID and borrows the
 newest copy again for its next script. Another task can use the profile in
@@ -449,9 +450,8 @@ the task. Without a confirmed stop within 30 seconds nothing is saved.
 The owner accepted two consequences on 2026-12-23. After a crash the
 previous saved copy stays unused, so sites may need a new login. After an
 unconfirmed shutdown the profile stays unavailable until the controller
-verifies that the guest stopped. The owner also accepted a new login after
-each image update for the first version.
-[Keeping logins across image updates](profile-updates.md) is later work.
+verifies that the guest stopped. After an image update the runtime
+[moves the profile](profile-updates.md) into the new image.
 
 A snapshot contains the whole file system. Outside Chrome's profile, another
 task must not find what a script left there. browse lets a script write below

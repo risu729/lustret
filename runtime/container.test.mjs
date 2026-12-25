@@ -39,6 +39,7 @@ function filesystem({ report = () => "", unmount = () => 0 }) {
         mounted.resolve(137);
         return quick(0);
       }
+      if (argv.at(-1).includes("exec rm -rf")) return quick(0);
       if (argv[0] === "/usr/bin/umount") {
         steps.push(["unmount", ...argv.slice(1, -1)].join(" "));
         const code = unmount(argv);
@@ -58,7 +59,13 @@ function filesystem({ report = () => "", unmount = () => 0 }) {
 
 // A synthetic Container whose supervisor reports started at once. running and
 // monitor follow Cloudflare's reference.
-function setup({ prepare = async () => {}, begin = async () => {}, destroy, ...faults } = {}) {
+function setup({
+  prepare = async () => {},
+  begin = async () => {},
+  destroy,
+  lender = () => assert.fail("Nothing to move"),
+  ...faults
+} = {}) {
   const files = filesystem(faults);
   const calls = [];
   const signals = [];
@@ -109,6 +116,7 @@ function setup({ prepare = async () => {}, begin = async () => {}, destroy, ...f
       await prepare(given);
     },
     record: files.record,
+    lender,
   });
   return {
     calls,
@@ -253,11 +261,25 @@ test("a restore names the copy and no image", async () => {
   assert.deepEqual(calls[0][1], { containerSnapshot: { id: "copy" }, ...fixed });
 });
 
-test("a copy from another image starts nothing", async () => {
-  const { calls, start } = setup();
-  const snapshot = copy.replaceAll("a", "b");
-  await assert.rejects(start({ kind: "restore", snapshot }), /Outdated copy/u);
-  assert.deepEqual(calls, []);
+test("a copy from another image is moved before anything else", async () => {
+  const asked = [];
+  const begun = [];
+  // It cannot be started. move.test.mjs moves real files.
+  const lender = () => ({
+    async lend(id) {
+      asked.push([id, names()]);
+      throw new Error("synthetic");
+    },
+    async endLoan() {
+      asked.push("end");
+    },
+  });
+  const { calls, names, start } = setup({ lender, begin: async (emptied) => begun.push(emptied) });
+  await start({ kind: "restore", snapshot: `old sha256:${"b".repeat(64)}` });
+  assert.deepEqual(calls[0][1], { image, ...fixed });
+  assert.deepEqual(asked, [["old", ["start"]], "end", ["old", ["start"]], "end"]);
+  assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
+  assert.deepEqual(begun, [true]);
 });
 
 const endings = {
