@@ -1,3 +1,4 @@
+import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
@@ -97,6 +98,7 @@ export function session({
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), message TEXT, address TEXT,
     ended INTEGER NOT NULL
   )`);
+  const named = namedAccounts(sql);
   const coordinator = temporaryTask(storage, clock);
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
@@ -190,7 +192,10 @@ export function session({
     );
   }
   const openTabs = () =>
-    [...(run?.tabs ?? [])].map(([handle, { title }]) => ({ tab: handle, title }));
+    [...(run?.tabs ?? [])].map(([tab, { id, title }]) => {
+      const signIn = named.signIn(id);
+      return signIn ? { tab, title, signIn } : { tab, title };
+    });
 
   async function perform(owned, scope, { launch, profile }, send, idleLimit) {
     const { id, stopping } = owned.operation;
@@ -254,7 +259,8 @@ export function session({
     }
   }
 
-  // input is everything that decides what the operation does to a site. send
+  // input is everything that decides what the operation does to a site. accounts
+  // are the vault items to use from now on, if the agent names them. send
   // gets the browser, a signal to stop and the number of the chosen tab. limit is
   // how long it may go on after that signal.
   // owner is the takeover, if the owner acts instead of a script.
@@ -263,6 +269,7 @@ export function session({
     repeats = null,
     keepOpenMinutes,
     tab,
+    accounts,
     input,
     send,
     limit,
@@ -311,7 +318,9 @@ export function session({
           },
         };
       // No wait between admission and these lines.
+      if (accounts) named.name(accounts);
       if (admitted.launch) {
+        named.forget();
         run = { lease: new AbortController(), tabs: new Map(), savingAt: null, closing: null };
         sql.exec("UPDATE session SET clean = NULL");
         // The newest copy of a named profile, which another task may have saved.
@@ -400,11 +409,12 @@ export function session({
   }
 
   const tools = {
-    execute: ({ script, tab, ...args }) =>
+    execute: ({ script, tab, accounts, ...args }) =>
       admit({
         ...args,
         tab,
-        input: ["execute", script, tab ?? null],
+        accounts,
+        input: ["execute", script, tab ?? null, ...(accounts ? [accounts] : [])],
         limit: stopLimit,
         send: (browser, stopping, id) => browser.run({ script, tab: id }, stopping),
       }),
@@ -597,6 +607,8 @@ export function session({
         },
       };
     },
+    // One question of managed Pateat in the current browser.
+    answerPateat: (body) => (cleaned ? null : named.answer(body)),
     // Whether this task runs an operation in its browser, leaves it idle or is
     // giving it back. An idle one begins its save at freeAt unless it is used
     // again. This changes nothing and waits for nothing.

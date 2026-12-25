@@ -82,7 +82,8 @@ export class Task extends DurableObject {
 
   // VAULT, SERVICE, PATEAT and ASSETS will come together. They are not deployed yet.
   // PATEAT is its verified receipt. Without them Chrome starts without Pateat.
-  #vault = this.env.PATEAT && vaultLaunches(this.env.VAULT);
+  #vault =
+    this.env.PATEAT && vaultLaunches(this.env.VAULT, (body) => this.#session.answerPateat(body));
 
   #owned() {
     return this.ctx.exports.Browsers.getByName(owner);

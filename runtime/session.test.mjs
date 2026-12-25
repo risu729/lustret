@@ -315,6 +315,100 @@ test("tab handles belong to one browser", async (t) => {
   assert.notEqual(three.tabs[0].tab, eight.tab);
 });
 
+const [job, home] = [crypto.randomUUID(), crypto.randomUUID()];
+const choice = {
+  site: "login.example",
+  state: "choose_account",
+  accounts: [
+    { id: job, name: "Work", username: "a@login.example" },
+    { id: home, name: "Home", username: null },
+  ],
+};
+const notice = (tab, named = [], extra = {}) => ({
+  op: "notice",
+  tab,
+  named,
+  notice: { ...choice, ...extra },
+});
+
+test("the agent learns why a sign-in waits and names an account", async (t) => {
+  const state = setup(t, { run: () => outcome({ tabs: [page(7), page(8)] }) });
+  const tell = (body) => assert.deepEqual(state.task.answerPateat(body), {});
+  const shown = async () => (await state.call("status")).tabs.map(({ signIn }) => signIn ?? null);
+  const accounts = () => state.task.answerPateat({ op: "accounts" }).accounts;
+  assert.deepEqual(accounts(), []);
+  const one = await state.execute(state.first);
+  assert.equal("signIn" in one.tabs[0], false);
+  tell(notice(8, [], { more: 3 }));
+  assert.deepEqual(await shown(), [null, { ...choice, more: 3 }]);
+
+  // The old question disappears at once, before Pateat has reacted.
+  const two = await state.execute(one.next, { tab: one.tabs[1].tab, accounts: [job, home, job] });
+  assert.deepEqual(two.tabs, one.tabs);
+  assert.deepEqual(accounts(), [job, home].toSorted());
+  // One that was still on its way changes nothing. The order says nothing.
+  tell(notice(8));
+  assert.deepEqual(await shown(), [null, null]);
+  tell(notice(8, [home, job]));
+  tell(notice(7, [job, home], { state: "paused", accounts: [] }));
+  assert.deepEqual(await shown(), [{ ...choice, state: "paused", accounts: [] }, choice]);
+  tell({ op: "notice", tab: 8, notice: null });
+  assert.equal((await shown())[1], null);
+
+  // Names stay for the task. A new browser uses the same numbers for other tabs.
+  tell(notice(8, [job, home]));
+  await state.until(state.at + 4 * minute);
+  const three = await state.execute(two.next);
+  assert.deepEqual(await shown(), [null, null]);
+  assert.equal(accounts().length, 2);
+  await state.execute(three.next, { accounts: [] });
+  assert.deepEqual(accounts(), []);
+});
+
+test("a refused or repeated call names no account", async (t) => {
+  const state = setup(t);
+  const accounts = () => state.task.answerPateat({ op: "accounts" }).accounts;
+  assert.deepEqual(await state.execute(crypto.randomUUID(), { accounts: [job] }), {
+    refused: "stale_operation",
+  });
+  assert.deepEqual(accounts(), []);
+  const { next } = await state.execute(state.first, { accounts: [job] });
+  await state.execute(next, { accounts: [home] });
+  // The same script with another account is another operation.
+  assert.deepEqual(await state.execute(next, { accounts: [job] }), { refused: "stale_operation" });
+  assert.deepEqual(await state.execute(next), { refused: "stale_operation" });
+  assert.equal((await state.execute(next, { accounts: [home] })).result, null);
+  assert.deepEqual(accounts(), [home]);
+});
+
+test("a notice that Pateat would not send is refused", async (t) => {
+  const state = setup(t);
+  await state.execute(state.first);
+  const refused = [
+    { op: "accounts", extra: 1 },
+    { op: "notice", tab: 1 },
+    { op: "notice", tab: "1", notice: null },
+    notice(-1),
+    notice(1, ["not an ID"]),
+    notice(1, [], { site: "" }),
+    notice(1, [], { state: "signed_in" }),
+    notice(1, [], { accounts: Array.from({ length: 21 }, () => choice.accounts[0]) }),
+    notice(1, [], { more: -1 }),
+    notice(1, [], { note: "synthetic" }),
+  ];
+  for (const body of refused) assert.equal(state.task.answerPateat(body), null);
+  const name = `${"a".repeat(127)}😀`;
+  state.task.answerPateat(notice(1, [], { accounts: [{ id: job, name, username: name }] }));
+  const [{ signIn }] = (await state.call("status")).tabs;
+  assert.equal(signIn.accounts[0].name, `${"a".repeat(127)}\ufffd`);
+  // Tabs that are gone cannot pile up.
+  for (let id = 2; id < 102; id += 1) state.task.answerPateat(notice(id));
+  assert.equal("signIn" in (await state.call("status")).tabs[0], false);
+  await state.call("close_session");
+  await state.until(state.at + 3 * day);
+  assert.equal(state.task.answerPateat({ op: "accounts" }), null);
+});
+
 test("three minutes without use save the profile for the same task", async (t) => {
   const state = setup(t);
   const { next } = await state.execute(state.first);

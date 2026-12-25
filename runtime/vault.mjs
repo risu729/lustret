@@ -1,3 +1,5 @@
+import { isQuestion } from "./accounts.mjs";
+
 // The way of managed Pateat to the owner's vault. Recludat answers, but knows no
 // browser. This side checks that the question comes from the current launch.
 const address = "http://pateat.invalid/vault";
@@ -10,8 +12,9 @@ const patience = 5000;
 const ignore = () => {};
 
 // The vault that each launch of one task may use. Only the newest launch gets an
-// answer, and none does after close.
-export function vaultLaunches(vault, wait = patience) {
+// answer, and none does after close. answer replies to the questions about the
+// agent's choice of an account, which this side decides without the vault.
+export function vaultLaunches(vault, answer, wait = patience) {
   let current = null;
   // Recludat would otherwise keep an unfinished scan for 15 seconds.
   const end = (launchId) => void Promise.try(() => vault.end(launchId)).catch(ignore);
@@ -37,7 +40,9 @@ export function vaultLaunches(vault, wait = patience) {
     },
     async ask(id, body) {
       const launch = current;
-      if (!launch?.account || launch.id !== id) return null;
+      if (!launch || launch.id !== id) return null;
+      if (isQuestion(body)) return answer(body);
+      if (!launch.account) return null;
       const { userId, keyGeneration, region, server } = launch.account;
       // Recludat names Bitwarden's cloud by its region or a Vaultwarden server by
       // its origin. JSON leaves out the other one.

@@ -69,6 +69,7 @@ with an empty 403. Pateat's
 [document](https://github.com/risu729/pateat/blob/main/docs/architecture.md#managed-catalog-sessions)
 lists the bodies. The object answers `session` itself with the account of the
 launch and either its Bitwarden cloud `region` or its Vaultwarden `server`. It
+also answers the questions about [the agent's choice](#choosing-an-account). It
 passes the others to Recludat with the account of the launch, so that the guest
 cannot name another one.
 
@@ -213,21 +214,60 @@ work from transport costs.
 
 Use Pateat's configured default when its existing rules resolve a unique
 choice. If multiple candidates remain or policy requires a person to
-choose every time, stop and report that a choice is needed. Never accept a
-login name through the browser tool or return other candidate labels.
-[Delegated choice](https://github.com/risu729/pateat/issues/2190) is future
-work. A valid selection cannot turn permission to fill into permission
-to submit.
+choose every time, stop and report that a choice is needed.
+[The agent can then choose](#choosing-an-account). A valid selection cannot turn
+permission to fill into permission to submit.
 
-Keep selection handles and labels inside the extension. Return only the needed
-value, current eligible code or bound assertion through the private path. Verify
-RP ID, challenge, credential selection, origin, counter and policy. By default,
-a selected passkey can sign without a second confirmation or re-entry of the
-master password. Respect stricter user settings. UP and UV flags cannot certify
-approval for an unrelated action. Compromise of the privileged extension or
-relay can affect the entire connected vault even when individual transfers are
-small. Never send vault keys, provider tokens, seeds or signing keys to the
-guest. Page scripts and observers may still see values entered into a page.
+Return only the needed value, current eligible code or bound assertion through
+the private path. Verify RP ID, challenge, credential selection, origin, counter
+and policy. By default, a selected passkey can sign without a second
+confirmation or re-entry of the master password. Respect stricter user settings.
+UP and UV flags cannot certify approval for an unrelated action. Compromise of
+the privileged extension or relay can affect the entire connected vault even
+when individual transfers are small. Never send vault keys, provider tokens,
+seeds or signing keys to the guest. Page scripts and observers may still see
+values entered into a page.
+
+## Choosing an account
+
+The owner decided on 2026-12-24 that the agent learns when a sign-in stops
+because several accounts match, and that it chooses one by the ID of its vault
+item. Nothing has to be named beforehand. This replaces the earlier rule that no
+candidate leaves the extension
+([pateat#2190](https://github.com/risu729/pateat/issues/2190)).
+
+```text
+execute({ script: "await page.goto('https://login.example')" })
+  -> tabs: [{ tab, title, signIn: {
+       site: "login.example", state: "choose_account",
+       accounts: [{ id: "81bc...", name: "Work", username: "a@login.example" }] } }]
+execute({ tab, accounts: ["81bc..."], script: "await page.reload()" })
+  -> Pateat signs in with that item in the same browser
+```
+
+[Pateat](https://github.com/risu729/pateat/blob/main/docs/architecture.md#managed-catalog-sessions)
+asks the task's object which items are named and tells it why a tab waits. The
+object [answers both itself](../../runtime/accounts.mjs), so neither reaches
+Recludat. The site cannot read them, because nothing of it is written into the
+page.
+
+- `accounts` is a list of up to 20 items. It replaces the earlier one in the
+  same turn as the operation is admitted, so a refused or repeated call changes
+  nothing. It is kept for the whole task, also while no browser runs.
+- A notice carries the list that Pateat knew. The reply shows it only while the
+  task still has that list, so an answered question disappears at once.
+- Notices belong to one browser. They name a tab by Chrome's number, which the
+  [test of the built image](../../runtime/built.mjs) compares with the number
+  from `browse`.
+- The names and usernames of the matching items reach the agent. Passwords,
+  codes and items of other sites do not.
+- Pateat still decides whether an item belongs to the site and may be used. An
+  item of another site changes nothing on this one. An ID that Pateat cannot use
+  at all stops every new sign-in with `unknown_account` until it is corrected.
+
+Pateat decides after the page has loaded, so the reply to the first `execute`
+can come too early. `status` shows the notice then. The pinned Pateat 0.1.0 does
+not ask these questions yet, and the deployed Lustret does not load Pateat.
 
 ## Automatic delivery without a cross-repository writer
 
