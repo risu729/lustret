@@ -447,9 +447,15 @@ only after the guest is confirmed stopped. If a script or the owner has used the
 browser, its new copy replaces the earlier one, also if there is none. A crash
 after a logout therefore cannot bring the earlier login back. A timeout alone
 never returns a profile. A repeated or late message cannot affect a later run. A
-copy that Cloudflare may already have deleted starts a fresh profile under the
-same ID. A profile that never had a browser is
-dropped once no task has opened with it for three days.
+copy that Cloudflare may already have deleted is not used.
+
+A profile that no script or owner has used for 29 days is deleted, because
+Cloudflare deletes its copy after 30. The owner chose this on 2026-12-26 over a
+button that deletes one. Without a copy, for example after a crash, the same
+time counts from the last use. A profile that never had a browser goes after
+three days. A task that has asked for a profile within three days still finds
+it, but then without the logins of a copy that is too old. If it was used, a new
+copy starts the time again.
 
 An idle save returns the profile as well. The task keeps its ID and borrows the
 newest copy again for its next script. Another task can use the profile in

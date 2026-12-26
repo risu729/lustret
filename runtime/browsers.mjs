@@ -1,7 +1,7 @@
 // One private instance per owner. It decides which tasks may run a browser and
-// which one of them uses a profile that keeps its logins. A task keeps both until its guest is
-// confirmed stopped, so a lost controller cannot free a browser or a profile
-// that may still change.
+// which one of them uses a profile that keeps its logins. A task keeps both until
+// its guest is confirmed stopped, so a lost controller cannot free a browser or a
+// profile that may still change.
 const browsers = 5;
 const day = 24 * 60 * 60 * 1000;
 // Cloudflare deletes a copy 30 days after it was made or last restored.
@@ -55,15 +55,6 @@ export function ownerBrowsers(storage, clock = Date.now) {
     task TEXT PRIMARY KEY, version INTEGER NOT NULL, at INTEGER NOT NULL,
     profile TEXT, state TEXT, running INTEGER NOT NULL
   )`);
-  // Earlier versions knew a profile by its name. The owner gave those up. One of
-  // these versions can run again in between and leave the profiles with an ID.
-  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'profiles'").toArray().length) {
-    sql.exec("DROP TABLE profiles");
-    const old = "NOT IN (SELECT id FROM kept_profiles)";
-    sql.exec(`DELETE FROM missed_copies WHERE profile ${old}`);
-    sql.exec(`DELETE FROM lost_profiles WHERE name ${old}`);
-    sql.exec(`DELETE FROM shown_tasks WHERE profile IS NOT NULL AND profile ${old}`);
-  }
   // Since when it has this state, and when that ends if nothing happens. An
   // earlier version writes only the first table, so the versions must be equal.
   sql.exec(`CREATE TABLE IF NOT EXISTS shown_times (
@@ -112,17 +103,38 @@ export function ownerBrowsers(storage, clock = Date.now) {
 
   const find = (profile) =>
     sql.exec("SELECT * FROM kept_profiles WHERE id = ?", profile).toArray()[0] ?? null;
+  // Delete the profiles whose copy is too old. One without a copy goes as long after
+  // its last use. A task can still come back to a profile that it has asked for, so
+  // one that never had a browser stays for that time too.
+  function forget() {
+    const now = clock();
+    sql.exec(
+      `DELETE FROM kept_profiles WHERE coalesce(saved_at, last_used, 0) <= ?
+       AND max(opened, coalesce(last_used, 0)) < ?
+       AND NOT EXISTS (SELECT 1 FROM runs WHERE profile = id)`,
+      now - kept,
+      now - told,
+    );
+    const gone = "NOT IN (SELECT id FROM kept_profiles)";
+    sql.exec(`DELETE FROM missed_copies WHERE profile ${gone}`);
+    sql.exec(`DELETE FROM lost_profiles WHERE name ${gone}`);
+  }
 
   return {
     // Add a profile under a new random ID. A call whose reply was lost leaves one
     // that no task ever uses.
     create(profile, name) {
-      const now = clock();
-      sql.exec("DELETE FROM kept_profiles WHERE last_used IS NULL AND opened < ?", now - told);
-      sql.exec("INSERT INTO kept_profiles VALUES (?, ?, ?, NULL, NULL, NULL)", profile, name, now);
+      forget();
+      sql.exec(
+        "INSERT INTO kept_profiles VALUES (?, ?, ?, NULL, NULL, NULL)",
+        profile,
+        name,
+        clock(),
+      );
     },
     // Tell whether a task can open with this profile. It then stays for that task.
     open(profile) {
+      forget();
       sql.exec("UPDATE kept_profiles SET opened = ? WHERE id = ?", clock(), profile);
       return find(profile) !== null;
     },
@@ -234,6 +246,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
     // For the owner's page, the last changed task first. It has nothing of what
     // a site or a script has written.
     overview() {
+      forget();
       const tasks = sql
         .exec(
           `SELECT task, profile, state, running, since, until
@@ -295,6 +308,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
     },
     // The most recently used ones, for list_profiles.
     list() {
+      forget();
       return {
         profiles: sql
           .exec(
