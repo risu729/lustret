@@ -24,8 +24,14 @@ const bounded = (max) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
 const count = (max = Number.MAX_SAFE_INTEGER) =>
   v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(max));
 const list = (schema, max = limits.list) => v.pipe(v.array(schema), v.maxLength(max));
-// A name the agent can repeat exactly. It is no path, host or permission.
-const profile = v.pipe(v.string(), v.regex(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/));
+// What a profile is for, in the agent's words. It is one line, without spaces at
+// its ends and without marks that change the direction of the text around it.
+const marks = String.raw`\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069`;
+const profileName = v.pipe(
+  v.string(),
+  v.maxLength(64),
+  v.regex(new RegExp(String.raw`^[^\s${marks}](?:[^${marks}]*[^\s${marks}])?$`)),
+);
 const tab = bounded(64);
 export const accounts = list(uuid, limits.accounts);
 // A bare host name. The runtime finds the registrable domain.
@@ -34,7 +40,11 @@ const site = v.pipe(v.string(), v.maxLength(253), v.regex(/^[^\s/:@?#\\]+$/));
 const fileName = v.pipe(v.string(), v.maxLength(255), v.regex(/^[^/\\\u0000-\u001f\u007f]+$/));
 
 export const inputs = {
-  open_session: v.strictObject({ profile: v.optional(profile) }),
+  // The runtime tells an agent that passes a name as profile where the IDs are.
+  open_session: v.strictObject({
+    profile: v.optional(bounded(64)),
+    newProfile: v.optional(profileName),
+  }),
   list_profiles: v.strictObject({}),
   execute: v.strictObject({
     task: uuid,
@@ -123,10 +133,16 @@ const receipt = {
 // Validate the private reply as strictly as the request. A new runtime
 // property cannot silently become a tool result.
 export const outputs = {
-  open_session: v.strictObject({ task: uuid, next: uuid }),
+  open_session: v.strictObject({ task: uuid, next: uuid, profile: v.optional(uuid) }),
   list_profiles: v.strictObject({
     profiles: list(
-      v.strictObject({ name: profile, lastUsed: v.nullable(time), busy: v.boolean() }),
+      v.strictObject({
+        profile: uuid,
+        name: profileName,
+        // Null before its first use.
+        lastUsed: v.nullable(time),
+        busy: v.boolean(),
+      }),
     ),
   }),
   execute: v.strictObject({
@@ -175,6 +191,10 @@ export const refusals = {
     "No operation with the same arguments has an unknown outcome. Omit repeats. One with other arguments may still be unknown, so check the page first.",
   profile_in_use:
     "Another task is using this profile. Repeat this call later with the same operation ID, or open a session without the profile.",
+  unknown_profile:
+    "There is no profile with this ID. list_profiles has the IDs. To make a new profile, open a session with its name in newProfile.",
+  two_profiles:
+    "Pass the ID of a profile in profile, or the name of a new one in newProfile, but not both.",
   profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",
   logins_unavailable:
     "The saved logins of this profile could not be loaded this time, which can happen right after an update of Lustret. Nothing ran and nothing is lost. After a minute repeat the execute or clear_site_data call with the same operation ID, not status or cancel. Until then only a session without this profile can go on.",

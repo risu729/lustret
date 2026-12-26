@@ -16,7 +16,14 @@ type Acts = Pick<Stage, "start" | "finish" | "stop" | "reopen">;
 
 function Owner({ owner, since }: Pick<View, "owner" | "since">) {
   const now = useNow();
-  return since === null ? owner : `${owner}, ${lasted(now - since)}`;
+  return (
+    <span className="flex text-xs text-muted-foreground">
+      <span className="truncate">{owner}</span>
+      {since !== null && (
+        <span className="flex-none whitespace-pre">{`, ${lasted(now - since)}`}</span>
+      )}
+    </span>
+  );
 }
 
 // The request takes the place of the state while the owner acts. A click with the
@@ -125,9 +132,7 @@ export function PanelOver({
               <Dot who={who} active={shown.active} />
               <div className="flex min-w-0 flex-col">
                 <span className="font-semibold">{status}</span>
-                <span className="truncate text-xs text-muted-foreground">
-                  <Owner owner={view.owner} since={view.since} />
-                </span>
+                <Owner owner={view.owner} since={view.since} />
               </div>
             </div>
           )}
@@ -207,7 +212,7 @@ export function CardOver({
     >
       <div>
         <h1 className="text-xl/7 font-semibold">{title}</h1>
-        <div className="text-muted-foreground">{owner}</div>
+        <div className="wrap-anywhere text-muted-foreground">{owner}</div>
       </div>
       {urgent && message !== "" && (
         <div className="wrap-anywhere whitespace-pre-wrap">{message}</div>
@@ -256,8 +261,8 @@ function Layers({ view, desk, children }: { view: View; desk: ReactNode; childre
   );
 }
 
-// The key of this component has to change with place and name.
-export function StagePage({ live, place, name }: { live: Live; place: Place; name: string }) {
+// The key of this component has to change with place and id.
+export function StagePage({ live, place, id }: { live: Live; place: Place; id: string }) {
   const navigate = useNavigate();
   const desk = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage>(null);
@@ -265,11 +270,11 @@ export function StagePage({ live, place, name }: { live: Live; place: Place; nam
   useEffect(() => {
     if (!desk.current) return undefined;
     const moved = (profile: string) =>
-      void navigate({ to: "/profile/$name", params: { name: profile }, replace: true });
-    const next = open(window, { live, place, name, desk: desk.current, draw, moved });
+      void navigate({ to: "/profile/$profile", params: { profile }, replace: true });
+    const next = open(window, { live, place, id, desk: desk.current, draw, moved });
     stage.current = next;
     return next.close;
-  }, [live, place, name, navigate]);
+  }, [live, place, id, navigate]);
   const acts = {
     start: () => stage.current?.start(),
     finish: () => stage.current?.finish(),

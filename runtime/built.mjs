@@ -289,8 +289,8 @@ test("a task opens without a Container", limit, async (t) => {
 
 test("Chrome in the image serves one profile to two tasks", limit, async (t) => {
   const { use, guests } = await connected(t);
-  async function visit(heading) {
-    const { task, next: operation } = await use("open_session", { profile: "shop" });
+  async function visit(heading, which) {
+    const { task, next: operation, profile } = await use("open_session", which);
     const { result, tabs, images } = await use("execute", {
       task,
       operation,
@@ -313,9 +313,10 @@ return [await page.textContent("h1"), await page.screenshot(), left];`,
     assert.equal((await use("list_profiles", {})).profiles[0].busy, true);
     assert.equal((await use("close_session", { task })).closed, true);
     assert.equal((await use("list_profiles", {})).profiles[0].busy, false);
+    return profile;
   }
-  await visit("First");
-  await visit("Second");
+  const profile = await visit("First", { newProfile: "Shop" });
+  await visit("Second", { profile });
   // The second one starts from the copy that the first one left.
   const [[, first], [, second]] = guests();
   assert.match(first, /^lustret@sha256:/u);
@@ -324,16 +325,16 @@ return [await page.textContent("h1"), await page.screenshot(), left];`,
 
 test("a profile moves into the image of a later release", limit, async (t) => {
   const { use, guests, update } = await connected(t);
-  async function visit() {
-    const { task, next: operation } = await use("open_session", { profile: "shop" });
+  async function visit(which) {
+    const { task, next: operation, profile } = await use("open_session", which);
     const { result } = await use("execute", { task, operation, script: "return page.url();" });
     await use("close_session", { task });
-    return result;
+    return { result, profile };
   }
-  await visit();
+  const { profile } = await visit({ newProfile: "Shop" });
   await update();
   // The move compares both sides, so this means that it was complete.
-  assert.equal((await visit()).loginsLost, undefined);
+  assert.equal((await visit({ profile })).result.loginsLost, undefined);
   const [[, old], ...others] = guests();
   assert.match(old, /^lustret@sha256:/u);
   const kinds = others.map(([, image]) => image.replace(/-[0-9a-f-]+(?::latest)?$/u, ""));
@@ -345,7 +346,7 @@ test("a profile moves into the image of a later release", limit, async (t) => {
 
 test("a client's files reach Chrome and its downloads reach the client", limit, async (t) => {
   const { use, send } = await connected(t);
-  const { task, next } = await use("open_session", { profile: "shop" });
+  const { task, next } = await use("open_session", { newProfile: "Shop" });
   const note = "synthetic upload";
   const upload = await use("create_upload", { task, name: "請求 1.txt", bytes: note.length });
   assert.equal((await send(upload.url, { method: "PUT", body: "too short" })).status, 400);

@@ -21,16 +21,16 @@ export function app(live: Live, history?: RouterHistory) {
     getParentRoute: () => root,
     path: "/task/$task",
     component: function TaskPage() {
-      const { task: name } = task.useParams();
-      return <StagePage key={name} live={live} place="task" name={name} />;
+      const { task: id } = task.useParams();
+      return <StagePage key={id} live={live} place="task" id={id} />;
     },
   });
   const profile = createRoute({
     getParentRoute: () => root,
-    path: "/profile/$name",
+    path: "/profile/$profile",
     component: function ProfilePage() {
-      const { name } = profile.useParams();
-      return <StagePage key={name} live={live} place="profile" name={name} />;
+      const { profile: id } = profile.useParams();
+      return <StagePage key={id} live={live} place="profile" id={id} />;
     },
   });
   const routeTree = root.addChildren([list, task, profile]);

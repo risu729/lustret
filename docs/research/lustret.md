@@ -11,11 +11,11 @@ the text records an owner decision.
 Run Linux Chrome Stable on demand in Cloudflare Containers. A fixed image
 provides a reproducible base. Keep Chrome alive between calls in a task.
 A compatible Container snapshot can cache a named profile. An incompatible
-profile starts a new generation under the same name. The selected file system
+profile starts a new generation under the same ID. The selected file system
 is FUSE with a pinned TigrisFS fix. See [file transfer](lustret-files.md)
 for the parts that still need an end-to-end test.
 
-A caller authorized to use the browser may reuse a known profile name across
+A caller authorized to use the browser may reuse a known profile across
 conversations, clients and jobs for the same owner. Only one task at a time
 can use it. Tasks retain separate tabs, files and execution state. A fresh
 unnamed profile is available for one task. Pateat applies its existing login
@@ -116,8 +116,8 @@ separately.
 
 | Tool | Expected behavior |
 | --- | --- |
-| `open_session` | Accept an optional profile name. Return an opaque task reference and initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
-| `list_profiles` | Return the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
+| `open_session` | Accept the ID of a profile, or the name of a new one. Return an opaque task reference, the profile's ID and the initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
+| `list_profiles` | Return the ID and name of the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
 | `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
 | `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
@@ -430,8 +430,13 @@ open and keeps that embedded data, as in Chrome.
 ### Named profiles
 
 Authorized clients, conversations and scheduled jobs can share a known
-profile of the same owner. A name does not select vault permissions,
-settings or a network. Keep tabs, files and operation receipts task-local.
+profile of the same owner. Lustret issues a random ID for each new one, and
+only that ID selects it. The name is what the agent has called it. It is only
+shown, and several profiles can have the same one. The owner decided this on
+2026-12-26. Until then the name selected the profile, so two conversations with
+the same name in mind shared one without knowing. The profiles from before
+were given up. A profile does not select vault permissions, settings or a
+network. Keep tabs, files and operation receipts task-local.
 Only one task at a time can use it. See the
 [evaluation of concurrent use](concurrent-tasks.md).
 
@@ -443,7 +448,7 @@ browser, its new copy replaces the earlier one, also if there is none. A crash
 after a logout therefore cannot bring the earlier login back. A timeout alone
 never returns a profile. A repeated or late message cannot affect a later run. A
 copy that Cloudflare may already have deleted starts a fresh profile under the
-same name.
+same ID. An ID that no task has used after three days is dropped.
 
 An idle save returns the profile as well. The task keeps its ID and borrows the
 newest copy again for its next script. Another task can use the profile in

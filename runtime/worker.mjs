@@ -92,6 +92,11 @@ export class Browsers extends OwnObject {
       this.#browsers.release(run, state);
       this.#push();
     },
+    create: (profile, name) => {
+      this.#browsers.create(profile, name);
+      this.#push();
+    },
+    has: (profile) => this.#browsers.has(profile),
     tell: (task, state) => {
       this.#browsers.tell(task, state);
       this.#push();
@@ -407,8 +412,19 @@ export class Runtime extends WorkerEntrypoint {
   async call(name, args, token) {
     await checkPublic(this, token);
     const { Browsers: shared, Task: tasks } = this.ctx.exports;
-    if (name === "open_session")
-      return ask(this.env, tasks.getByName(crypto.randomUUID()), "open", args.profile ?? null);
+    if (name === "open_session") {
+      const known = shared.getByName(owner);
+      const { newProfile } = args;
+      let { profile = null } = args;
+      if (newProfile !== undefined) {
+        if (profile !== null) return { refused: "two_profiles" };
+        profile = crypto.randomUUID();
+        await ask(this.env, known, "create", profile, newProfile);
+      } else if (profile !== null && !(await ask(this.env, known, "has", profile)))
+        return { refused: "unknown_profile" };
+      const opened = await ask(this.env, tasks.getByName(crypto.randomUUID()), "open", profile);
+      return { ...opened, ...(profile !== null && { profile }) };
+    }
     if (name === "list_profiles") return ask(this.env, shared.getByName(owner), "list");
     const { task, ...rest } = args;
     return ask(this.env, tasks.getByName(task), "call", name, rest);

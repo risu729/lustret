@@ -36,7 +36,7 @@ const statistics = {
   owner: 0,
 };
 const liveWith = (tasks, known = {}) => {
-  const profiles = [{ name: "shop", lastUsed: 0, keptUntil: null }];
+  const profiles = [{ id: "shop", name: "My shop", lastUsed: 0, keptUntil: null }];
   const all = { browsers: 5, profiles, tasks };
   const now = { all, statistics, connected: true, losses: 0, returns: 0, ...known };
   return { get: () => now, subscribe: () => () => {} };
@@ -63,18 +63,18 @@ test("the first page has a button for each thing that the owner can do", async (
   assert.deepEqual(controls(html), [
     "Stop the browser: Unnamed",
     "Take over: Unnamed",
-    "Stop the browser: shop",
-    "Watch: shop",
+    "Stop the browser: My shop",
+    "Watch: My shop",
   ]);
   assert.match(html, /href="\/task\/7"/u);
   assert.match(html, /href="\/profile\/shop"/u);
   for (const text of ["2 of 5 browsers running", "1.0 h", "Average script time"])
     assert(html.replaceAll("<!-- -->", "").includes(text), text);
   const busy = await page("/", liveWith([{ ...own, state: "working" }]));
-  assert.deepEqual(controls(busy), ["Stop the browser: shop (off)", "Watch: shop"]);
+  assert.deepEqual(controls(busy), ["Stop the browser: My shop (off)", "Watch: My shop"]);
   // The first list is there before anything can be sent or the statistics have come.
   const early = await page("/", liveWith([own], { connected: false, statistics: null }));
-  assert.deepEqual(controls(early), ["Stop the browser: shop (off)", "Watch: shop"]);
+  assert.deepEqual(controls(early), ["Stop the browser: My shop (off)", "Watch: My shop"]);
   assert(!early.includes(">0 h<"));
   assert.match(await page("/", liveWith([], { losses: 1 })), /Reconnecting/u);
   const none = { browsers: 5, profiles: [], tasks: [] };

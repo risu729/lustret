@@ -1,4 +1,5 @@
-// What the list of all profiles says. It shows no site and nothing that the AI wrote.
+// What the list of all profiles says. It shows no site. Of what the AI
+// wrote it has only the names of the profiles.
 import type { Who } from "./describe.ts";
 import {
   type Profile,
@@ -10,6 +11,7 @@ import {
   day,
   hour,
   lasted,
+  short,
 } from "./tasks.ts";
 
 // In US dollars, by Cloudflare's prices of 2026-12 for a browser that waits.
@@ -44,6 +46,9 @@ function detail(task: Task, now: number) {
   }
   return task.since ? (states[task.state][3]?.(lasted(now - task.since)) ?? "") : "";
 }
+const title = ({ profile }: { profile: Profile | null }) => profile?.name ?? "Unnamed";
+const used = (profile: Profile | null) =>
+  profile?.lastUsed ? `Last used ${dated(profile.lastUsed)}` : "Not used yet";
 function login(profile: Profile | null, running: boolean) {
   if (profile && running) return "In use";
   const until = profile?.keptUntil ?? 0;
@@ -59,8 +64,10 @@ export function rows({ profiles, tasks }: Pick<Tasks, "profiles" | "tasks">) {
   const unnamed = tasks
     .filter(({ profile }) => profile === null)
     .map((task) => line(task.task, null, task));
-  const named = profiles.map((profile) => line(profile.name, profile, choose(tasks, profile.name)));
-  return [...named, ...unnamed]
+  const kept = profiles.map((profile) => line(profile.id, profile, choose(tasks, profile.id)));
+  const all = [...kept, ...unnamed];
+  const often = Map.groupBy(all, title);
+  return all
     .toSorted((one, other) => rank(one) - rank(other))
     .map(({ id, profile, task }) => {
       const running = task?.running === true;
@@ -69,13 +76,14 @@ export function rows({ profiles, tasks }: Pick<Tasks, "profiles" | "tasks">) {
         : (["Not in use", "nobody", "Open"] as const);
       return {
         id,
-        named: profile !== null,
-        name: profile?.name ?? "Unnamed",
+        kept: profile !== null,
+        name: title({ profile }),
+        // The start of the ID, if another row has the same name.
+        mark: (often.get(title({ profile }))?.length ?? 0) > 1 ? short(id) : null,
         state,
         who,
         active: task?.state === "working",
-        detail: (now: number) =>
-          task ? detail(task, now) : `Last used ${dated(profile?.lastUsed ?? 0)}`,
+        detail: (now: number) => (task ? detail(task, now) : used(profile)),
         login: login(profile, running),
         action,
         urgent: task?.state === "asking" || task?.state === "away",

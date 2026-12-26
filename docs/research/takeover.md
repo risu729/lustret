@@ -214,7 +214,7 @@ the other one stays in front until the script ends, because browse runs nothing
 else in that first tab before then. We checked this with a picture of the screen
 in the [local trial](fixtures/session/README.md) on 2026-12-25.
 
-The page of a named profile, `/profile/` and its name, stays open across tasks.
+The page of a named profile, `/profile/` and its ID, stays open across tasks.
 It shows the task that runs with this profile, or the last one that asked for a
 person. The page of one task goes on to the next task of its profile once its
 own has ended. The [object of all browsers](../../runtime/browsers.mjs) keeps
@@ -247,7 +247,8 @@ notices or, on a phone, the button for the keyboard.
 `/` lists every profile and every task without one, with its state and since
 when it is in that. A browser can be stopped there too, unless a script runs.
 The list and every other page say when a task needs its owner. It names no site
-and shows no request.
+and shows no request. A name can occur twice, so such a row also has the first
+eight characters of its ID.
 
 It also shows how many hours the browsers ran in the last 30 days, by day and by
 profile, how often agents asked for a person and the owner took over, and how

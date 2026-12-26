@@ -90,13 +90,17 @@ async function call(server, name, args = {}) {
   return parseReply(name, await response.json());
 }
 
-test("tasks share the named profiles of one owner", { timeout: 60_000 }, async (t) => {
+const create = (server) => call(server, "open_session", { newProfile: "My shop" });
+
+test("tasks share the kept profiles of one owner", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
   assert.deepEqual(await call(server, "list_profiles"), { profiles: [] });
-  const one = await call(server, "open_session", { profile: "shop" });
-  const two = await call(server, "open_session", { profile: "shop" });
+  const one = await create(server);
+  const { profile } = one;
+  const two = await call(server, "open_session", { profile });
   assert.notEqual(one.task, two.task);
+  assert.equal(two.profile, profile);
   const execute = ({ task, next }, code) =>
     call(server, "execute", { task, operation: next, script: code });
 
@@ -108,8 +112,16 @@ test("tasks share the named profiles of one owner", { timeout: 60_000 }, async (
   assert.deepEqual([refused, use], ["profile_in_use", "idle"]);
   const wait = Date.parse(freeAt) - Date.now();
   assert(wait > 2 * 60_000 && wait <= 3 * 60_000);
-  const [busy] = (await call(server, "list_profiles")).profiles;
-  assert.deepEqual([busy.name, busy.busy], ["shop", true]);
+  // Another profile of the same name is another one.
+  const { profile: other } = await create(server);
+  const listed = (await call(server, "list_profiles")).profiles;
+  assert.deepEqual(
+    listed.map(({ lastUsed, ...rest }) => [rest, lastUsed !== null]),
+    [
+      [{ profile: other, name: "My shop", busy: false }, false],
+      [{ profile, name: "My shop", busy: true }, true],
+    ],
+  );
   assert.deepEqual(await call(server, "close_session", { task: one.task }), { closed: true });
   assert.equal((await execute(two, "second")).result.text, "restore second");
 
@@ -118,6 +130,17 @@ test("tasks share the named profiles of one owner", { timeout: 60_000 }, async (
     refused: "no_task",
   });
   assert.deepEqual(await call(server, "status", { task: one.task }), { refused: "no_task" });
+
+  // A name is no ID, and only Lustret issues one.
+  for (const [args, why] of [
+    [{ profile: "My shop" }, "unknown_profile"],
+    [{ profile: crypto.randomUUID() }, "unknown_profile"],
+    [{ profile, newProfile: "My shop" }, "two_profiles"],
+  ])
+    // oxlint-disable-next-line no-await-in-loop -- Three local requests.
+    assert.deepEqual(await call(server, "open_session", args), { refused: why });
+  assert.equal((await call(server, "list_profiles")).profiles.length, 2);
+  assert.equal((await call(server, "open_session")).profile, undefined);
 });
 
 test(
@@ -127,7 +150,7 @@ test(
     const directory = await storage(t);
     const first = serve(directory);
     const unused = await call(first, "open_session");
-    const { task, next } = await call(first, "open_session", { profile: "shop" });
+    const { task, next } = await create(first);
     await call(first, "execute", { task, operation: next, script: "1" });
     await first.dispose();
     const second = serve(directory);
@@ -144,7 +167,7 @@ test(
 test("a reset of the shared object strands no profile", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
-  const { task, next } = await call(server, "open_session", { profile: "shop" });
+  const { task, next } = await create(server);
   await call(server, "execute", { task, operation: next, script: "1" });
   await send(server, "reset");
   await send(server, "OWNER", "close_session", { task });
@@ -190,7 +213,7 @@ async function visit(server, task, until, path = "/live") {
 test("the owner acts in a task over one connection", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
-  const { task, next } = await call(server, "open_session", { profile: "shop" });
+  const { task, next } = await create(server);
   const asked = await call(server, "execute", { task, operation: next, script: "ask" });
   assert.equal(asked.operation.personNeeded, true);
   const page = await visit(server, task, Date.now() + 60_000);
@@ -279,7 +302,7 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   assert.deepEqual(await page.next(), { browsers: 5, profiles: [], tasks: [] });
   page.type("ping");
   assert.equal(await page.next(), "pong");
-  const { task, next } = await call(server, "open_session", { profile: "shop" });
+  const { task, next, profile } = await create(server);
   await call(server, "execute", { task, operation: next, script: "ask" });
   const states = [];
   do {
@@ -288,15 +311,15 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   } while (states.at(-1).tasks[0]?.state !== "asking");
   const { profiles, tasks } = states.at(-1);
   assert.deepEqual(
-    profiles.map(({ name, keptUntil }) => [name, keptUntil]),
-    [["shop", null]],
+    profiles.map(({ id, name, keptUntil }) => [id, name, keptUntil]),
+    [[profile, "My shop", null]],
   );
   const [{ since, until, ...shown }] = tasks;
-  assert.deepEqual(shown, { task, profile: "shop", state: "asking", running: true });
+  assert.deepEqual(shown, { task, profile, state: "asking", running: true });
   assert.deepEqual([Date.now() - since < 60_000, until], [true, null]);
   page.say({ statistics: -540 });
   const { statistics } = await page.next();
-  assert.deepEqual([statistics.tasks, statistics.asked, statistics.uses[0][0]], [1, 1, "shop"]);
+  assert.deepEqual([statistics.tasks, statistics.asked, statistics.uses[0][0]], [1, 1, profile]);
   const once = await server.dispatchFetch(`http://local/OWNER/live?until=${Date.now() + 60_000}`);
   assert.deepEqual(await once.json(), states.at(-1));
   // The first login ends alone.

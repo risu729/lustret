@@ -8,11 +8,13 @@ const scripts = { number: 0, time: 0 };
 const saved = (snapshot) => ({ used: true, snapshot, scripts });
 const unused = { used: false, snapshot: null, scripts };
 
-function setup(t) {
+// The tests use short IDs instead of the random ones of the runtime.
+function setup(t, ...profiles) {
   const db = sqlite(t);
-  const state = { at: 100 };
+  const state = { at: 100, db };
   state.reopen = () => (state.browsers = ownerBrowsers(db.open(), () => state.at));
   state.reopen();
+  for (const profile of profiles) state.browsers.create(profile, `For ${profile}`);
   return state;
 }
 
@@ -32,8 +34,8 @@ test("five browsers run at once and each ID counts once", (t) => {
   assert.deepEqual(fresh.list(), { profiles: [] });
 });
 
-test("one run holds a named profile and gets its last copy once", (t) => {
-  const state = setup(t);
+test("one run holds a kept profile and gets its last copy once", (t) => {
+  const state = setup(t, "work", "other");
   const { browsers } = state;
   assert.deepEqual(browsers.take("1", "work", "one"), { snapshot: null });
   assert.deepEqual(browsers.take("2", "work", "two"), { refused: "profile_in_use", holder: "one" });
@@ -42,8 +44,8 @@ test("one run holds a named profile and gets its last copy once", (t) => {
   browsers.release("1", saved("copy"));
   assert.deepEqual(browsers.list(), {
     profiles: [
-      { name: "work", lastUsed: new Date(200).toISOString(), busy: false },
-      { name: "other", lastUsed: new Date(100).toISOString(), busy: true },
+      { profile: "work", name: "For work", lastUsed: new Date(200).toISOString(), busy: false },
+      { profile: "other", name: "For other", lastUsed: new Date(100).toISOString(), busy: true },
     ],
   });
   const fresh = state.reopen();
@@ -68,13 +70,72 @@ test("a run from before tasks were recorded keeps its profile", (t) => {
   sql.exec("INSERT INTO runs VALUES ('1', 'work')");
   ownerBrowsers(db.open());
   const browsers = ownerBrowsers(db.open());
+  browsers.create("work", "For work");
   assert.deepEqual(browsers.take("2", "work", "two"), { refused: "profile_in_use", holder: null });
   browsers.release("1", unused);
   assert.deepEqual(browsers.take("2", "work", "two"), { snapshot: null });
 });
 
-test("a copy that Cloudflare may have deleted is not used", (t) => {
+test("profiles are told apart by their IDs only", (t) => {
   const state = setup(t);
+  const { browsers } = state;
+  assert.deepEqual(browsers.take("1", "work"), { refused: "unknown_profile" });
+  browsers.create("a", "Shop");
+  state.at = 200;
+  browsers.create("b", "Shop");
+  assert.throws(() => browsers.create("b", "Another"));
+  assert.deepEqual([browsers.has("a"), browsers.has("Shop")], [true, false]);
+  const never = { name: "Shop", lastUsed: null, busy: false };
+  assert.deepEqual(browsers.list().profiles, [
+    { profile: "b", ...never },
+    { profile: "a", ...never },
+  ]);
+  state.at = 300;
+  browsers.take("1", "a");
+  browsers.release("1", saved("copy"));
+  assert.deepEqual(browsers.take("2", "b"), { snapshot: null });
+  assert.deepEqual(browsers.take("3", "a"), { snapshot: "copy" });
+});
+
+test("a profile that no task ever used goes after three days", (t) => {
+  const state = setup(t, "used", "never");
+  const { browsers } = state;
+  browsers.take("1", "used");
+  browsers.release("1", unused);
+  state.at += 3 * day;
+  browsers.create("next", "Next");
+  assert.equal(browsers.has("never"), true);
+  state.at += 1;
+  browsers.create("last", "Last");
+  assert.deepEqual(
+    ["used", "never", "next"].map((profile) => browsers.has(profile)),
+    [true, false, true],
+  );
+});
+
+test("the profiles that were known by their names are given up once", (t) => {
+  const state = setup(t);
+  const shown = { version: 1, state: "idle", running: false, since: null, until: null };
+  state.browsers.tell("one", { ...shown, profile: "shop" });
+  state.browsers.tell("two", { ...shown, profile: null });
+  const { sql } = state.db.open();
+  sql.exec("CREATE TABLE profiles (name TEXT PRIMARY KEY, last_used INTEGER, snapshot TEXT)");
+  sql.exec("INSERT INTO profiles VALUES ('shop', 1, 'copy')");
+  const browsers = state.reopen();
+  browsers.create("new", "Shop");
+  browsers.tell("three", { ...shown, profile: "new" });
+  const { has, overview } = state.reopen();
+  assert.deepEqual([has("shop"), has("new")], [false, true]);
+  assert.deepEqual(
+    overview()
+      .tasks.map(({ task }) => task)
+      .toSorted(),
+    ["three", "two"],
+  );
+});
+
+test("a copy that Cloudflare may have deleted is not used", (t) => {
+  const state = setup(t, "work");
   state.browsers.take("1", "work");
   state.browsers.release("1", saved("copy"));
   state.at += 29 * day;
@@ -82,7 +143,7 @@ test("a copy that Cloudflare may have deleted is not used", (t) => {
 });
 
 test("an unused copy goes back with its age", (t) => {
-  const state = setup(t);
+  const state = setup(t, "work");
   state.browsers.take("1", "work");
   state.browsers.release("1", saved("copy"));
   state.at += 28 * day;
@@ -95,7 +156,7 @@ test("an unused copy goes back with its age", (t) => {
 });
 
 test("a copy that never works is given up after some tries and an hour", (t) => {
-  const state = setup(t);
+  const state = setup(t, "work");
   const { browsers } = state;
   const copy = { snapshot: "copy" };
   browsers.take("0", "work");
@@ -128,7 +189,7 @@ test("a copy that never works is given up after some tries and an hour", (t) => 
 });
 
 test("a run that was released before it was taken holds nothing", (t) => {
-  const state = setup(t);
+  const state = setup(t, "work");
   state.browsers.release("1", unused);
   state.at += day;
   assert.throws(() => state.reopen().take("1", "work"));
@@ -136,7 +197,7 @@ test("a run that was released before it was taken holds nothing", (t) => {
 });
 
 test("the overview has every task that the owner can see something of", (t) => {
-  const state = setup(t);
+  const state = setup(t, "work");
   let { browsers } = state;
   const times = { since: 90, until: null };
   const working = { version: 1, profile: "work", state: "working", running: true, ...times };
@@ -148,7 +209,7 @@ test("the overview has every task that the owner can see something of", (t) => {
   browsers = state.reopen();
   assert.deepEqual(browsers.overview(), {
     browsers: 5,
-    profiles: [{ name: "work", lastUsed: 100, keptUntil: null }],
+    profiles: [{ id: "work", name: "For work", lastUsed: 100, keptUntil: null }],
     tasks: [two, { task: "one", profile: "work", state: "working", running: true, ...times }],
   });
   browsers.release("1", saved("copy"));
@@ -171,6 +232,7 @@ test("the use of each browser and of the owner's time is kept for 30 days", (t) 
   const db = sqlite(t);
   let at = 0;
   let browsers = ownerBrowsers(db.open(), () => at);
+  browsers.create("work", "For work");
   let version = 0;
   const minute = 60_000;
   const tell = (minutes, state) => {
@@ -235,6 +297,7 @@ test("an earlier version can run in between", (t) => {
   let at = 100;
   const reopen = () => ownerBrowsers(db.open(), () => at);
   let browsers = reopen();
+  browsers.create("work", "For work");
   const owner = { version: 1, profile: "work", state: "owner", running: true };
   browsers.take("1", "work", "one");
   browsers.tell("one", { ...owner, since: 100, until: null });
@@ -258,7 +321,7 @@ test("an earlier version can run in between", (t) => {
 
 const minutes = (time) => time / 60_000;
 test("the statistics split the time at midnight of the owner", (t) => {
-  const state = setup(t);
+  const state = setup(t, "work");
   const { browsers } = state;
   const hour = day / 24;
   // Nine hours before UTC, so its midnight is at 15:00 UTC.

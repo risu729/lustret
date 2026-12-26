@@ -38,8 +38,9 @@ function Line({
   stop(): void;
   take(event: MouseEvent<HTMLAnchorElement>): void;
 }) {
+  const name = [row.name, row.mark].filter(Boolean).join(" ");
   const link = {
-    "aria-label": `${row.action}: ${row.name}`,
+    "aria-label": `${row.action}: ${name}`,
     className: cn(
       buttonVariants({ variant: row.urgent ? "default" : "outline" }),
       "min-w-23 max-[720px]:h-11",
@@ -54,7 +55,12 @@ function Line({
         row.urgent && "shadow-[inset_3px_0_0_var(--you)]",
       )}
     >
-      <span className="text-[15px] font-semibold wrap-anywhere">{row.name}</span>
+      <span className="text-[15px] font-semibold wrap-anywhere">
+        {row.name}
+        {row.mark !== null && (
+          <span className="block text-xs font-normal text-muted-foreground">{row.mark}</span>
+        )}
+      </span>
       <span className="flex min-w-0 items-center gap-2.5">
         <Dot who={row.who} active={row.active} />
         <span className="flex min-w-0 flex-col">
@@ -69,15 +75,15 @@ function Line({
           <Button
             variant="outline"
             className="max-[720px]:h-11"
-            aria-label={`Stop the browser: ${row.name}`}
+            aria-label={`Stop the browser: ${name}`}
             disabled={row.busy || stopping || !connected}
             onClick={stop}
           >
             Stop
           </Button>
         )}
-        {row.named ? (
-          <Link to="/profile/$name" params={{ name: row.id }} {...link}>
+        {row.kept ? (
+          <Link to="/profile/$profile" params={{ profile: row.id }} {...link}>
             {row.action}
           </Link>
         ) : (
