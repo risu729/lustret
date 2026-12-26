@@ -131,7 +131,7 @@ These are the times on Cloudflare from the call to the first line of the script:
 | Saved profile, same image | about 6 s |
 | Move of a small profile | 40 to 54 s |
 | Move of 126 MB of site data | 27 to 56 s |
-| Move of 126 MB of site data, 22 hours and several images later | about 90 s |
+| Move of 126 MB of site data, 22 hours later | about 90 s |
 | Move of a small profile, old image used 4 minutes before | 28 s |
 | Move of 126 MB right after another move | 69 s, with the logins lost |
 
@@ -161,17 +161,18 @@ back. The probe found no loss when going back, but only for these versions.
 ## What Cloudflare has shown
 
 - An old snapshot still starts after the Worker was deployed with other images.
-  On 2026-12-26 UTC a copy that was 30 hours old started. Another one, 22 hours
-  old, still had its cookie, its localStorage and its IndexedDB database of
-  126 MB. The documentation does not promise this, and nobody has tried a copy
-  that is weeks old. If Cloudflare refuses one, the call gives
+  On 2026-12-26 UTC a copy that was 30 hours old started without `loginsLost`,
+  but it had held no site data. Another one, 22 hours old, still had its cookie,
+  its localStorage and its IndexedDB database of 126 MB. They were not compared
+  byte for byte. The documentation does not promise this, and nobody has tried a
+  copy that is weeks old. If Cloudflare refuses one, the call gives
   `logins_unavailable` first, and the logins are lost only after
   [three tries and an hour](#what-the-runtime-does).
-- That start took about 90 seconds, of the 150 that a move may take. The copy
-  itself has not been timed there, so we do not know how much larger a profile
-  can be. If a real one comes near the limit, measure it before anything else
-  changes.
-- Nobody has tried there whether a lost Container shows in the exit code or in
-  the lists.
+- That second call took about 90 seconds to reach the script. The move is only a
+  part of it and may take 150 seconds. Neither the move nor the copy has been
+  timed there alone, so we do not know how large a profile can be. If a real
+  profile takes close to that long, time the move before changing anything else.
+- Nobody has checked on Cloudflare whether a lost Container shows in the exit
+  code or in the lists.
 
 All of this used synthetic data.
