@@ -521,8 +521,10 @@ test("the owner sees and uses the screen of Chrome in the image", limit, async (
 await handoff("Type something");`;
   const { use, visit, task, path, state, picture, act, goOn } = await helped(t, script);
   // Selkies' page and the files that it loads are of the release in the image.
-  const pages = await Promise.all([visit(path), visit(`${path}/look/`)]);
-  const texts = await Promise.all(pages.map((one) => one.text()));
+  // Each text is read at once: undici cancels a body that waits here for the other
+  // answer, as soon as Miniflare's own copy of the answer is garbage collected.
+  const pages = [path, `${path}/look/`].map((one) => visit(one).then((answer) => answer.text()));
+  const texts = await Promise.all(pages);
   const [own, desk] = texts.map((text) =>
     [...text.matchAll(/"(\/(?:assets|desk)\/[^"]+)"/gu)].map(([, file]) => file),
   );

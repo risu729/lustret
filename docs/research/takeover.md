@@ -247,8 +247,8 @@ notices or, on a phone, the button for the keyboard.
 `/` lists every profile and every task without one, with its state and since
 when it is in that. A browser can be stopped there too, unless a script runs.
 The list and every other page say when a task needs its owner. It names no site
-and shows no request. A name can occur twice, so such a row also has the first
-eight characters of its ID.
+and shows no request. A name can occur twice, so each row also has the first
+eight characters of its ID, or of the task without a profile.
 
 It also shows how many hours the browsers ran in the last 30 days, by day and by
 profile, how often agents asked for a person and the owner took over, and how

@@ -23,11 +23,17 @@ before(async () => {
 });
 after(() => vite.close());
 
-const own = { task: "1", profile: "shop", state: "idle", running: true, since: Date.now() };
+const own = {
+  task: "1",
+  profile: "shop-0123-456",
+  state: "idle",
+  running: true,
+  since: Date.now(),
+};
 const statistics = {
   start: Date.now(),
   days: [36e5],
-  uses: [["shop", 36e5]],
+  uses: [["shop-0123-456", 36e5]],
   tasks: 1,
   scripts: 0,
   scriptTime: 0,
@@ -36,7 +42,7 @@ const statistics = {
   owner: 0,
 };
 const liveWith = (tasks, known = {}) => {
-  const profiles = [{ id: "shop", name: "My shop", lastUsed: 0, keptUntil: null }];
+  const profiles = [{ id: "shop-0123-456", name: "My shop", lastUsed: 0, keptUntil: null }];
   const all = { browsers: 5, profiles, tasks };
   const now = { all, statistics, connected: true, losses: 0, returns: 0, ...known };
   return { get: () => now, subscribe: () => () => {} };
@@ -61,25 +67,31 @@ test("the first page has a button for each thing that the owner can do", async (
   const left = { ...own, task: "7", profile: null, state: "away", until: Date.now() };
   const html = await page("/", liveWith([own, left]));
   assert.deepEqual(controls(html), [
-    "Stop the browser: Unnamed",
-    "Take over: Unnamed",
-    "Stop the browser: My shop",
-    "Watch: My shop",
+    "Stop the browser: Unnamed 7",
+    "Take over: Unnamed 7",
+    "Stop the browser: My shop shop-012",
+    "Watch: My shop shop-012",
   ]);
   assert.match(html, /href="\/task\/7"/u);
-  assert.match(html, /href="\/profile\/shop"/u);
+  assert.match(html, /href="\/profile\/shop-0123-456"/u);
   for (const text of ["2 of 5 browsers running", "1.0 h", "Average script time"])
     assert(html.replaceAll("<!-- -->", "").includes(text), text);
   const busy = await page("/", liveWith([{ ...own, state: "working" }]));
-  assert.deepEqual(controls(busy), ["Stop the browser: My shop (off)", "Watch: My shop"]);
+  assert.deepEqual(controls(busy), [
+    "Stop the browser: My shop shop-012 (off)",
+    "Watch: My shop shop-012",
+  ]);
   // The first list is there before anything can be sent or the statistics have come.
   const early = await page("/", liveWith([own], { connected: false, statistics: null }));
-  assert.deepEqual(controls(early), ["Stop the browser: My shop (off)", "Watch: My shop"]);
+  assert.deepEqual(controls(early), [
+    "Stop the browser: My shop shop-012 (off)",
+    "Watch: My shop shop-012",
+  ]);
   assert(!early.includes(">0 h<"));
   assert.match(await page("/", liveWith([], { losses: 1 })), /Reconnecting/u);
   const none = { browsers: 5, profiles: [], tasks: [] };
   assert.match(await page("/", liveWith([], { all: none })), /No profiles yet/u);
-  assert.match(await page("/profile/shop", liveWith([])), /Connecting/u);
+  assert.match(await page("/profile/shop-0123-456", liveWith([])), /Connecting/u);
 });
 
 test("the panel has what the owner can do in each state", async () => {
