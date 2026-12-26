@@ -45,7 +45,6 @@ globalThis.Response = function reply(body, { status }) {
 const linked = crypto.randomUUID();
 const link = { url: "https://files.example.test/a", expires: "2026-12-23T10:00:00.000Z" };
 
-// Only the guest is synthetic. run answers each script. It can wait.
 // Without the limit, a test whose steps come in another order would run on until
 // its memory is full.
 async function eventually(find, limit = performance.now() + 10_000) {
@@ -56,6 +55,7 @@ async function eventually(find, limit = performance.now() + 10_000) {
   return eventually(find, limit);
 }
 
+// Only the guest is synthetic. run answers each script. It can wait.
 function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {}) {
   const db = sqlite(t);
   const shared = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
