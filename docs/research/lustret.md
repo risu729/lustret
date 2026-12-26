@@ -221,7 +221,8 @@ address of its page without the query.
   failed stop.
 - The idle time starts at the end of a script. `keepOpenMinutes` applies until
   the next one. After a script that asks for a person it is at least ten
-  minutes.
+  minutes. A [sign-in that runs](lustret-pateat.md) keeps the browser open
+  longer.
 - The Container starts without internet access. A prepare step registers the
   [site relay](lustret-files.md#the-site-relay) and the task's storage before
   Chrome starts. It installs managed Pateat too, once a release is configured.

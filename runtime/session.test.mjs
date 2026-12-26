@@ -483,6 +483,21 @@ test("the agent learns that a sign-in runs, failed or did not start", async (t) 
   assert.equal((await shown())[0], null);
 });
 
+test("notices do not put off the limit of a script that hangs", async (t) => {
+  const state = setup(t, { run: () => new Promise(() => {}) });
+  void state.execute(state.first).catch(() => {});
+  let notices = 0;
+  const tell = async () => {
+    for (; notices < 30; notices += 1) {
+      state.task.answerPateat(told(7, { state: "running" }));
+      // oxlint-disable-next-line no-await-in-loop -- one notice after the other
+      await state.until(state.at + minute / 2);
+    }
+  };
+  await tell();
+  assert.notEqual(state.task.usage().use, "running");
+});
+
 test("a login that runs keeps the browser open until its end was seen", async (t) => {
   const state = setup(t, { run: () => outcome({ tabs: [page(7)] }) });
   const browser = async () => (await state.call("status")).browser;
@@ -499,7 +514,9 @@ test("a login that runs keeps the browser open until its end was seen", async (t
   // Not for good, nor for a login that waits for a person.
   const two = await state.execute(next);
   state.task.answerPateat(told(7, { state: "running" }));
-  await state.until(state.at + 17 * minute);
+  await state.until(state.at + 14 * minute);
+  assert.equal(await browser(), "running");
+  await state.until(state.at + 5 * minute);
   assert.equal(await browser(), "stopped");
   await state.execute(two.next);
   state.task.answerPateat(told(7, { state: "running", reason: "captcha" }));

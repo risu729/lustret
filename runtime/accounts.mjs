@@ -38,8 +38,9 @@ export function namedAccounts(sql, clock) {
     name: (ids) => void sql.exec("INSERT OR REPLACE INTO accounts VALUES (1, ?)", listed(ids)),
     // A new browser uses the same numbers for other tabs.
     forget: () => waiting.clear(),
-    // Whether Pateat signs in to one of these tabs without needing anybody.
-    signsIn: (ids) => ids.some((id) => waiting.has(id) && runs(waiting.get(id))),
+    // Whether Pateat signs in without needing anybody, also in a tab that a page
+    // opened after the script.
+    signsIn: () => [...waiting.values()].some(runs),
     // Null refuses a question that Pateat would not ask.
     answer(body) {
       const { success, output } = v.safeParse(question, body);
