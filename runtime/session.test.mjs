@@ -486,16 +486,13 @@ test("the agent learns that a sign-in runs, failed or did not start", async (t) 
 test("notices do not put off the limit of a script that hangs", async (t) => {
   const state = setup(t, { run: () => new Promise(() => {}) });
   void state.execute(state.first).catch(() => {});
-  let notices = 0;
-  const tell = async () => {
-    for (; notices < 30; notices += 1) {
-      state.task.answerPateat(told(7, { state: "running" }));
-      // oxlint-disable-next-line no-await-in-loop -- one notice after the other
-      await state.until(state.at + minute / 2);
-    }
-  };
-  await tell();
-  assert.notEqual(state.task.usage().use, "running");
+  await state.reached("run");
+  for (let notices = 0; notices < 30; notices += 1) {
+    state.task.answerPateat(told(7, { state: "running" }));
+    // oxlint-disable-next-line no-await-in-loop -- one notice after the other
+    await state.until(state.at + minute / 2);
+  }
+  assert.ok(state.names().includes("stop"));
 });
 
 test("a login that runs keeps the browser open until its end was seen", async (t) => {
