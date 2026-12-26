@@ -190,11 +190,15 @@ test("the page says which sign-ins did not go through", () => {
   const signIns = [
     { site: "login.example", state: "choose_account", reason: null },
     { site: "shop.example", state: "failed", reason: "retry-limit" },
+    { site: "code.example", state: "running", reason: "challenge" },
+    { site: "robot.example", state: "running", reason: "captcha-shown" },
   ];
   page.say({ ...idle, signIns });
   assert.deepEqual(page.view.signIns, [
     "login.example: several accounts match, and the AI has to name one",
     "shop.example: sign-in failed (retry-limit)",
+    "code.example: the site asks for more, such as a passkey or a code",
+    "robot.example: sign-in waits for a person (captcha-shown)",
   ]);
   // Without a connection nobody knows whether that is still so.
   page.tasks().at(-1).close();
