@@ -75,8 +75,11 @@ const ran = {
   result: { text: "Order 42", truncated: false, screenshots: [image] },
 };
 const examples = {
-  open_session: [{ profile: "shopping" }, { task, next }],
-  list_profiles: [{}, { profiles: [{ name: "shopping", lastUsed: at, busy: false }] }],
+  open_session: [{ newProfile: "買い物 for the family" }, { task, next, profile: file }],
+  list_profiles: [
+    {},
+    { profiles: [{ profile: file, name: "買い物 for the family", lastUsed: null, busy: false }] },
+  ],
   execute: [{ task, operation, script: "return await snapshot()", accounts: [file] }, ran],
   status: [{ task }, { ...receipt, browser: "running", tabs: [], files: [] }],
   cancel: [{ task, operation }, receipt],
@@ -276,7 +279,7 @@ test("The owner's page is served without anything about the task", async () => {
     assert(policy.split("; ").includes(part));
   assert(policy.includes(`connect-src 'self' wss://${conf.MCP_HOST};`));
   assert.equal(served.headers.get("cache-control"), "no-store");
-  for (const path of ["/", "/profile/shopping"])
+  for (const path of ["/", `/profile/${file}`])
     // oxlint-disable-next-line no-await-in-loop -- Two local requests.
     assert.equal(await (await get(path)).text(), "/page/index.html");
   // The name of a built file changes with it, so a browser can keep the file.
@@ -287,8 +290,8 @@ test("The owner's page is served without anything about the task", async () => {
   assert.deepEqual([old.status, old.headers.get("cache-control")], [404, "no-store"]);
   for (const path of [
     "/profile/",
-    "/profile/a/b",
-    "/profile/A",
+    `/profile/${file}/b`,
+    "/profile/shopping",
     "/profile",
     "/other",
     "/page/index.html",
@@ -565,7 +568,13 @@ test("Arguments outside the contract never reach the runtime or come back", asyn
   const secret = "sentinel";
   const run = examples.execute[0];
   const outside = [
-    ["open_session", { profile: "../" + secret }],
+    ["open_session", { profile: secret.repeat(9) }],
+    ["open_session", { newProfile: "" }],
+    ["open_session", { newProfile: `${secret} ` }],
+    ["open_session", { newProfile: `a\n${secret}` }],
+    ["open_session", { newProfile: `\u202E${secret}` }],
+    ["open_session", { newProfile: `${secret}\u200B` }],
+    ["open_session", { newProfile: secret.repeat(9) }],
     ["open_session", { owner: secret }],
     ["execute", { ...run, script: "" }],
     ["execute", { ...run, script: secret.repeat(10_000) }],

@@ -1,7 +1,7 @@
 # The owner's pages
 
 The list of profiles (`/`) and the page of one browser (`/task/<id>`,
-`/profile/<name>`) are one application that runs in the owner's browser. Its
+`/profile/<id>`) are one application that runs in the owner's browser. Its
 source is in [mcp/page](../mcp/page/), and what the pages do is described in
 [Handing a running task to its owner](research/takeover.md). The owner chose
 the parts below on 2026-12-25. Until then the pages were plain scripts without a

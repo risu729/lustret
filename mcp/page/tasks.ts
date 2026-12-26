@@ -16,8 +16,11 @@ export interface Task {
   until: number | null;
 }
 export interface Profile {
+  id: string;
+  // What the AI has called it. Several can have the same name.
   name: string;
-  lastUsed: number;
+  // Null before its first use.
+  lastUsed: number | null;
   keptUntil: number | null;
 }
 // All times are in milliseconds, and days has the browser time of each day.
@@ -44,6 +47,12 @@ export function lasted(time: number) {
   if (time < 2 * day) return `${Math.floor(time / hour)} h`;
   return `${Math.floor(time / day)} days`;
 }
+
+// What tells two rows or pages of the same name apart.
+export const short = (id: string) => id.slice(0, 8);
+
+export const named = (profiles: Profile[], id: string) =>
+  profiles.find((profile) => profile.id === id)?.name ?? short(id);
 
 // The task whose browser a page of this profile shows: the one that runs, the one
 // that the page shows already, or the last one that waits for its owner.

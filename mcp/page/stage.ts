@@ -3,7 +3,7 @@
 import { type Card, type Panel, type State, card, describe, unused, warning } from "./describe.ts";
 import type { Live } from "./live.ts";
 import { screens } from "./screen.ts";
-import { address, choose, pause } from "./tasks.ts";
+import { address, choose, named, pause } from "./tasks.ts";
 
 const lossLimit = 5;
 // Until when a press of the start button counts that the page could not send at
@@ -39,7 +39,7 @@ export const connecting: View = {
   screen: false,
 };
 
-// name is that of the profile or of the task. desk holds the screen, draw gets what
+// id is that of the profile or of the task. desk holds the screen, draw gets what
 // to show each time it changes, and moved the profile that this page is for from
 // now on, because its task is over.
 export function open(
@@ -47,21 +47,21 @@ export function open(
   {
     live,
     place,
-    name,
+    id,
     desk: holder,
     draw: show,
     moved,
   }: {
     live: Live;
     place: Place;
-    name: string;
+    id: string;
     desk: HTMLElement;
     draw: (view: View) => void;
     moved: (profile: string) => void;
   },
 ) {
   const { location, WebSocket } = window;
-  let profile = place === "profile" ? name : null;
+  let profile = place === "profile" ? id : null;
   let known = live.get();
   // The task that this page is connected to, and its last state here.
   let task: string | null = null;
@@ -83,6 +83,7 @@ export function open(
   const desk = screens(window, holder, () => draw());
 
   const tasks = () => known.all?.tasks ?? [];
+  const title = () => (profile === null ? null : named(known.all?.profiles ?? [], profile));
   const over = () => Boolean(last?.over);
   const send = (message: object) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
@@ -109,12 +110,14 @@ export function open(
     if (stuck)
       return card("No connection", "Check the network, then try again.", { button: "Reload" });
     if (task === null)
-      return known.all && known.losses === 0 ? unused(name) : card("Connecting", "");
+      return known.all && known.losses === 0
+        ? unused(named(known.all.profiles, id))
+        : card("Connecting", "");
     if (last) {
       // The owner can act once the screen for that is there.
       const waits = desk.pending() && last.hands;
       const state = waits ? { ...last, hands: { ...waits, ready: false } } : last;
-      const view = describe(state, profile);
+      const view = describe(state, title());
       if (current || (over() && "title" in view)) return view;
       if ("status" in view)
         return {
@@ -139,7 +142,7 @@ export function open(
     show({
       shown,
       task,
-      owner: profile ?? "Unnamed",
+      owner: title() ?? "Unnamed",
       message: last?.request?.message ?? "",
       since,
       warned: hands && warning(hands),
@@ -201,9 +204,9 @@ export function open(
     draw();
   }
 
-  function enter(id: string) {
+  function enter(next: string) {
     const old = socket;
-    task = id;
+    task = next;
     hand = null;
     last = null;
     failures = 0;
@@ -261,7 +264,7 @@ export function open(
     draw();
   });
   live.hurry();
-  if (place === "task") enter(name);
+  if (place === "task") enter(id);
   else follow();
   draw();
 

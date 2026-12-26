@@ -1,5 +1,5 @@
 // One private instance per owner. It decides which tasks may run a browser and
-// which one of them uses a named profile. A task keeps both until its guest is
+// which one of them uses a profile that keeps its logins. A task keeps both until its guest is
 // confirmed stopped, so a lost controller cannot free a browser or a profile
 // that may still change.
 const browsers = 5;
@@ -7,6 +7,7 @@ const day = 24 * 60 * 60 * 1000;
 // Cloudflare deletes a copy 30 days after it was made or last restored.
 const kept = 29 * day;
 const listed = 100;
+const recent = "ORDER BY coalesce(last_used, opened) DESC, id LIMIT ?";
 
 // When a browser may start without the saved copy of its profile.
 const triesLimit = 3;
@@ -35,9 +36,12 @@ export function ownerBrowsers(storage, clock = Date.now) {
   if (!sql.exec("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'task'").toArray().length)
     sql.exec("ALTER TABLE runs ADD COLUMN task TEXT");
   sql.exec("CREATE TABLE IF NOT EXISTS ended_runs (run TEXT PRIMARY KEY, at INTEGER NOT NULL)");
-  sql.exec(`CREATE TABLE IF NOT EXISTS profiles (
-    name TEXT PRIMARY KEY, last_used INTEGER NOT NULL, snapshot TEXT, saved_at INTEGER,
-    CHECK ((snapshot IS NULL) = (saved_at IS NULL))
+  // name is what an agent has called the profile, and several can have the same.
+  // Everywhere else profile is the ID. opened is when a task last asked for it, and
+  // last_used is empty before its first browser.
+  sql.exec(`CREATE TABLE IF NOT EXISTS kept_profiles (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, opened INTEGER NOT NULL, last_used INTEGER,
+    snapshot TEXT, saved_at INTEGER, CHECK ((snapshot IS NULL) = (saved_at IS NULL))
   )`);
   // How often this saved copy could not be used, and when for the first time.
   sql.exec(`CREATE TABLE IF NOT EXISTS missed_copies (
@@ -51,6 +55,15 @@ export function ownerBrowsers(storage, clock = Date.now) {
     task TEXT PRIMARY KEY, version INTEGER NOT NULL, at INTEGER NOT NULL,
     profile TEXT, state TEXT, running INTEGER NOT NULL
   )`);
+  // Earlier versions knew a profile by its name. The owner gave those up. One of
+  // these versions can run again in between and leave the profiles with an ID.
+  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'profiles'").toArray().length) {
+    sql.exec("DROP TABLE profiles");
+    const old = "NOT IN (SELECT id FROM kept_profiles)";
+    sql.exec(`DELETE FROM missed_copies WHERE profile ${old}`);
+    sql.exec(`DELETE FROM lost_profiles WHERE name ${old}`);
+    sql.exec(`DELETE FROM shown_tasks WHERE profile IS NOT NULL AND profile ${old}`);
+  }
   // Since when it has this state, and when that ends if nothing happens. An
   // earlier version writes only the first table, so the versions must be equal.
   sql.exec(`CREATE TABLE IF NOT EXISTS shown_times (
@@ -97,10 +110,25 @@ export function ownerBrowsers(storage, clock = Date.now) {
     begin("asked", { task, profile, began: since, ended: since });
   }
 
+  const find = (profile) =>
+    sql.exec("SELECT * FROM kept_profiles WHERE id = ?", profile).toArray()[0] ?? null;
+
   return {
-    // run is a new random ID for each start. profile is null for an unnamed
-    // one. task is told to a later task that wants the same profile. An
-    // exception loses its properties between Workers, so return the refusal.
+    // Add a profile under a new random ID. A call whose reply was lost leaves one
+    // that no task ever uses.
+    create(profile, name) {
+      const now = clock();
+      sql.exec("DELETE FROM kept_profiles WHERE last_used IS NULL AND opened < ?", now - told);
+      sql.exec("INSERT INTO kept_profiles VALUES (?, ?, ?, NULL, NULL, NULL)", profile, name, now);
+    },
+    // Tell whether a task can open with this profile. It then stays for that task.
+    open(profile) {
+      sql.exec("UPDATE kept_profiles SET opened = ? WHERE id = ?", clock(), profile);
+      return find(profile) !== null;
+    },
+    // run is a new random ID for each start. profile is null for one that ends with
+    // its task. task is told to a later task that wants the same profile. An exception
+    // loses its properties between Workers, so return the refusal.
     take(run, profile, task = null) {
       return storage.transactionSync(() => {
         const held = sql.exec("SELECT run, profile, task FROM runs").toArray();
@@ -109,18 +137,14 @@ export function ownerBrowsers(storage, clock = Date.now) {
         requireRun(!ended.length && held.every((row) => row.run !== run));
         const other = profile !== null && held.find((row) => row.profile === profile);
         if (other) return { refused: "profile_in_use", holder: other.task };
+        const saved = profile === null ? null : find(profile);
+        if (profile !== null && !saved) return { refused: "unknown_profile" };
         if (held.length >= browsers) return { refused: "too_many_browsers" };
         sql.exec("INSERT INTO runs (run, profile, task) VALUES (?, ?, ?)", run, profile, task);
         begin("browser", { run, task, profile });
-        if (profile === null) return { snapshot: null };
+        if (!saved) return { snapshot: null };
         const now = clock();
-        sql.exec(
-          `INSERT INTO profiles VALUES (?, ?, NULL, NULL)
-           ON CONFLICT (name) DO UPDATE SET last_used = excluded.last_used`,
-          profile,
-          now,
-        );
-        const [saved] = sql.exec("SELECT * FROM profiles WHERE name = ?", profile).toArray();
+        sql.exec("UPDATE kept_profiles SET last_used = ? WHERE id = ?", now, profile);
         const { snapshot } = saved;
         const expired = snapshot !== null && now - saved.saved_at >= kept;
         const untold = sql.exec("SELECT 1 FROM lost_profiles WHERE name = ?", profile).toArray();
@@ -156,7 +180,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
         if (missed && held?.profile)
           sql.exec(
             `INSERT INTO missed_copies
-             SELECT name, snapshot, 1, ? FROM profiles WHERE name = ? AND snapshot IS NOT NULL
+             SELECT id, snapshot, 1, ? FROM kept_profiles WHERE id = ? AND snapshot IS NOT NULL
              ON CONFLICT (profile) DO UPDATE SET
                number = CASE WHEN snapshot = excluded.snapshot THEN number + 1 ELSE 1 END,
                first = CASE WHEN snapshot = excluded.snapshot THEN first ELSE excluded.first END,
@@ -170,7 +194,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
           sql.exec("INSERT OR IGNORE INTO lost_profiles VALUES (?)", held.profile);
         else if (heard) sql.exec("DELETE FROM lost_profiles WHERE name = ?", held.profile);
         sql.exec(
-          "UPDATE profiles SET last_used = ?, snapshot = ?, saved_at = ? WHERE name = ?",
+          "UPDATE kept_profiles SET last_used = ?, snapshot = ?, saved_at = ? WHERE id = ?",
           now,
           snapshot,
           snapshot === null ? null : now,
@@ -219,13 +243,12 @@ export function ownerBrowsers(storage, clock = Date.now) {
           listed,
         )
         .toArray();
-      const profiles = sql
-        .exec("SELECT * FROM profiles ORDER BY last_used DESC, name LIMIT ?", listed)
-        .toArray();
+      const profiles = sql.exec(`SELECT * FROM kept_profiles ${recent}`, listed).toArray();
       return {
         browsers,
         // A login can end earlier on its site.
-        profiles: profiles.map(({ name, last_used: lastUsed, snapshot, saved_at: at }) => ({
+        profiles: profiles.map(({ id, name, last_used: lastUsed, snapshot, saved_at: at }) => ({
+          id,
           name,
           lastUsed,
           keptUntil: snapshot === null ? null : at + kept,
@@ -275,14 +298,15 @@ export function ownerBrowsers(storage, clock = Date.now) {
       return {
         profiles: sql
           .exec(
-            `SELECT name, last_used, name IN (SELECT profile FROM runs) AS busy
-             FROM profiles ORDER BY last_used DESC, name LIMIT ?`,
+            `SELECT id, name, last_used, id IN (SELECT profile FROM runs) AS busy
+             FROM kept_profiles ${recent}`,
             listed,
           )
           .toArray()
-          .map(({ name, last_used: at, busy }) => ({
+          .map(({ id, name, last_used: at, busy }) => ({
+            profile: id,
             name,
-            lastUsed: new Date(at).toISOString(),
+            lastUsed: at === null ? null : new Date(at).toISOString(),
             busy: busy === 1,
           })),
       };

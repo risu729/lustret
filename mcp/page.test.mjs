@@ -96,17 +96,18 @@ function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
   };
   const live = watch(page.window);
   const lists = () => sockets.filter(({ url }) => url.endsWith("example/live"));
-  const list = (...all) => lists().at(-1).say({ browsers: 5, profiles: [], tasks: all });
+  const profiles = [{ id: "shop", name: "My shop", lastUsed: 1, keptUntil: null }];
+  const list = (...all) => lists().at(-1).say({ browsers: 5, profiles, tasks: all });
   return Object.assign(page, { live, lists, list });
 }
 
 // The page of one browser.
-function show(page, place, name) {
+function show(page, place, id) {
   const desk = element();
   const tasks = () => page.sockets.filter(({ url }) => url.includes("/task/"));
   const { live, window } = page;
   const draw = (view) => (page.view = view);
-  const stage = open(window, { live, place, name, desk, draw, moved: (to) => (page.moved = to) });
+  const stage = open(window, { live, place, id, desk, draw, moved: (to) => (page.moved = to) });
   return Object.assign(page, {
     desk,
     stage,
@@ -319,6 +320,7 @@ test("the page of a profile follows whichever task uses it", () => {
   page.list({ ...own, task: "9", profile: "other" });
   assert.equal(page.tasks().length, 0);
   assert.equal(page.status(), "Not in use");
+  assert.equal(page.view.shown.text, 'The next use of "My shop" shows here.');
 
   page.list(own);
   page.say(working);
@@ -584,29 +586,45 @@ const day = 24 * 60 * minute;
 test("the first page lists every profile and every other task", () => {
   const now = Date.now();
   const profiles = [
-    { name: "old", lastUsed: Date.parse("2026-12-21T12:00:00Z"), keptUntil: null },
-    { name: "shop", lastUsed: now, keptUntil: now + day },
+    { id: "old", name: "My shop", lastUsed: Date.parse("2026-12-21T12:00:00Z"), keptUntil: null },
+    { id: "shop-0123-456", name: "My shop", lastUsed: now, keptUntil: now + day },
+    { id: "new", name: "New", lastUsed: null, keptUntil: null },
   ];
+  const used = { profile: "shop-0123-456" };
   const tasks = [
-    { ...own, since: now - 5 * minute - 1 },
+    { ...own, ...used, since: now - 5 * minute - 1 },
     { ...own, task: "7", profile: null, state: "away", since: now, until: now + 4.5 * minute },
-    { ...waiting, task: "3", since: now },
+    { ...waiting, ...used, task: "3", since: now },
   ];
-  const [left, shop, old] = rows({ profiles, tasks });
+  const [left, shop, old, fresh] = rows({ profiles, tasks });
   assert.deepEqual(
-    [left.name, left.state, left.detail(now), left.action, left.named, left.id, left.stops],
+    [left.name, left.state, left.detail(now), left.action, left.kept, left.id, left.stops],
     ["Unnamed", "You left", "Back to the AI in 4 min", "Take over", false, "7", "7"],
   );
   assert.deepEqual(
-    [shop.state, shop.detail(now), shop.login, shop.stops, shop.busy, shop.named, shop.id],
-    ["Script running", "For 5 min", "In use", "1", true, true, "shop"],
+    [shop.state, shop.detail(now), shop.login, shop.stops, shop.busy, shop.kept, shop.id],
+    ["Script running", "For 5 min", "In use", "1", true, true, "shop-0123-456"],
   );
   assert.deepEqual(
     [old.state, old.detail(now), old.login, old.stops],
     ["Not in use", "Last used Dec 21", "Not kept", null],
   );
+  assert.equal(fresh.detail(now), "Not used yet");
+  // Only rows of the same name need more than the name.
+  assert.deepEqual(
+    [left, shop, old, fresh].map(({ name, mark }) => [name, mark]),
+    [
+      ["Unnamed", null],
+      ["My shop", "shop-012"],
+      ["My shop", "old"],
+      ["New", null],
+    ],
+  );
+  // Its profile is gone, but its owner can still end it.
+  const [gone] = rows({ profiles, tasks: [{ ...waiting, profile: "gone" }] });
+  assert.deepEqual([gone.name, gone.kept, gone.id], ["Unnamed", false, waiting.task]);
   // A task that waits without a browser has nothing to stop.
-  const [asks] = rows({ profiles, tasks: [{ ...waiting, since: now - 2 * day }] });
+  const [asks] = rows({ profiles, tasks: [{ ...waiting, ...used, since: now - 2 * day }] });
   assert.deepEqual(
     [asks.state, asks.detail(now), asks.stops],
     ["AI needs you", "2 days ago", null],

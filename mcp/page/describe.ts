@@ -65,15 +65,17 @@ const failed = "The screen did not load. Try again.";
 const time = (at: number) =>
   new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
-function refusal({ refused, freeAt }: Refusal, profile: string | null): [string, string] {
+function refusal({ refused, freeAt }: Refusal, name: string | null): [string, string] {
   if (refused === "profile_in_use") {
     const free = freeAt ? ` Free at about ${time(freeAt)}.` : "";
-    return ["Browser in use", `Another task uses "${profile}".${free}`];
+    return ["Browser in use", `Another task uses "${name}".${free}`];
   }
   if (refused === "too_many_browsers")
     return ["No browser is free", "Stop one of them in Profiles, or try again later."];
   if (refused === "logins_unavailable")
     return ["The logins did not load", "Nothing is lost. Try again in a minute."];
+  if (refused === "unknown_profile")
+    return ["This profile is gone", "The AI can start again with another one."];
   if (refused === "saving") return ["Saving the browser", "Try again in a few seconds."];
   return ["The browser did not start", "Try again."];
 }
@@ -83,26 +85,27 @@ export const card = (
   text: string,
   { button = null, urgent = false, ready = true }: Partial<Card> = {},
 ): Card => ({ title, text, button, urgent, ready });
-const shows = (profile: string) => `The next use of "${profile}" shows here.`;
-export const unused = (profile: string) => card("Not in use", shows(profile));
+const shows = (name: string) => `The next use of "${name}" shows here.`;
+export const unused = (name: string) => card("Not in use", shows(name));
 
-export function describe(state: State, profile: string | null): Card | Panel {
+// name is that of the profile, if the task has one that is kept.
+export function describe(state: State, name: string | null): Card | Panel {
   const { over, browser, working, request, startable = false, control, hands, note } = state;
-  if (over) return profile ? unused(profile) : card("Ended", "You can close this page.");
+  if (over) return name ? unused(name) : card("Ended", "You can close this page.");
   if (browser === "saving") return card("Saving the browser", "Logins are kept.");
   if (browser === "starting")
     return card("Starting the browser", control ? "You can act when it is ready." : "");
   const button = "Take over";
   if (browser === "stopped") {
     if (note && typeof note === "object")
-      return card(...refusal(note, profile), { button: "Retry", ready: startable });
+      return card(...refusal(note, name), { button: "Retry", ready: startable });
     if (request)
       return card("AI needs you", "The browser stopped. Logins come back, open pages do not.", {
         button,
         urgent: true,
         ready: startable,
       });
-    const next = profile ? shows(profile) : "The next script shows here.";
+    const next = name ? shows(name) : "The next script shows here.";
     return card("Browser stopped", next, { button, ready: startable });
   }
   if (control === "you") {
