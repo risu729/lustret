@@ -88,7 +88,7 @@ export const inputs = {
     accounts: v.optional(
       about(
         accounts,
-        "The IDs of the accounts to sign in with, from signIn in a reply. The list replaces the earlier one and applies to every site until the task ends. [] empties it. It does not switch an account that is already signed in. Reload every tab that waits after a change.",
+        "The IDs of the accounts to sign in with, from signIn in a reply. The list replaces the earlier one, so repeat the IDs that other sites still need, and applies to every site until the task ends. [] empties it. It does not switch an account that is already signed in. Reload every tab that waits after a change.",
       ),
     ),
     keepOpenMinutes: v.optional(
@@ -136,18 +136,47 @@ const shortened = (max) =>
     v.string(),
     v.transform((value) => value.slice(0, max).toWellFormed()),
   );
-// Why the sign-in of a tab waits, in Pateat's words. The names come from the
-// owner's vault, never from the page.
-export const signIn = v.strictObject({
-  site: bounded(253),
-  state: v.picklist(["choose_account", "unknown_account", "rejected", "stopped", "paused"]),
-  accounts: list(
-    v.strictObject({ id: uuid, name: shortened(128), username: v.nullable(shortened(128)) }),
-    limits.accounts,
-  ),
-  // How many more items match.
-  more: v.optional(count()),
-});
+// What the agent has to know about the sign-in of a tab, in Pateat's words. The
+// names come from the owner's vault, never from the page.
+const signInSite = bounded(253);
+// A code of Pateat's log, such as retry-limit or password-empty:no-passkey. Pateat
+// takes none from a page, and a sentence is refused.
+const signInReason = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9:.-]{0,99}$/));
+export const signIn = v.variant("state", [
+  v.strictObject({
+    site: signInSite,
+    state: v.picklist(["choose_account", "unknown_account"]),
+    accounts: list(
+      v.strictObject({
+        id: uuid,
+        name: shortened(128),
+        username: v.nullable(shortened(128)),
+        // The one that signs in at this site in the owner's own browser.
+        default: v.optional(v.literal(true)),
+      }),
+      limits.accounts,
+    ),
+    // How many more items match.
+    more: v.optional(count()),
+  }),
+  v.strictObject({
+    site: signInSite,
+    // With a reason it waits for a person, as at a CAPTCHA.
+    state: v.literal("running"),
+    reason: v.optional(signInReason),
+  }),
+  v.strictObject({
+    site: signInSite,
+    state: v.picklist(["rejected", "stopped", "paused"]),
+    // Pateat up to 0.5.0 sends an empty list.
+    accounts: v.optional(v.pipe(v.array(v.never()), v.maxLength(0))),
+  }),
+  v.strictObject({
+    site: signInSite,
+    state: v.picklist(["failed", "not_started"]),
+    reason: signInReason,
+  }),
+]);
 const result = v.strictObject({
   text: v.pipe(v.string(), v.maxLength(limits.text)),
   truncated: v.boolean(),
@@ -267,7 +296,8 @@ const named = "unknown_outcome";
 const inUse = "profile_in_use";
 // What to add to profile_in_use. The runtime knows a time only for an idle task.
 export const uses = {
-  running: "It is running an operation, so no time is known. Try again in a few minutes",
+  running:
+    "It is running an operation or a sign-in, so no time is known. Try again in a few minutes",
   idle: "It is idle. Unless it is used again, it begins to save and return the profile",
   ending:
     "It is returning the profile. Try again in a minute. If this repeats, open a session without the profile",

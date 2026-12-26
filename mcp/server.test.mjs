@@ -62,14 +62,16 @@ const image = { mimeType: "image/png", data: "iVBORw0KGgo=" };
 const signIn = {
   site: "login.example",
   state: "choose_account",
-  accounts: [{ id: file, name: "Work", username: null }],
+  accounts: [{ id: file, name: "Work", username: null, default: true }],
   more: 1,
 };
+const failed = { site: "shop.example", state: "failed", reason: "retry-limit" };
 const ran = {
   ...receipt,
   tabs: [
     { tab: "t1", title: "Orders" },
     { tab: "t2", title: "Sign in", signIn },
+    { tab: "t3", title: "Shop", signIn: failed },
   ],
   files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
   result: { text: "Order 42", truncated: false, screenshots: [image] },

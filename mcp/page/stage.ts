@@ -1,6 +1,15 @@
 // One page that shows the browser of a task and lets the owner act in it. The page
 // of a profile stays open and shows whichever task uses that profile.
-import { type Card, type Panel, type State, card, describe, unused, warning } from "./describe.ts";
+import {
+  type Card,
+  type Panel,
+  type State,
+  card,
+  describe,
+  signInLines,
+  unused,
+  warning,
+} from "./describe.ts";
 import type { Live } from "./live.ts";
 import { screens } from "./screen.ts";
 import { address, choose, named, pause } from "./tasks.ts";
@@ -22,6 +31,8 @@ export interface View {
   warned: string | null;
   // A page that the owner can open again.
   lost: string | null;
+  // Which sign-ins did not go through, one line for each tab.
+  signIns: string[];
   // Whether there is a picture.
   screen: boolean;
 }
@@ -36,6 +47,7 @@ export const connecting: View = {
   since: null,
   warned: null,
   lost: null,
+  signIns: [],
   screen: false,
 };
 
@@ -150,6 +162,7 @@ export function open(
       since,
       warned: hands && warning(hands),
       lost: hands?.lost ?? null,
+      signIns: last && current ? signInLines(last) : [],
       screen: desk.visible(),
     });
   }
