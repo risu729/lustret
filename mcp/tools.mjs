@@ -161,7 +161,8 @@ export const signIn = v.variant("state", [
   }),
   v.strictObject({
     site: signInSite,
-    // With a reason it waits for a person, as at a CAPTCHA.
+    // With a reason it waits for a person, as at a CAPTCHA (`captcha-shown`), or for a
+    // passkey or a code that Pateat may still give (`challenge`).
     state: v.literal("running"),
     reason: v.optional(signInReason),
   }),

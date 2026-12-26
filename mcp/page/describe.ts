@@ -100,6 +100,9 @@ const signInTexts: Record<string, string> = {
 // One line for each tab whose sign-in did not go through.
 export const signInLines = ({ signIns = [] }: State) =>
   signIns.map(({ site, state, reason }) => {
+    // Pateat may still give it by itself.
+    if (state === "running" && reason === "challenge")
+      return `${site}: the site asks for more, such as a passkey or a code`;
     const text = signInTexts[state] ?? "sign-in stopped";
     return `${site}: ${text}${reason === null ? "" : ` (${reason})`}`;
   });

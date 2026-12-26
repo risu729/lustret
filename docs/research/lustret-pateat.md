@@ -285,7 +285,7 @@ A tab has `signIn` only while it changes what the agent does next:
 
 | State | Meaning |
 | --- | --- |
-| `running` | Pateat signs in. It goes once that ends. With a `reason`, such as `captcha`, it waits for a person. |
+| `running` | Pateat signs in. It goes once that ends. With a `reason`, such as `captcha-shown`, it waits for a person. With `challenge` the site asks for more, such as a passkey or a code, which Pateat may still give: on December 26, 2026, Pateat pressed the passkey button of GitHub, said `challenge` within 12 seconds, and had signed in after 15. |
 | `failed` | The sign-in ended without success. `reason` has Pateat's code, such as `retry-limit`. |
 | `not_started` | Pateat saw a login form and cannot start. `reason` says why. |
 | `choose_account`, `unknown_account`, `rejected`, `stopped`, `paused` | As [above](#choosing-an-account). |
