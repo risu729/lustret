@@ -117,7 +117,7 @@ export function session({
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), number INTEGER NOT NULL,
     time INTEGER NOT NULL
   )`);
-  const named = namedAccounts(sql);
+  const named = namedAccounts(sql, clock);
   const coordinator = temporaryTask(storage, clock);
   if (sql.exec("SELECT 1 FROM session WHERE held IS NOT NULL").toArray().length)
     log("browser left by an earlier instance");
@@ -187,9 +187,15 @@ export function session({
     if (!run) coordinator.restarted(scope);
     return scope;
   }
+  // A login that Pateat runs keeps the browser open, for a limited time, and then
+  // long enough for the agent to see how it ended.
+  function stayOpen() {
+    if (run && named.signsIn()) run.idleAt = Math.max(run.idleAt, clock() + idleMinutes * minute);
+  }
   function schedule() {
     announce();
     if (!run) return;
+    stayOpen();
     const next = clock() + minute;
     let due = run.idleAt;
     if (run.savingAt !== null) due = next;
@@ -282,6 +288,15 @@ export function session({
       const signIn = named.signIn(id);
       return signIn ? { tab, title, signIn } : { tab, title };
     });
+
+  // What the owner's pages show of that, without the names of the accounts. A login
+  // that runs needs nobody, unless it has a reason.
+  function signIns() {
+    const found = openTabs()
+      .filter(({ signIn }) => signIn && (signIn.state !== "running" || signIn.reason))
+      .map(({ signIn: { site, state, reason = null } }) => ({ site, state, reason }));
+    return found.length ? { signIns: found } : {};
+  }
 
   // The named profile keeps its saved copy until something is sent to the browser.
   // It also does until the agent knows that the copy could not be used, or until
@@ -775,6 +790,7 @@ export function session({
       ...(owner?.holds(page) && { hands: owner.state() }),
       screen: run?.browser?.screen.number() ?? null,
       note: pages.get(page).note ?? run?.handed ?? null,
+      ...signIns(),
     };
   }
   function show(page) {
@@ -925,13 +941,21 @@ export function session({
       });
     },
     // One question of managed Pateat in the current browser.
-    answerPateat: (body) => (cleaned ? null : named.answer(body)),
+    answerPateat(body) {
+      if (cleaned) return null;
+      stayOpen();
+      const answer = named.answer(body);
+      // The owner's pages show why a sign-in waits. The alarm stays as it is: notices
+      // that keep moving it would switch off every limit that it checks.
+      if (body.op === "notice") announce();
+      return answer;
+    },
     // Whether this task runs an operation in its browser, leaves it idle or is
     // giving it back. An idle one begins its save at freeAt unless it is used
     // again. This changes nothing and waits for nothing.
     usage() {
       if (!run || run.closing || run.savingAt !== null) return { use: "ending", freeAt: null };
-      if (run.operation) return { use: "running", freeAt: null };
+      if (run.operation || named.signsIn()) return { use: "running", freeAt: null };
       return { use: "idle", freeAt: new Date(run.idleAt).toISOString() };
     },
     open(scope) {
@@ -977,6 +1001,7 @@ export function session({
         });
       }
       const now = clock();
+      stayOpen();
       const { operation, browser, closing } = run;
       browser?.hold();
       if (closing) waitUntil(closing);
