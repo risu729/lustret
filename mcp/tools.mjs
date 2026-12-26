@@ -42,12 +42,12 @@ const site = v.pipe(v.string(), v.maxLength(253), v.regex(/^[^\s/:@?#\\]+$/));
 // oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
 const fileName = v.pipe(v.string(), v.maxLength(255), v.regex(/^[^/\\\u0000-\u001f\u007f]+$/));
 
-// Everything that a script can use. The rest of execute is in its description.
+// What a script needs most. The rest of execute is in its description.
 const scriptGuide = [
   "The body of an async JavaScript function that acts on page, the tab, with an API like Playwright's: goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector and evaluate, which can last 30 seconds at most.",
-  "Read a page: await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. Return a value to get it. Console output comes back too. Return only what you need, because a long text is cut and then truncated is true.",
+  "Read a page: await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. Return a value to get it. Console output comes back too. Return only what you need: a returned text over 100,000 characters and console output over 20,000 are cut, and the text then says [truncated N characters].",
   "Take a screenshot: return await page.screenshot({ type: 'jpeg', quality: 70 }). An image over 3 MB, which a PNG of photos can exceed, is left out and truncated is true.",
-  "Files: a download of the page appears in files of a reply once it is complete. So does what the script saves below /files/out, such as page.screenshot({ path: '/files/out/a.png' }).",
+  "Files: a download of the page appears in files of a reply once it is complete. So does what the script saves below /files/out, such as page.screenshot({ path: '/files/out/a.png' }). To give a file to a site, get a link from create_upload, upload the file, and call setInputFiles with its path.",
   "Answer an alert, confirm or prompt of the page: await browse.dialog({ action: 'accept' }) or 'dismiss', with promptText for a prompt.",
   "Ask for a person, for example at a CAPTCHA: await handoff('what to do'). It ends the script there and sets personNeeded. Console output and results are lost then, so put what you need into the message.",
   "Sites see a desktop window of 1920 by 1080. To see the phone version of a site, open the page, call await browse.emulate({ viewport: { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true }, touch: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36' }) with the Chrome version of navigator.userAgent, then reload the page. The tab keeps that shape, also for the user, until browse.emulate({ viewport: 'reset', touch: false, userAgent: 'reset' }). A tab that the site opens starts as a desktop.",
@@ -56,12 +56,12 @@ const scriptGuide = [
 const task = about(uuid, "The task ID from open_session.");
 const nextOperation = about(
   uuid,
-  "The next operation ID: next in the latest reply, or the first one from open_session. An ID runs once. The same call again only reports on it.",
+  "The next operation ID of this task: next in its latest reply, or the first one from open_session. An ID runs once, and the same call again then only reports on it. A refused call does not use it up, nor does clear_site_data without confirm.",
 );
 const repeats = v.optional(
   about(
     uuid,
-    "Only to repeat an operation whose outcome is unknown, after you have checked the page: the ID of that operation.",
+    "Only to repeat an operation whose outcome is unknown, with the same arguments and after you have checked the page: the ID of that operation.",
   ),
 );
 
