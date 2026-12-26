@@ -295,6 +295,10 @@ ended the whole run. It now accepts a refusal there. A unit test covers it with
 a synthetic reply. That this caused the three failures is possible, but not
 observed.
 
+With that release, all 22 starts from 22:56 to 23:18 UTC the same day succeeded,
+each with a new profile and 20 of them in less than 8 s. At the earlier rate, 22
+starts without a failure would happen by chance about once in 25 times.
+
 ## Streamable HTTP on loopback
 
 On 2026-12-21 UTC a
