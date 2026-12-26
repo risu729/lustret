@@ -114,4 +114,7 @@ refuses, Chrome still starts and Pateat fills nothing.
 how a request from Chrome gets there.
 
 To go back to a browser without Pateat, revert the commit that added these
-bindings. An older release of Pateat needs only its line in `pateat.lock`.
+bindings. An older release of Pateat needs only its line in `pateat.lock`, but
+never one before 0.4.0: it refuses the whole catalog that `recludat-vault` sends
+since [recludat#114](https://github.com/risu729/recludat/pull/114), so Pateat
+finds no account on any site.
