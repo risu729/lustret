@@ -21,6 +21,8 @@ const limits = {
 // JSON Schema cannot express flags, so the patterns have none.
 const uuid = v.pipe(v.string(), v.regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/));
 const bounded = (max) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
+// What an agent reads about one argument.
+const about = (schema, text) => v.pipe(schema, v.description(text));
 const count = (max = Number.MAX_SAFE_INTEGER) =>
   v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(max));
 const list = (schema, max = limits.list) => v.pipe(v.array(schema), v.maxLength(max));
@@ -40,33 +42,87 @@ const site = v.pipe(v.string(), v.maxLength(253), v.regex(/^[^\s/:@?#\\]+$/));
 // oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
 const fileName = v.pipe(v.string(), v.maxLength(255), v.regex(/^[^/\\\u0000-\u001f\u007f]+$/));
 
+// Everything that a script can use. The rest of execute is in its description.
+const scriptGuide = [
+  "The body of an async JavaScript function that acts on page, the tab, with an API like Playwright's: goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector and evaluate, which can last 30 seconds at most.",
+  "Read a page: await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. Return a value to get it. Console output comes back too. Return only what you need, because a long text is cut and then truncated is true.",
+  "Take a screenshot: return await page.screenshot({ type: 'jpeg', quality: 70 }). An image over 3 MB, which a PNG of photos can exceed, is left out and truncated is true.",
+  "Files: a download of the page appears in files of a reply once it is complete. So does what the script saves below /files/out, such as page.screenshot({ path: '/files/out/a.png' }).",
+  "Answer an alert, confirm or prompt of the page: await browse.dialog({ action: 'accept' }) or 'dismiss', with promptText for a prompt.",
+  "Ask for a person, for example at a CAPTCHA: await handoff('what to do'). It ends the script there and sets personNeeded. Console output and results are lost then, so put what you need into the message.",
+  "Sites see a desktop window of 1920 by 1080. To see the phone version of a site, open the page, call await browse.emulate({ viewport: { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true }, touch: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36' }) with the Chrome version of navigator.userAgent, then reload the page. The tab keeps that shape, also for the user, until browse.emulate({ viewport: 'reset', touch: false, userAgent: 'reset' }). A tab that the site opens starts as a desktop.",
+].join("\n\n");
+
+const task = about(uuid, "The task ID from open_session.");
+const nextOperation = about(
+  uuid,
+  "The next operation ID: next in the latest reply, or the first one from open_session. An ID runs once. The same call again only reports on it.",
+);
+const repeats = v.optional(
+  about(
+    uuid,
+    "Only to repeat an operation whose outcome is unknown, after you have checked the page: the ID of that operation.",
+  ),
+);
+
 export const inputs = {
   // The runtime tells an agent that passes a name as profile where the IDs are.
   open_session: v.strictObject({
-    profile: v.optional(bounded(64)),
-    newProfile: v.optional(profileName),
+    profile: v.optional(
+      about(bounded(64), "The ID, not the name, of a saved profile from list_profiles."),
+    ),
+    newProfile: v.optional(
+      about(
+        profileName,
+        "The name of a new profile that keeps the logins of this task for later ones. It only says what the profile is for, such as GitHub for work. The reply has its ID.",
+      ),
+    ),
   }),
   list_profiles: v.strictObject({}),
   execute: v.strictObject({
-    task: uuid,
-    operation: uuid,
-    script: bounded(limits.script),
-    tab: v.optional(tab),
-    repeats: v.optional(uuid),
-    accounts: v.optional(accounts),
-    keepOpenMinutes: v.optional(v.pipe(count(30), v.minValue(3))),
+    task,
+    operation: nextOperation,
+    script: about(bounded(limits.script), scriptGuide),
+    tab: v.optional(about(tab, "An open tab from the latest reply. Omit it to open a new tab.")),
+    repeats,
+    accounts: v.optional(
+      about(
+        accounts,
+        "The IDs of the accounts to sign in with, from signIn in a reply. The list replaces the earlier one and applies to every site until the task ends. [] empties it. It does not switch an account that is already signed in. Reload every tab that waits after a change.",
+      ),
+    ),
+    keepOpenMinutes: v.optional(
+      about(
+        v.pipe(count(30), v.minValue(3)),
+        "How long the browser stays open without use after this script. The default is 3 minutes.",
+      ),
+    ),
   }),
-  status: v.strictObject({ task: uuid, operation: v.optional(uuid) }),
-  cancel: v.strictObject({ task: uuid, operation: uuid }),
-  close_session: v.strictObject({ task: uuid }),
-  create_upload: v.strictObject({ task: uuid, name: fileName, bytes: count(limits.upload) }),
-  create_download: v.strictObject({ task: uuid, file: uuid }),
+  status: v.strictObject({
+    task,
+    operation: v.optional(
+      about(uuid, "The operation to report on, with the result of its script. Omit for the last."),
+    ),
+  }),
+  cancel: v.strictObject({ task, operation: about(uuid, "The ID of the running operation.") }),
+  close_session: v.strictObject({ task }),
+  create_upload: v.strictObject({
+    task,
+    name: about(fileName, "The file name that the site will see."),
+    bytes: about(count(limits.upload), "The exact size of the file in bytes."),
+  }),
+  create_download: v.strictObject({
+    task,
+    file: about(uuid, "The ID of a file from files in a reply."),
+  }),
   clear_site_data: v.strictObject({
-    task: uuid,
-    operation: uuid,
-    site,
-    confirm: v.optional(site),
-    repeats: v.optional(uuid),
+    task,
+    operation: nextOperation,
+    site: about(site, "A host without a scheme or path, such as www.example.com."),
+    confirm: v.optional(
+      about(site, "The domain that the first call returned in confirm. Omit it in the first call."),
+    ),
+    repeats,
   }),
 };
 
