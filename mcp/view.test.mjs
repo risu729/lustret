@@ -92,6 +92,7 @@ test("the panel has what the owner can do in each state", async () => {
     since: null,
     warned: null,
     lost: null,
+    signIns: [],
     screen: true,
   };
   const panel = (shown, more = {}) => {
@@ -116,6 +117,11 @@ test("the panel has what the owner can do in each state", async () => {
     "Open shop.example",
   ]);
   assert.match(panel(acting, { message: "" }), /You are in control/u);
+  const signIns = ["a.example: sign-in failed (timeout)", "b.example: sign-in stopped"];
+  assert.match(
+    panel({ status: "Waiting for AI", who: "ai" }, { message: "", signIns }),
+    /aria-label="Sign-in".*a\.example: sign-in failed \(timeout\).*b\.example/su,
+  );
   const given = { status: "Given back", who: "ai", note: "Soon.", stop: true, start: "plain" };
   assert.deepEqual(controls(panel({ ...given, ready: true }, { message: "" })), [
     "Move",

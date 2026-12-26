@@ -88,7 +88,7 @@ export const inputs = {
     accounts: v.optional(
       about(
         accounts,
-        "The IDs of the accounts to sign in with, from signIn in a reply. The list replaces the earlier one and applies to every site until the task ends. [] empties it. It does not switch an account that is already signed in. Reload every tab that waits after a change.",
+        "The IDs of the accounts to sign in with, from signIn in a reply. The list replaces the earlier one, so repeat the IDs that other sites still need, and applies to every site until the task ends. [] empties it. It does not switch an account that is already signed in. Reload every tab that waits after a change.",
       ),
     ),
     keepOpenMinutes: v.optional(
@@ -136,18 +136,39 @@ const shortened = (max) =>
     v.string(),
     v.transform((value) => value.slice(0, max).toWellFormed()),
   );
-// Why the sign-in of a tab waits, in Pateat's words. The names come from the
-// owner's vault, never from the page.
-export const signIn = v.strictObject({
-  site: bounded(253),
-  state: v.picklist(["choose_account", "unknown_account", "rejected", "stopped", "paused"]),
-  accounts: list(
-    v.strictObject({ id: uuid, name: shortened(128), username: v.nullable(shortened(128)) }),
-    limits.accounts,
-  ),
-  // How many more items match.
-  more: v.optional(count()),
-});
+// What the agent has to know about the sign-in of a tab, in Pateat's words. The
+// names come from the owner's vault, never from the page.
+const signInSite = bounded(253);
+export const signIn = v.variant("state", [
+  v.strictObject({
+    site: signInSite,
+    state: v.picklist(["choose_account", "unknown_account"]),
+    accounts: list(
+      v.strictObject({
+        id: uuid,
+        name: shortened(128),
+        username: v.nullable(shortened(128)),
+        // The one that signs in at this site in the owner's own browser.
+        default: v.optional(v.literal(true)),
+      }),
+      limits.accounts,
+    ),
+    // How many more items match.
+    more: v.optional(count()),
+  }),
+  v.strictObject({
+    site: signInSite,
+    state: v.picklist(["running", "rejected", "stopped", "paused"]),
+    // Pateat up to 0.5.0 sends an empty list.
+    accounts: v.optional(v.pipe(v.array(v.never()), v.maxLength(0))),
+  }),
+  v.strictObject({
+    site: signInSite,
+    state: v.picklist(["failed", "not_started"]),
+    // A code of Pateat's log, such as retry-limit. It can hold no text of a page.
+    reason: v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/)),
+  }),
+]);
 const result = v.strictObject({
   text: v.pipe(v.string(), v.maxLength(limits.text)),
   truncated: v.boolean(),

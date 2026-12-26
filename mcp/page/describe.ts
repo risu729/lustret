@@ -13,6 +13,12 @@ export interface Hands {
   // connection, unless another page acts by then.
   hand: string;
 }
+// Why the sign-in of one tab waits or has ended without success.
+export interface SignIn {
+  site: string;
+  state: string;
+  reason: string | null;
+}
 // The state of a task as the runtime tells it. After over nothing else counts.
 export interface State {
   over?: boolean;
@@ -27,6 +33,7 @@ export interface State {
   // Which start of Selkies shows the browser.
   screen?: number | null;
   note?: string | Refusal | null;
+  signIns?: SignIn[];
 }
 
 // A card stands in the middle of a page that has no screen to show. button says
@@ -79,6 +86,22 @@ function refusal({ refused, freeAt }: Refusal, name: string | null): [string, st
   if (refused === "saving") return ["Saving the browser", "Try again in a few seconds."];
   return ["The browser did not start", "Try again."];
 }
+
+const signInTexts: Record<string, string> = {
+  choose_account: "several accounts match, and the AI has to name one",
+  unknown_account: "the AI named an account that cannot be used",
+  rejected: "the site refused the saved login",
+  stopped: "sign-in stopped",
+  paused: "automatic sign-in is paused",
+  failed: "sign-in failed",
+  not_started: "sign-in did not start",
+};
+// One line for each tab whose sign-in did not go through.
+export const signInLines = ({ signIns = [] }: State) =>
+  signIns.map(({ site, state, reason }) => {
+    const text = signInTexts[state] ?? "sign-in stopped";
+    return `${site}: ${text}${reason === null ? "" : ` (${reason})`}`;
+  });
 
 export const card = (
   title: string,

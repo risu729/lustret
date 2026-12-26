@@ -389,6 +389,12 @@ const notice = (tab, named = [], extra = {}) => ({
   named,
   notice: { ...choice, ...extra },
 });
+const told = (tab, extra, named = []) => ({
+  op: "notice",
+  tab,
+  named,
+  notice: { site: choice.site, ...extra },
+});
 
 test("the agent learns why a sign-in waits and names an account", async (t) => {
   const state = setup(t, { run: () => outcome({ tabs: [page(7), page(8)] }) });
@@ -409,8 +415,10 @@ test("the agent learns why a sign-in waits and names an account", async (t) => {
   tell(notice(8));
   assert.deepEqual(await shown(), [null, null]);
   tell(notice(8, [home, job]));
+  // Pateat up to 0.5.0 sends the empty list.
   tell(notice(7, [job, home], { state: "paused", accounts: [] }));
-  assert.deepEqual(await shown(), [{ ...choice, state: "paused", accounts: [] }, choice]);
+  const paused = { site: choice.site, state: "paused" };
+  assert.deepEqual(await shown(), [paused, choice]);
   tell({ op: "notice", tab: 8, notice: null });
   assert.equal((await shown())[1], null);
 
@@ -418,10 +426,7 @@ test("the agent learns why a sign-in waits and names an account", async (t) => {
   const other = { accounts: [{ id: crypto.randomUUID(), name: "Other", username: null }] };
   tell(notice(8, [job, home], other));
   const again = await state.execute(two.next, { accounts: [job] });
-  assert.deepEqual(await shown(), [
-    { ...choice, state: "paused", accounts: [] },
-    { ...choice, ...other },
-  ]);
+  assert.deepEqual(await shown(), [paused, { ...choice, ...other }]);
   tell(notice(8, [job], { ...other, state: "unknown_account" }));
   assert.equal((await shown())[1].state, "unknown_account");
   const back = await state.execute(again.next, { accounts: [job, home] });
@@ -435,6 +440,48 @@ test("the agent learns why a sign-in waits and names an account", async (t) => {
   assert.equal(accounts().length, 2);
   await state.execute(three.next, { accounts: [] });
   assert.deepEqual(accounts(), []);
+});
+
+test("the agent learns that a sign-in runs, failed or did not start", async (t) => {
+  const state = setup(t, { run: () => outcome({ tabs: [page(7), page(8)] }) });
+  const tell = (body) => assert.deepEqual(state.task.answerPateat(body), {});
+  const shown = async () => (await state.call("status")).tabs.map(({ signIn }) => signIn ?? null);
+  const { next } = await state.execute(state.first, { keepOpenMinutes: 30 });
+  tell(told(7, { state: "running" }));
+  const ended = { state: "failed", reason: "retry-limit" };
+  tell(told(8, ended));
+  assert.deepEqual(await shown(), [
+    { site: choice.site, state: "running" },
+    { site: choice.site, ...ended },
+  ]);
+  // Naming an account does not hide it.
+  await state.execute(next, { accounts: [job], keepOpenMinutes: 30 });
+  assert.deepEqual((await shown())[1], { site: choice.site, ...ended });
+  // Pateat can stop without a word.
+  await state.until(state.at + 15 * minute);
+  assert.deepEqual(await shown(), [null, { site: choice.site, ...ended }]);
+  tell(told(7, { state: "running" }));
+  assert.equal((await shown())[0].state, "running");
+  tell({ op: "notice", tab: 7, notice: null });
+  assert.equal((await shown())[0], null);
+});
+
+test("the owner's page shows which sign-ins did not go through", async (t) => {
+  const state = setup(t, { run: () => outcome({ tabs: [page(7), page(8), page(9)] }) });
+  await state.execute(state.first);
+  const sent = [];
+  state.task.connect({ send: (text) => sent.push(JSON.parse(text).signIns), close() {} });
+  await turn();
+  assert.deepEqual(sent, [undefined]);
+  state.task.answerPateat(notice(7));
+  state.task.answerPateat(told(8, { state: "failed", reason: "retry-limit" }));
+  state.task.answerPateat(told(9, { state: "running" }));
+  await turn();
+  // Without the names of the accounts.
+  assert.deepEqual(sent.at(-1), [
+    { site: choice.site, state: "choose_account", reason: null },
+    { site: choice.site, state: "failed", reason: "retry-limit" },
+  ]);
 });
 
 test("a refused or repeated call names no account", async (t) => {
@@ -467,6 +514,11 @@ test("a notice that Pateat would not send is refused", async (t) => {
     notice(1, [], { accounts: Array.from({ length: 21 }, () => choice.accounts[0]) }),
     notice(1, [], { more: -1 }),
     notice(1, [], { note: "synthetic" }),
+    notice(1, [], { state: "failed", reason: "timeout" }),
+    told(1, { state: "choose_account" }),
+    told(1, { state: "failed" }),
+    told(1, { state: "not_started", reason: "Text of a page" }),
+    told(1, { state: "running", reason: "timeout" }),
   ];
   for (const body of refused) assert.equal(state.task.answerPateat(body), null);
   const name = `${"a".repeat(127)}😀`;

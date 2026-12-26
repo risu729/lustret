@@ -83,7 +83,7 @@ export function PanelOver({
   shown: PanelView;
   acts: Acts;
 }) {
-  const { message, lost, warned } = view;
+  const { message, lost, signIns, warned } = view;
   const { status, who, note, start, ready = false, finish = false, stop = false } = shown;
   const panel = useRef<HTMLElement>(null);
   const grip = useRef<HTMLDivElement>(null);
@@ -153,7 +153,7 @@ export function PanelOver({
           </Button>
         )}
       </div>
-      {(asks || lost !== null || note) && (
+      {(asks || lost !== null || signIns.length > 0 || note) && (
         <div className="flex max-h-[50vh] flex-col gap-1.5 overflow-auto border-t px-3 pt-2 pb-2.5">
           {asks && (
             <>
@@ -171,6 +171,15 @@ export function PanelOver({
             >
               Open {new URL(lost).host}
             </Button>
+          )}
+          {signIns.length > 0 && (
+            <ul aria-label="Sign-in" className="flex flex-col gap-1">
+              {[...new Set(signIns)].map((line) => (
+                <li key={line} className="wrap-anywhere">
+                  {line}
+                </li>
+              ))}
+            </ul>
           )}
           {note && (
             <div className="flex items-center gap-3">

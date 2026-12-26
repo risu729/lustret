@@ -183,6 +183,24 @@ test("the owner watches a script and takes over between two of them", () => {
   assert.equal(page.view.shown.start, undefined);
 });
 
+test("the page says which sign-ins did not go through", () => {
+  const page = openTask();
+  page.say(working);
+  assert.deepEqual(page.view.signIns, []);
+  const signIns = [
+    { site: "login.example", state: "choose_account", reason: null },
+    { site: "shop.example", state: "failed", reason: "retry-limit" },
+  ];
+  page.say({ ...idle, signIns });
+  assert.deepEqual(page.view.signIns, [
+    "login.example: several accounts match, and the AI has to name one",
+    "shop.example: sign-in failed (retry-limit)",
+  ]);
+  // Without a connection nobody knows whether that is still so.
+  page.tasks().at(-1).close();
+  assert.deepEqual(page.view.signIns, []);
+});
+
 test("the owner gives the browser back and can stop it at once", () => {
   const page = openTask();
   page.say({ ...acting, hands: { ...hands, typed: true, lost: "https://shop.example/a?b" } });

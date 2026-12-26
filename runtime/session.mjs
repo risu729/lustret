@@ -115,7 +115,7 @@ export function session({
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), number INTEGER NOT NULL,
     time INTEGER NOT NULL
   )`);
-  const named = namedAccounts(sql);
+  const named = namedAccounts(sql, clock);
   const coordinator = temporaryTask(storage, clock);
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
@@ -270,6 +270,15 @@ export function session({
       const signIn = named.signIn(id);
       return signIn ? { tab, title, signIn } : { tab, title };
     });
+
+  // What the owner's pages show of that, without the names of the accounts. A login
+  // that runs needs nobody.
+  function signIns() {
+    const found = openTabs()
+      .filter(({ signIn }) => signIn && signIn.state !== "running")
+      .map(({ signIn: { site, state, reason = null } }) => ({ site, state, reason }));
+    return found.length ? { signIns: found } : {};
+  }
 
   // The named profile keeps its saved copy until something is sent to the browser.
   // It also does until the agent knows that the copy could not be used, or until
@@ -744,6 +753,7 @@ export function session({
       ...(owner?.holds(page) && { hands: owner.state() }),
       screen: run?.browser?.screen.number() ?? null,
       note: pages.get(page).note ?? run?.handed ?? null,
+      ...signIns(),
     };
   }
   function show(page) {
@@ -893,7 +903,13 @@ export function session({
       });
     },
     // One question of managed Pateat in the current browser.
-    answerPateat: (body) => (cleaned ? null : named.answer(body)),
+    answerPateat(body) {
+      if (cleaned) return null;
+      const answer = named.answer(body);
+      // The owner's pages show why a sign-in waits.
+      if (answer && body.op === "notice") announce();
+      return answer;
+    },
     // Whether this task runs an operation in its browser, leaves it idle or is
     // giving it back. An idle one begins its save at freeAt unless it is used
     // again. This changes nothing and waits for nothing.
