@@ -285,7 +285,7 @@ A tab has `signIn` only while it changes what the agent does next:
 
 | State | Meaning |
 | --- | --- |
-| `running` | Pateat signs in. It goes once that ends. With a `reason`, such as `captcha-shown`, it waits for a person. With `challenge` the site asks for more, such as a passkey or a code, which Pateat may still give: on December 26, 2026, Pateat pressed the passkey button of GitHub, said `challenge` within 12 seconds, and had signed in after 15. |
+| `running` | Pateat signs in. It goes once that ends. With a `reason`, such as `captcha-shown`, it waits for a person, except at `challenge` ([below](#a-challenge-can-pass-by-itself)). |
 | `failed` | The sign-in ended without success. `reason` has Pateat's code, such as `retry-limit`. |
 | `not_started` | Pateat saw a login form and cannot start. `reason` says why. |
 | `choose_account`, `unknown_account`, `rejected`, `stopped`, `paused` | As [above](#choosing-an-account). |
@@ -305,6 +305,22 @@ for a login form without `signIn`.
   end, and does not keep the browser open.
 - The page of a task shows the owner the same states in Lustret's own panel,
   without the names of accounts, and `running` only with a `reason`.
+
+### A challenge can pass by itself
+
+Measured on December 26, 2026, with Pateat 0.6.0 and one account of GitHub named
+in `accounts`. In one run Pateat pressed "Sign in with a passkey" at 16:06:11
+UTC, the tab had `running` with `challenge` at 16:06:23, and the page sent the
+passkey's answer at 16:06:25. By 16:06:31 the account was signed in and `signIn`
+was gone. Nobody had acted. Three of the four sign-ins from 15:59 UTC on showed
+`challenge` in this way. In the fourth no reply had it.
+
+The agent therefore waits for a minute at `challenge`, and calls a person only
+if the page still asks for something. The minute is a choice, not a measurement:
+the browser stays open for three minutes after the last script. No sign-in with
+a mailed code was measured. Pateat also says `challenge` where only a person can
+go on, such as for a code that it cannot get, and such a sign-in loses that
+minute.
 
 A message drawn into the site's page was considered and rejected. The site could
 remove it or draw one of its own to direct the agent, it can cover what the
