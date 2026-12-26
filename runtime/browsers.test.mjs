@@ -121,14 +121,14 @@ test("a profile that no task ever used goes after three days", (t) => {
 });
 
 test("a profile goes once its copy is too old", (t) => {
-  const state = setup(t, "saved", "crashed", "holds", "asked");
+  const state = setup(t, "saved", "crashed", "holds", "asked", "opened");
   const { browsers, db } = state;
   const listed = () =>
     browsers
       .list()
       .profiles.map(({ profile }) => profile)
       .toSorted();
-  for (const profile of ["saved", "crashed", "holds", "asked"]) {
+  for (const profile of ["saved", "crashed", "holds", "asked", "opened"]) {
     browsers.take(profile, profile);
     browsers.release(profile, saved(profile === "crashed" ? null : "copy"));
   }
@@ -136,9 +136,11 @@ test("a profile goes once its copy is too old", (t) => {
   browsers.release("missed", { ...unused, missed: true });
   browsers.take("long", "holds");
   state.at += 29 * day - 1;
-  assert.deepEqual(listed(), ["asked", "crashed", "holds", "saved"]);
+  assert.deepEqual(listed(), ["asked", "crashed", "holds", "opened", "saved"]);
   assert.equal(browsers.open("asked"), true);
   state.at += 1;
+  // Each call deletes first, not only the lists.
+  assert.equal(browsers.open("opened"), false);
   // One browser still runs, and a task has just asked for another profile.
   assert.deepEqual(
     browsers.overview().profiles.map(({ id }) => id),
@@ -154,7 +156,16 @@ test("a profile goes once its copy is too old", (t) => {
   browsers.release("long", saved("newer"));
   state.at += 28 * day;
   assert.deepEqual(listed(), ["asked", "holds"]);
+  // The age of the copy counts, not a browser that started later and did nothing.
+  browsers.take("idle", "holds");
+  browsers.release("idle", unused);
   state.at += day;
+  assert.deepEqual(listed(), ["holds"]);
+  // That task can still come back, although it has opened long ago.
+  state.at += 2 * day;
+  assert.deepEqual(browsers.take("again", "holds"), { snapshot: null, lost: true });
+  browsers.release("again", unused);
+  state.at += 3 * day + 1;
   assert.deepEqual(listed(), []);
 });
 
