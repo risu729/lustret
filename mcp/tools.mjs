@@ -193,7 +193,7 @@ export const refusals = {
   profile_in_use:
     "Another task is using this profile. Repeat this call later with the same operation ID, or open a session without the profile.",
   unknown_profile:
-    "There is no profile with this ID. list_profiles has the IDs. To make a new profile, open a session with its name in newProfile.",
+    "There is no profile with this ID. A profile is deleted after 29 days without use, or after three days if it never had a browser. list_profiles has the IDs. To make a new profile, open a session with its name in newProfile.",
   two_profiles:
     "Pass the ID of a profile in profile, or the name of a new one in newProfile, but not both.",
   profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",

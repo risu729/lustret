@@ -26,7 +26,7 @@ const destroy = { readOnlyHint: false, destructiveHint: true, idempotentHint: fa
 const tools = {
   open_session: {
     description:
-      "Start a task and get its ID and its first operation ID. The browser starts with the first execute. Without arguments the profile is fresh and ends with the task. To use the logins of earlier tasks, look in list_profiles for a profile that fits and pass its ID as profile. To keep the logins of this task for later ones, pass the name of a new profile as newProfile, such as GitHub for work. The reply then has the ID in profile. The name only says what the profile is for, and several can have the same one.",
+      "Start a task and get its ID and its first operation ID. The browser starts with the first execute. Without arguments the profile is fresh and ends with the task. To use the logins of earlier tasks, look in list_profiles for a profile that fits and pass its ID as profile. To keep the logins of this task for later ones, pass the name of a new profile as newProfile, such as GitHub for work. The reply then has the ID in profile. The name only says what the profile is for, and several can have the same one. A profile is deleted after 29 days without use, or after three days if it never had a browser.",
     annotations: { ...change, openWorldHint: false },
   },
   list_profiles: {

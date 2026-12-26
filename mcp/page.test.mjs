@@ -457,7 +457,8 @@ test("a page that the owner opens after a long loss connects at once", () => {
   assert.deepEqual([page.lists().length, page.later.length], [8, 0]);
   assert.equal(page.status(), "Connecting");
   page.list(waiting);
-  assert.equal(page.status(), "Not in use");
+  // There is no such profile.
+  assert.equal(page.status(), "Not in the list");
 });
 
 test("a page finds its task again after a long loss", () => {

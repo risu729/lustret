@@ -109,10 +109,13 @@ export function open(
   function what(): Card | Panel {
     if (stuck)
       return card("No connection", "Check the network, then try again.", { button: "Reload" });
-    if (task === null)
-      return known.all && known.losses === 0
-        ? unused(named(known.all.profiles, id))
-        : card("Connecting", "");
+    if (task === null) {
+      if (!known.all || known.losses > 0) return card("Connecting", "");
+      const own = known.all.profiles.find((one) => one.id === id);
+      return own
+        ? unused(own.name)
+        : card("Not in the list", "This profile may have been deleted.");
+    }
     if (last) {
       // The owner can act once the screen for that is there.
       const waits = desk.pending() && last.hands;
