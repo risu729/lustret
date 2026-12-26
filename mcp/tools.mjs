@@ -139,6 +139,9 @@ const shortened = (max) =>
 // What the agent has to know about the sign-in of a tab, in Pateat's words. The
 // names come from the owner's vault, never from the page.
 const signInSite = bounded(253);
+// A code of Pateat's log, such as retry-limit or password-empty:no-passkey. Pateat
+// takes none from a page, and a sentence is refused.
+const signInReason = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9:.-]{0,99}$/));
 export const signIn = v.variant("state", [
   v.strictObject({
     site: signInSite,
@@ -158,15 +161,20 @@ export const signIn = v.variant("state", [
   }),
   v.strictObject({
     site: signInSite,
-    state: v.picklist(["running", "rejected", "stopped", "paused"]),
+    // With a reason it waits for a person, as at a CAPTCHA.
+    state: v.literal("running"),
+    reason: v.optional(signInReason),
+  }),
+  v.strictObject({
+    site: signInSite,
+    state: v.picklist(["rejected", "stopped", "paused"]),
     // Pateat up to 0.5.0 sends an empty list.
     accounts: v.optional(v.pipe(v.array(v.never()), v.maxLength(0))),
   }),
   v.strictObject({
     site: signInSite,
     state: v.picklist(["failed", "not_started"]),
-    // A code of Pateat's log, such as retry-limit. It can hold no text of a page.
-    reason: v.pipe(v.string(), v.regex(/^[a-z][a-z0-9-]{0,63}$/)),
+    reason: signInReason,
   }),
 ]);
 const result = v.strictObject({

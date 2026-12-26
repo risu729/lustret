@@ -93,6 +93,7 @@ const signInTexts: Record<string, string> = {
   rejected: "the site refused the saved login",
   stopped: "sign-in stopped",
   paused: "automatic sign-in is paused",
+  running: "sign-in waits for a person",
   failed: "sign-in failed",
   not_started: "sign-in did not start",
 };

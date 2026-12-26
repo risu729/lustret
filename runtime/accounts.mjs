@@ -17,7 +17,8 @@ export const isQuestion = (body) => body?.op === "accounts" || body?.op === "not
 const listed = (ids) => JSON.stringify([...new Set(ids)].toSorted());
 
 // Pateat says when a login ends. If it stops without a word, the agent must not
-// wait for that login for good. A login can wait ten minutes for a code.
+// wait for that login for good. A login can wait ten minutes for a code, and
+// without a limit for a person.
 const longest = 15 * 60 * 1000;
 
 // Which vault items the agent named for a task, and what Pateat tells about the
@@ -30,22 +31,34 @@ export function namedAccounts(sql, clock) {
   )`);
   // By Chrome's number of the tab, for the current browser only.
   const waiting = new Map();
+  const runs = ({ notice, at }) =>
+    notice.state === "running" && !notice.reason && clock() - at < longest;
   const stored = () => sql.exec("SELECT named FROM accounts").toArray()[0]?.named ?? "[]";
   return {
     name: (ids) => void sql.exec("INSERT OR REPLACE INTO accounts VALUES (1, ?)", listed(ids)),
     // A new browser uses the same numbers for other tabs.
     forget: () => waiting.clear(),
+    // Whether Pateat signs in to one of these tabs without needing anybody.
+    signsIn: (ids) => ids.some((id) => waiting.has(id) && runs(waiting.get(id))),
     // Null refuses a question that Pateat would not ask.
     answer(body) {
       const { success, output } = v.safeParse(question, body);
-      if (!success) return null;
+      if (!success) {
+        // What it told of the tab before is no longer true either way.
+        if (body.op === "notice") waiting.delete(body.tab);
+        return null;
+      }
       if (output.op === "accounts") return { accounts: JSON.parse(stored()) };
+      const before = waiting.get(output.tab);
       waiting.delete(output.tab);
       if (output.notice === null) return {};
       const { accounts: offered = [], ...told } = output.notice;
       const chooses = told.state === "choose_account" || told.state === "unknown_account";
       const notice = chooses ? output.notice : told;
-      waiting.set(output.tab, { named: listed(output.named), notice, offered, at: clock() });
+      // The same login, told again, does not get more time.
+      const same = before && runs(before) && told.state === "running" && !told.reason;
+      const at = same ? before.at : clock();
+      waiting.set(output.tab, { named: listed(output.named), notice, offered, at });
       if (waiting.size > tabs) waiting.delete(waiting.keys().next().value);
       return {};
     },
@@ -54,8 +67,8 @@ export function namedAccounts(sql, clock) {
     signIn(id) {
       const found = waiting.get(id);
       if (!found) return null;
-      const { state } = found.notice;
-      if (state === "running" && clock() - found.at >= longest) return null;
+      const { state, reason } = found.notice;
+      if (state === "running" && !reason && !runs(found)) return null;
       const now = stored();
       if (found.named === now) return found.notice;
       const answered =

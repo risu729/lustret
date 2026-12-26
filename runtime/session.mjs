@@ -187,7 +187,8 @@ export function session({
     announce();
     if (!run) return;
     const next = clock() + minute;
-    let due = run.idleAt;
+    // A login that Pateat runs keeps the browser open, for a limited time.
+    let due = signsIn() ? next : run.idleAt;
     if (run.savingAt !== null) due = next;
     else if (run.operation)
       due = run.browser ? (run.operation.stoppedAt ?? next) + run.operation.stopLimit : next;
@@ -271,11 +272,13 @@ export function session({
       return signIn ? { tab, title, signIn } : { tab, title };
     });
 
+  // Whether Pateat signs in to an open tab now.
+  const signsIn = () => named.signsIn([...(run?.tabs ?? [])].map(([, { id }]) => id));
   // What the owner's pages show of that, without the names of the accounts. A login
-  // that runs needs nobody.
+  // that runs needs nobody, unless it has a reason.
   function signIns() {
     const found = openTabs()
-      .filter(({ signIn }) => signIn && signIn.state !== "running")
+      .filter(({ signIn }) => signIn && (signIn.state !== "running" || signIn.reason))
       .map(({ signIn: { site, state, reason = null } }) => ({ site, state, reason }));
     return found.length ? { signIns: found } : {};
   }
@@ -905,9 +908,14 @@ export function session({
     // One question of managed Pateat in the current browser.
     answerPateat(body) {
       if (cleaned) return null;
+      const before = signsIn();
       const answer = named.answer(body);
+      if (body.op !== "notice") return answer;
+      // The agent still has to see how a login ended that took longer than the browser
+      // would have stayed open.
+      if (before && !signsIn()) run.idleAt = Math.max(run.idleAt, clock() + idleMinutes * minute);
       // The owner's pages show why a sign-in waits.
-      if (answer && body.op === "notice") announce();
+      schedule();
       return answer;
     },
     // Whether this task runs an operation in its browser, leaves it idle or is
@@ -915,7 +923,7 @@ export function session({
     // again. This changes nothing and waits for nothing.
     usage() {
       if (!run || run.closing || run.savingAt !== null) return { use: "ending", freeAt: null };
-      if (run.operation) return { use: "running", freeAt: null };
+      if (run.operation || signsIn()) return { use: "running", freeAt: null };
       return { use: "idle", freeAt: new Date(run.idleAt).toISOString() };
     },
     open(scope) {
@@ -983,7 +991,7 @@ export function session({
       } else if (run.savingAt !== null) {
         waitUntil(run.save);
         if (now - run.savingAt >= saveLimit) run.lease.abort();
-      } else if (now >= run.idleAt) {
+      } else if (now >= run.idleAt && !signsIn()) {
         // An alarm that waited for the save could not end it.
         save(run);
       }

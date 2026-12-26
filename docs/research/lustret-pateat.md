@@ -285,7 +285,7 @@ A tab has `signIn` only while it changes what the agent does next:
 
 | State | Meaning |
 | --- | --- |
-| `running` | Pateat signs in. It goes once that ends. |
+| `running` | Pateat signs in. It goes once that ends. With a `reason`, such as `captcha`, it waits for a person. |
 | `failed` | The sign-in ended without success. `reason` has Pateat's code, such as `retry-limit`. |
 | `not_started` | Pateat saw a login form and cannot start. `reason` says why. |
 | `choose_account`, `unknown_account`, `rejected`, `stopped`, `paused` | As [above](#choosing-an-account). |
@@ -295,12 +295,15 @@ have none. Pateat cannot tell a login page that it does not recognize from a
 page without one. The description of `execute` therefore asks the agent to look
 for a login form without `signIn`.
 
-- A `reason` is a code of lower-case letters, digits and hyphens. A sentence is
-  refused, so no text of a page gets in.
-- `running` ends after 15 minutes without a word from Pateat, whose longest wait
-  for a code takes ten.
+- A `reason` is a code of Pateat's log, which has no text of a page. Lustret
+  refuses a sentence, and a refused notice also ends the earlier one of its tab.
+- The browser stays open while a login runs, and then for three more minutes, so
+  that the agent can see how it ended. `status` alone does not keep it open.
+- `running` ends after 15 minutes, in case Pateat stops without a word. Its
+  longest wait for a code takes ten. With a `reason` it has no such end, and
+  does not keep the browser open.
 - The page of a task shows the owner the same states in Lustret's own panel,
-  without the names of accounts and without `running`.
+  without the names of accounts, and `running` only with a `reason`.
 
 A message drawn into the site's page was considered and rejected. The site could
 remove it or draw one of its own to direct the agent, it can cover what the
