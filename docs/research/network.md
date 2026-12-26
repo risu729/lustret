@@ -125,6 +125,34 @@ These settings bind Chrome only. Other processes in the guest could still
 connect. The guest has no direct Internet access today, so none of this traffic
 leaves it with or without the option.
 
+## How sites receive Lustret's exit
+
+On 2026-12-25 at 13:56 UTC `challenges.cloudflare.com` refused the script of
+Turnstile in the deployed browser: status 403 and "Sorry, you have been
+blocked". Every site with Turnstile would then show a broken box, also to a
+person who takes over.
+[Issue 124](https://github.com/risu729/lustret/issues/124) asked what refuses.
+On 2026-12-26, seven new tasks asked only for public pages:
+
+| Tasks | Script of Turnstile | connpass.com |
+| --- | --- | --- |
+| 4, at 00:15 to 00:25 UTC | 200 in 19 of 19 | 403 in two tasks, the page in two |
+| 3, at 13:53 UTC | 200 in 12 of 12 | The page in all, after a check that solved itself |
+
+All left through the account's virtual network, with addresses from the shared
+IPv4 pool of Cloudflare. The address differs between tasks, and between two
+sites of one task. The deployment and the account were the same when
+connpass.com refused and when it answered, so we assume that the reputation of
+the address decides, not a rule of the account. Nobody has seen the refusal of
+2026-12-25 again, so its cause is not proven.
+
+The exit stays as it is. A person can tick the box of Turnstile in a
+[takeover](takeover.md). On Zenn the box appeared on 2026-12-26 and wanted that.
+If a site that the owner needs refuses the exit again and again, the choices are
+a network of the owner's own for that task, or the Container's direct Internet
+access, which must not reach private hosts. Each needs the owner's decision. Do
+not open one task after another to get a better address.
+
 ## Public WSS versus intercepted WS
 
 In each configuration, alternate two routes to the same handler, authorization
