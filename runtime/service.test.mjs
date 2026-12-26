@@ -79,11 +79,16 @@ test("nothing else reaches the service", async () => {
 });
 
 test("a failure says nothing about its cause", async () => {
+  const lines = [];
+  const log = (...line) => lines.push(line);
   const replies = await Promise.all([
-    answer(request(url), { service: { fetch: failing } }),
-    answer(request(url), { service: undefined }),
-    answer(request(url), { service: service(), current: failing }),
+    answer(request(url), { service: { fetch: failing }, log }),
+    answer(request(url), { service: undefined, log }),
+    answer(request(url), { service: service(), current: failing, log }),
   ]);
+  // Not even the log has the message.
+  assert.equal(lines.length, 3);
+  assert(lines.every(([, { reason }]) => ["Error", "TypeError"].includes(reason)));
   assert.deepEqual(
     await Promise.all(replies.map(async (reply) => [reply.status, await reply.text()])),
     replies.map(() => [503, ""]),

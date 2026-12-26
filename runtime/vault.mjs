@@ -13,8 +13,9 @@ const ignore = () => {};
 
 // The vault that each launch of one task may use. Only the newest launch gets an
 // answer, and none does after close. answer replies to the questions about the
-// agent's choice of an account, which this side decides without the vault.
-export function vaultLaunches(vault, answer, wait = patience) {
+// agent's choice of an account, which this side decides without the vault. log
+// notes a launch without a usable vault.
+export function vaultLaunches(vault, answer, { wait = patience, log = ignore } = {}) {
   let current = null;
   // Recludat would otherwise keep an unfinished scan for 15 seconds.
   const end = (launchId) => void Promise.try(() => vault.end(launchId)).catch(ignore);
@@ -32,10 +33,18 @@ export function vaultLaunches(vault, answer, wait = patience) {
       const launch = { id: crypto.randomUUID(), account: null };
       current = launch;
       const late = Promise.withResolvers();
-      const timer = setTimeout(late.resolve, wait, null);
-      const account = Promise.try(() => vault.session()).catch(() => null);
+      let reason = "none";
+      const timer = setTimeout(() => {
+        reason = "late";
+        late.resolve(null);
+      }, wait);
+      const account = Promise.try(() => vault.session()).catch(({ name }) => {
+        reason = name;
+        return null;
+      });
       launch.account = await Promise.race([account, late.promise]);
       clearTimeout(timer);
+      if (!launch.account) log("vault not opened", { reason, error: true });
       return launch.id;
     },
     async ask(id, body) {
@@ -60,7 +69,7 @@ export function vaultLaunches(vault, answer, wait = patience) {
 // Chrome sets the origin for pages and extensions, so a site cannot take the
 // extension's. Another program in the guest could. The image contains none that
 // a site or a script controls.
-export async function answerVault(request, { extension, ask }) {
+export async function answerVault(request, { extension, ask, log = ignore }) {
   const { headers, method, url } = request;
   // Missing or malformed sizes become NaN, which no comparison accepts.
   const length = Number(headers.get("content-length") || NaN);
@@ -73,8 +82,9 @@ export async function answerVault(request, { extension, ask }) {
   )
     try {
       reply = await ask(await request.json());
-    } catch {
+    } catch ({ name }) {
       // An error could quote the request or name the owner's Worker.
+      log("vault request failed", { reason: name, error: true });
     }
   const init = { headers: { "cache-control": "no-store" } };
   return reply ? Response.json(reply, init) : new Response(null, { ...init, status: 403 });

@@ -82,6 +82,7 @@ async function limited(call, limit = callLimit) {
 // takeover.
 // files lists the complete files of the task and deletes them all. setAlarm
 // replaces the one alarm of the object, which calls alarm.
+// log writes a line to Workers Logs. See mcp/log.mjs for what it may get.
 export function session({
   storage,
   guest,
@@ -89,6 +90,7 @@ export function session({
   files,
   setAlarm,
   waitUntil,
+  log = ignore,
   clock = Date.now,
   wait = (time) => sleep(time, null, { ref: false }),
 }) {
@@ -117,6 +119,8 @@ export function session({
   )`);
   const named = namedAccounts(sql, clock);
   const coordinator = temporaryTask(storage, clock);
+  if (sql.exec("SELECT 1 FROM session WHERE held IS NOT NULL").toArray().length)
+    log("browser left by an earlier instance", { error: true });
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
   // A start that has not settled can still bring a container up.
@@ -211,6 +215,14 @@ export function session({
   // confirmed. Repeating them is safe.
   const stop = () => limited(() => guest.stop());
   async function stopGuest() {
+    try {
+      await release();
+    } catch (error) {
+      log("browser not stopped", { error });
+      throw error;
+    }
+  }
+  async function release() {
     const [row] = sql.exec("SELECT held, used, copy FROM session").toArray();
     if (run || !row) return;
     if (row.held === null) return rest();
@@ -296,6 +308,10 @@ export function session({
     const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
     function finish(state, result, idle = idleLimit) {
+      const { kind, startedAt } = owned.operation;
+      const { phase, failed, personNeeded } = state.operation;
+      const ms = clock() - startedAt;
+      log("operation ended", { operation: id, kind, ms, phase, failed, personNeeded });
       owned.operation = null;
       owned.since = clock();
       owned.idleAt = owned.since + idle;
@@ -316,6 +332,7 @@ export function session({
     }
     if (launch) {
       starting = true;
+      const startedAt = clock();
       try {
         owned.browser = await guest.start({
           launch: copy ?? launch,
@@ -327,8 +344,14 @@ export function session({
       } finally {
         starting = false;
       }
+      const { emptied } = owned;
+      log("browser started", { kind: (copy ?? launch).kind, emptied, ms: clock() - startedAt });
       announce();
-      const lost = () => run === owned && owned.savingAt === null && abandon(owned);
+      function lost() {
+        if (run !== owned || owned.savingAt !== null) return null;
+        log("browser ended by itself", { error: true });
+        return abandon(owned);
+      }
       waitUntil(owned.browser.ended.then(lost));
     }
     // Nothing was sent, so this cancels the operation. A restored profile is
@@ -396,9 +419,15 @@ export function session({
   }
 
   async function own(owned, scope, admitted, send, idleLimit) {
+    const { id: operation, kind, startedAt } = owned.operation;
     try {
       return await perform(owned, scope, admitted, send, idleLimit);
     } catch (error) {
+      // Otherwise the alarm or the end of the browser was first, which has a line of
+      // its own, or the task was closed.
+      const cause = run === owned ? { error } : {};
+      const message = owned.browser ? "operation lost" : "browser not started";
+      log(message, { operation, kind, ms: clock() - startedAt, ...cause });
       if (error.reason === "logins_unavailable" && run === owned && !owned.closing) {
         const waits = await postpone(owned, scope, admitted).catch(() => false);
         if (waits) throw error;
@@ -496,6 +525,7 @@ export function session({
       run.since = clock();
       run.operation = {
         id: operation,
+        kind: input[0],
         script: input[0] === "execute",
         stopping: new AbortController(),
         startedAt: run.since,
@@ -541,7 +571,9 @@ export function session({
       });
       if (owned.closing) coordinator.end(scope);
       else sql.exec("UPDATE session SET clean = ?", clock() + 2 * day);
-    } catch {
+      log("browser saved", { ms: clock() - owned.savingAt });
+    } catch (error) {
+      log("browser not saved", { ms: clock() - owned.savingAt, error });
       // Without a confirmed save the task has ended.
       coordinator.end(scope);
     }
@@ -824,6 +856,7 @@ export function session({
       owner.finish("closed");
     } catch (error) {
       const { reason: refused = "unavailable", holder } = error;
+      log("takeover refused", error instanceof Refusal ? { reason: refused } : { error });
       const usage = refused === "profile_in_use" ? await usageOf(holder) : {};
       // A script of the agent was faster, and the page shows it.
       const raced = refused === "busy" || refused === "stale_operation";
@@ -988,7 +1021,11 @@ export function session({
           : age >= run.startLimit;
         // A copy with which no browser ever gets ready has to be given up as well.
         if (late && !browser) missed = true;
-        if (late) return abandon(run);
+        if (late) {
+          const { id, kind } = operation;
+          log("operation given up", { operation: id, kind, ms: age, error: true });
+          return abandon(run);
+        }
       } else if (run.savingAt !== null) {
         waitUntil(run.save);
         if (now - run.savingAt >= saveLimit) run.lease.abort();

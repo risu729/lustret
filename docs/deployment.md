@@ -54,6 +54,8 @@ A new version of the private Worker resets its Durable Objects at once
 would keep the old code for up to five minutes, while the others have the new
 one.
 
+[Logs](logs.md) tells where to look when a task failed.
+
 ## Settings
 
 The `production` environment holds `CLOUDFLARE_API_TOKEN`,

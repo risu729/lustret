@@ -3,8 +3,9 @@ import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 
 // Cloudflare signs a token that names the Worker it was issued to. Only that
 // Worker's own binding can ask for one, so the token identifies the calling
-// Worker. Never log, store or return a token.
-export const header = "lustret-caller";
+// Worker. Never log, store or return a token. Workers Logs keep the headers of a
+// request, but hide the value of one with token in its name.
+export const header = "lustret-caller-token";
 const audiences = {
   MCP_WORKER_ID: "lustret-runtime/owner-v1",
   RUNTIME_WORKER_ID: "lustret-runtime/objects-v1",

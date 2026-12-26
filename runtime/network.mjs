@@ -179,25 +179,42 @@ async function reach(route, addresses, signal) {
 // A public name can point into the owner's private networks, which the route also
 // reaches. So connect to the checked address and not to the name, whose answer can
 // change in between.
-export async function connectSite(request, { route, blocked, waitUntil, find = lookup }) {
+//
+// log notes why a site was not reached, but never which one.
+export async function connectSite(
+  request,
+  { route, blocked, waitUntil, find = lookup, log = ignore },
+) {
   if (request.headers.get("upgrade") !== "websocket") return new Response(null, { status: 426 });
   const site = destination(new URL(request.url).searchParams.get("to"), blocked);
-  if (!site) return new Response(null, { status: 403 });
+  if (!site) {
+    log("site not reached", { reason: "refused name" });
+    return new Response(null, { status: 403 });
+  }
   // Without a route not even the name leaves the Worker.
-  if (!route) return new Response(null, { status: 502 });
-  if (current >= connections) return new Response(null, { status: 503 });
+  if (!route) {
+    log("site not reached", { reason: "no route", error: true });
+    return new Response(null, { status: 502 });
+  }
+  if (current >= connections) {
+    log("site not reached", { reason: "too many connections" });
+    return new Response(null, { status: 503 });
+  }
   current++;
   const leave = () => {
     current--;
   };
   let connection = null;
   let refused = false;
+  let reason = "name lookup";
   try {
     const signal = AbortSignal.timeout(patience);
     const [host, port] = site.split(":");
     const found = await find(host, signal);
     const addresses = found.map(publicAddress).filter(Boolean).slice(0, attempts);
     refused = found.length > 0 && addresses.length === 0;
+    if (refused) reason = "private address";
+    else reason = addresses.length ? "connection" : "no address";
     connection = await reach(
       route,
       addresses.map((address) => `${address}:${port}`),
@@ -206,6 +223,7 @@ export async function connectSite(request, { route, blocked, waitUntil, find = l
   } catch {}
   if (!connection) {
     leave();
+    log("site not reached", { reason });
     return new Response(null, { status: refused ? 403 : 502 });
   }
   const [client, server] = Object.values(new WebSocketPair());

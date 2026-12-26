@@ -91,8 +91,9 @@ function rangeOf(header, size) {
   return { offset, length: end - offset + 1 };
 }
 
-// allow(bytes) resolves to whether the task may write that many more bytes.
-export function storage({ bucket, prefix, allow }) {
+// allow(bytes) resolves to whether the task may write that many more bytes. log
+// notes what the bucket could not do.
+export function storage({ bucket, prefix, allow, log = () => {} }) {
   const full = (name) => prefix + name;
   async function charge(bytes) {
     // The mount tries again after most errors, but not after this one.
@@ -264,10 +265,10 @@ export function storage({ bucket, prefix, allow }) {
       if (!rest) return await ofBucket(request, url.searchParams);
       return await ofObject(request, key(rest), url.searchParams);
     } catch (error) {
+      if (error instanceof Refusal) return xml("Error", field("Code", error.message), error.status);
       // An R2 error can be temporary. The mount tries again after a 500.
-      const { status, message } =
-        error instanceof Refusal ? error : { status: 500, message: "InternalError" };
-      return xml("Error", field("Code", message), status);
+      log("file request failed", { method: request.method, error });
+      return xml("Error", field("Code", "InternalError"), 500);
     }
   };
 }

@@ -21,8 +21,8 @@ export default defineConfig({
     compatibilityFlags: ["nodejs_compat"],
     workersDev: false,
     previewUrls: false,
-    // Logs would record the links to files, which need no login.
-    observability: { enabled: false },
+    // See docs/logs.md. The query of a connection names the site.
+    observability: { enabled: true, redactQueryString: true },
     // Nothing here is for the public: the Worker has no address of its own.
     assets: { htmlHandling: "none", notFoundHandling: "none", runWorkerFirst: true },
     env: {

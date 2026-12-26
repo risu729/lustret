@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { logger } from "../mcp/log.mjs";
 import { ownerBrowsers } from "./browsers.mjs";
 import {
   ask,
@@ -166,6 +167,7 @@ export class Transfers extends OwnObject {
 // One object per task, on its own Container. After an image update another object
 // of this class starts the old copy and lends the profile in it. It has no task.
 export class Task extends OwnObject {
+  #log = logger({ task: this.ctx.id.name });
   #files = taskFiles({
     sql: this.ctx.storage.sql,
     bucket: this.env.FILES,
@@ -198,11 +200,15 @@ export class Task extends OwnObject {
     // Storage holds back every reply until this write is safe.
     setAlarm: (at) => this.ctx.waitUntil(this.ctx.storage.setAlarm(at)),
     waitUntil: (work) => this.ctx.waitUntil(work),
+    log: this.#log,
   });
 
   // PATEAT is the verified receipt of the release in ASSETS. Only tests leave it out.
   #vault =
-    this.env.PATEAT && vaultLaunches(vaultOf(this.env), (body) => this.#session.answerPateat(body));
+    this.env.PATEAT &&
+    vaultLaunches(vaultOf(this.env), (body) => this.#session.answerPateat(body), {
+      log: this.#log,
+    });
 
   // Names the Container that runs, for the entry points that it alone may use.
   #key = null;
@@ -238,6 +244,7 @@ export class Task extends OwnObject {
         await started.interceptOutboundHttp("pateat.invalid", Pateat({ props: { task, launch } }));
       },
       record: (reported) => this.#files.record(reported),
+      log: this.#log,
     });
     return {
       ...guest,
@@ -350,6 +357,7 @@ export class Pateat extends WorkerEntrypoint {
   fetch(request) {
     const { task, launch } = this.ctx.props;
     const { PATEAT: release } = this.env;
+    const log = logger({ task });
     const owned = (name, ...args) =>
       ask(this.env, this.ctx.exports.Task.getByName(task), name, ...args);
     if (isService(request))
@@ -357,10 +365,12 @@ export class Pateat extends WorkerEntrypoint {
         extension: release.id,
         current: () => owned("isCurrent", launch),
         service: serviceOf(this.env),
+        log,
       });
     return answerVault(request, {
       extension: release.id,
       ask: (body) => owned("askVault", launch, body),
+      log,
     });
   }
 }
@@ -385,6 +395,7 @@ export class Files extends ContainerEntrypoint {
       bucket: this.env.FILES,
       prefix: prefixOf(task),
       allow: (bytes) => ask(this.env, this.ctx.exports.Task.getByName(task), "allow", bytes),
+      log: logger({ task }),
     });
     return answer(request);
   }
@@ -397,6 +408,7 @@ export class Network extends ContainerEntrypoint {
       route: this.env.NETWORK,
       blocked: this.env.BLOCKED_HOSTS,
       waitUntil: (work) => this.ctx.waitUntil(work),
+      log: logger({ task: this.ctx.props.task }),
     });
   }
 }
@@ -411,6 +423,23 @@ async function checkPublic({ env, ctx: { props } }, token) {
 export class Runtime extends WorkerEntrypoint {
   async call(name, args, token) {
     await checkPublic(this, token);
+    const startedAt = Date.now();
+    const log = logger({ tool: name, ...(args.task && { task: args.task }) });
+    try {
+      const reply = await this.#answer(name, args);
+      const { refused } = reply;
+      log("tool called", {
+        ms: Date.now() - startedAt,
+        ...(refused && { refused }),
+        ...(name === "open_session" && !refused && { task: reply.task }),
+      });
+      return reply;
+    } catch (error) {
+      log("tool failed", { ms: Date.now() - startedAt, error });
+      throw error;
+    }
+  }
+  async #answer(name, args) {
     const { Browsers: shared, Task: tasks } = this.ctx.exports;
     if (name === "open_session") {
       const known = shared.getByName(owner);

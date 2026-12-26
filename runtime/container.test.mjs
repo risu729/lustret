@@ -96,6 +96,7 @@ function setup({
   lender = () => assert.fail("Nothing to move"),
   ...faults
 } = {}) {
+  const lines = [];
   const files = filesystem(faults);
   const calls = [];
   const signals = [];
@@ -165,8 +166,10 @@ function setup({
     },
     record: files.record,
     lender,
+    log: (message) => lines.push(message),
   });
   return {
+    lines,
     calls,
     container,
     files,
@@ -351,7 +354,7 @@ test("a mount that does not come back is tried again, and the profile is saved",
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let broken = false;
   let tries = 0;
-  const { lease, outputs, start } = setup({
+  const { lease, lines, outputs, start } = setup({
     look: () => (broken ? new Promise(() => {}) : 1),
     mount(name) {
       if (!broken || name === "in") return true;
@@ -364,6 +367,7 @@ test("a mount that does not come back is tried again, and the profile is saved",
   const script = assert.rejects(browser.run({ script: "1", tab: 1 }, new AbortController().signal));
   await wait(t, 140);
   assert(tries > 1);
+  assert(lines.filter((line) => line === "mount lost").length > 1);
   outputs.at(-1).close();
   await script;
   const closed = browser.close();
@@ -475,8 +479,10 @@ test("a copy from another image is moved before anything else", async () => {
 });
 
 test("a copy that was given up is not needed", async () => {
-  const { names, start, asked, begun } = outdated();
+  const { lines, names, start, asked, begun } = outdated();
   await start({ ...old, optional: true });
+  // Two tries. Nothing else tells why the logins are gone.
+  assert.deepEqual(lines, ["profile not moved", "profile not moved"]);
   assert.deepEqual(asked, tries);
   assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
   assert.deepEqual(begun, [true]);
