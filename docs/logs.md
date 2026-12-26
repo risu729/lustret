@@ -1,0 +1,65 @@
+# Logs
+
+Both Workers write to
+[Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
+Cloudflare keeps the lines for seven days, and only the owner's account can read
+them: in the dashboard under Observability, or with a query to the
+[API](https://developers.cloudflare.com/api/resources/workers/subresources/observability/).
+They were off until 2026-12-26, because requests for
+[file links](research/lustret-files.md) would show up. On that day at 14:24 UTC
+(23:24 JST) the owner decided that such links may stay in the logs.
+
+## Finding what went wrong
+
+Each line of Lustret is an object with a `message`, and most have the `task`. To
+follow one task, filter by `task`. `$metadata.level = "error"` finds the
+failures of all tasks.
+
+| `message` | Other fields | Meaning |
+| --- | --- | --- |
+| `tool called` | `tool`, `ms`, `refused` | The private Worker answered. `refused` is the reason in [`refusals`](../mcp/tools.mjs) |
+| `tool failed` | `tool`, `ms`, `error` | It could not answer |
+| `no answer yet`, `no answer` | `tool`, `error` | What the agent got instead of a reply |
+| `arguments refused` | `tool`, `reason` | The agent's arguments did not fit |
+| `browser started` | `kind`, `emptied`, `ms` | `emptied`: the saved copy could not be used |
+| `browser not started`, `operation lost` | `operation`, `kind`, `ms`, `error` | The task or its operation ended with it. Without `error`, an earlier line has the reason |
+| `operation ended` | `operation`, `kind`, `ms`, `phase`, `failed`, `personNeeded` | `kind` is `execute`, `clear_site_data` or `takeover` |
+| `operation given up` | `operation`, `kind`, `ms` | It did not end within its limit |
+| `browser ended by itself` | | Chrome or its Container is gone |
+| `browser left by an earlier instance` | | The Durable Object restarted, for example because of a release |
+| `browser saved`, `browser not saved` | `ms`, `error` | The copy of the profile after the last use |
+| `browser not stopped` | `error` | The alarm tries again every minute |
+| `profile not moved` | `error` | One try to bring a profile into a [new image](research/profile-updates.md) |
+| `mount lost`, `mount not renewed`, `files not listed`, `files unmounted by force` | `error` | A file can be missing |
+| `file request failed` | `method`, `error` | The bucket did not answer the mount |
+| `screen not started`, `takeover refused` | `error`, `reason` | The owner cannot see the browser or act in it |
+| `site not reached` | `reason` | A connection of Chrome that failed |
+| `vault not opened`, `vault request failed`, `service request failed` | `reason` | Managed Pateat got no answer |
+| `login refused` | `reason` | The Access assertion was not valid |
+| `request failed` | `error` | The public Worker answered 500 |
+
+An `error` names the failure and what caused it, such as
+`Unavailable browser < Lost browser`.
+
+Cloudflare adds a line for each request, call and alarm, with its result and
+time. There `$workers.outcome` tells whether Cloudflare ended it, for example
+because of its memory. Such a line has no `task`: Cloudflare replaces IDs in an
+address by `REDACTED`. `$metadata.requestId` joins it to Lustret's lines.
+
+## What is in them
+
+Lustret's own lines hold only what it made up itself: kinds, IDs, times and
+numbers. [The logger](../mcp/log.mjs) keeps the message of a plain `Error`, a
+fixed text of Lustret or Cloudflare, and only the name of any other kind, since
+a `SyntaxError` quotes its input. Scripts, results, page titles, account names
+and what the vault answers never go into a line. A site that was not reached is
+not named either.
+
+Cloudflare's lines have the address and headers of a request. It
+[hides](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#fetch-request-data)
+the login and every header with `token` in its name, so the header with the
+token between both Workers has that word. `redactQueryString` removes the query,
+which names the site of each connection. The path of a request from the
+[mount](research/files.md) stays, and with it the names of the task's files. So
+do the path in the header of an upload on the owner's page and the address of
+the client.

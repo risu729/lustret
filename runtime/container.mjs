@@ -2,7 +2,7 @@ import { startBrowser } from "./browser-run.mjs";
 import { openDesk } from "./desk.mjs";
 import { mountFiles } from "./mount.mjs";
 import { moveProfile, profileLoan } from "./move.mjs";
-import { admitIf } from "./refusal.mjs";
+import { Refusal } from "./refusal.mjs";
 import { keepScreen } from "./screen.mjs";
 import { openPage, openTabs, quietTabs, runScript } from "./script.mjs";
 
@@ -25,9 +25,18 @@ export async function stopContainer(container) {
 // prepare registers the network and installs managed Pateat before Chrome
 // starts. Without it nothing in the container reaches a network. record gets the
 // complete files of the task after each script. lender gives an object that can
-// lend a profile once. No inactivity timeout is set. An object that
-// leaves memory has lost its browser, so its container should stop early.
-export function containerGuest({ container, image, instance, prepare, record, lender }) {
+// lend a profile once. log notes a failure that the browser survives. No inactivity
+// timeout is set. An object that leaves memory has lost its browser, so its
+// container should stop early.
+export function containerGuest({
+  container,
+  image,
+  instance,
+  prepare,
+  record,
+  lender,
+  log = ignore,
+}) {
   // A copy contains the image it was made from. Remember which one, so that no
   // restore brings an outdated Chrome back after an update.
   const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
@@ -66,23 +75,33 @@ export function containerGuest({ container, image, instance, prepare, record, le
             lender,
             snapshot: id,
             waitUntil,
+            failed: (error) => log("profile not moved", { error }),
           }));
         if (emptied && !launch.optional) throw new Error("Unavailable logins");
         await prepare({ container, signal });
-        files = await mountFiles({ container, signal, record });
+        files = await mountFiles({ container, signal, record, log });
       }
       // Nobody has used this browser yet, so a failure costs nothing, also if Chrome
       // has started. A saved copy waits for the next try then, unless the caller can
       // go on without it.
       function refuse(error) {
         const final = lease.aborted || launch.optional;
-        admitIf(final || id === undefined, "logins_unavailable");
+        if (!final && id !== undefined) throw new Refusal("logins_unavailable", { cause: error });
         throw error;
       }
       await Promise.race([lost.promise, ready()])
         .finally(() => signal.removeEventListener("abort", lose))
         .catch(refuse);
-      const open = () => openDesk({ container, signal });
+      async function open() {
+        try {
+          const desk = await openDesk({ container, signal });
+          if (!desk) log("screen not started");
+          return desk;
+        } catch (error) {
+          log("screen not started", { error });
+          throw error;
+        }
+      }
       const screen = keepScreen({ open, changed, waitUntil });
       // Chrome leaves its file dialogs to Selkies only if that runs already. A
       // browser without it still serves the agent. Chrome starts right after this.
@@ -104,12 +123,12 @@ export function containerGuest({ container, image, instance, prepare, record, le
           );
           // The outcome of the script is known, whatever happens to its files. A
           // caller that stopped it does not wait for them.
-          if (!outcome.stopped) await files.report().catch(ignore);
+          if (!outcome.stopped) await files.report();
           return outcome;
         },
         open: (url) => openPage({ container, lease: signal }, url),
         quiet: () => quietTabs({ container, lease: signal }),
-        report: () => files.report().catch(ignore),
+        report: () => files.report(),
         async close() {
           await files.close();
           // Nobody has its password any more.

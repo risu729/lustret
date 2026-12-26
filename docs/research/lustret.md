@@ -587,7 +587,9 @@ coverage for interactive and scheduled clients. Test rollback, revocation and
 log retention before considering a limited account trial. Use synthetic markers
 to check Worker logs, relay output, exceptions, crash data, traces, Gateway,
 client transcripts, snapshots and CI artifacts. Exclude secrets, full URLs,
-request bodies, page data, screenshots and file names from routine logs. An
+request bodies, page data and screenshots from routine logs. The owner accepted
+file links there on 2026-12-26, and paths there can hold
+[file names](../logs.md#what-is-in-them). An
 application retention setting does not control clients.
 
 [Live human takeover](takeover.md) and

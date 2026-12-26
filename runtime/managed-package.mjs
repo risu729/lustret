@@ -29,9 +29,9 @@ async function transfer(body, stdin, size, signal) {
       }),
       { signal },
     );
-  } catch {
+  } catch (error) {
     void sink.abort().catch(() => {});
-    throw new Error("Failed managed package transfer");
+    throw new Error("Failed managed package transfer", { cause: error });
   } finally {
     sink.releaseLock();
   }
@@ -95,9 +95,9 @@ export async function prepareManaged({ assets, container, release, signal }) {
     signal.addEventListener("abort", interrupt, { once: true });
     await Promise.race([aborted.promise, prepare()]);
     signal.throwIfAborted();
-  } catch {
+  } catch (error) {
     lifetime.abort();
-    throw new Error("Unavailable managed package");
+    throw new Error("Unavailable managed package", { cause: error });
   } finally {
     signal?.removeEventListener("abort", interrupt);
     discardBody();

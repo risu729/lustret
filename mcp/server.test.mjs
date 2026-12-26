@@ -140,7 +140,7 @@ test("The host for files only passes on links", async () => {
     },
     RUNTIME: {
       async fetch(got) {
-        assert.equal(got.headers.get("lustret-caller"), "synthetic token");
+        assert.equal(got.headers.get("lustret-caller-token"), "synthetic token");
         seen.push([got.method, new URL(got.url).pathname]);
         return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
       },
@@ -150,7 +150,7 @@ test("The host for files only passes on links", async () => {
   const get = (host, { path = link, address = "192.0.2.1", ...extra } = {}) =>
     serve(
       new Request(`https://${host}${path}`, {
-        headers: { "cf-connecting-ip": address, "lustret-caller": "chosen by a client" },
+        headers: { "cf-connecting-ip": address, "lustret-caller-token": "chosen by a client" },
       }),
       {
         ...env,
@@ -340,7 +340,7 @@ test("Only the owner's page can open a connection to a task", async () => {
   assert.equal((await open({ upgrade }, list)).status, 403);
   assert.equal(await open({ upgrade, origin }, list), switched);
   const until = `?until=${(now + 600) * 1000}`;
-  const sent = { upgrade, "lustret-caller": "synthetic token" };
+  const sent = { upgrade, "lustret-caller-token": "synthetic token" };
   assert.deepEqual(seen, [
     [`https://runtime.internal/task/${task}/live${until}`, sent],
     [`https://runtime.internal/task/${task}/${screen}${until}`, sent],
@@ -354,7 +354,7 @@ test("The page gets the list once without a WebSocket", async () => {
     ...conf,
     RUNTIME: {
       fetch: async ({ url, headers }) =>
-        Response.json([new URL(url).pathname, headers.get("lustret-caller")]),
+        Response.json([new URL(url).pathname, headers.get("lustret-caller-token")]),
     },
   };
   const get = async (jwt) =>
@@ -660,6 +660,8 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
 test("A failed or slow runtime never looks like an operation that did nothing", async (t) => {
   let call = lost;
   const { use, calls } = await connected(t, () => call());
+  const errors = t.mock.method(console, "error", () => {}).mock;
+  const notes = t.mock.method(console, "log", () => {}).mock;
   const unsure = /may have run or may still run.*Call status/u;
   await Promise.all(
     Object.entries(examples).map(async ([name, [args]]) => {
@@ -669,6 +671,11 @@ test("A failed or slow runtime never looks like an operation that did nothing", 
       else assert.equal(content[0].text, "Unavailable. Try again.");
     }),
   );
+
+  // The log names each call that failed.
+  const logged = errors.calls.map(({ arguments: [line] }) => [line.message, line.tool, line.task]);
+  const expected = Object.entries(examples).map(([name, [args]]) => ["no answer", name, args.task]);
+  assert.deepEqual(new Set(logged.map(String)), new Set(expected.map(String)));
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const before = calls.length;
@@ -688,6 +695,10 @@ test("A failed or slow runtime never looks like an operation that did nothing", 
   assert.equal(answered, false);
   t.mock.timers.tick(1);
   assert.match((await slow).content[0].text, unsure);
+  assert.deepEqual(
+    notes.calls.map(({ arguments: args }) => args),
+    [[{ message: "no answer yet", tool: "execute", task: examples.execute[0].task }]],
+  );
   // A late failure has no caller left. The Worker sends nothing twice.
   running.reject(new Error("late"));
   await setImmediate();

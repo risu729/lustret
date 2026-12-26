@@ -126,8 +126,12 @@ test("a launch without a usable vault starts and gets no answer", async () => {
     vault({ session: () => new Promise(() => {}) }),
     undefined,
   ];
-  const answers = unusable.map(async (owner) => {
-    const launches = vaultLaunches(owner, silent, 10);
+  const reasons = [];
+  const answers = unusable.map(async (owner, index) => {
+    const log = (message, { reason }) => {
+      reasons[index] = `${message}: ${reason}`;
+    };
+    const launches = vaultLaunches(owner, silent, { wait: 10, log });
     const launch = await launches.open();
     // Settings and recipes work without the vault.
     assert(launches.current(launch));
@@ -136,6 +140,10 @@ test("a launch without a usable vault starts and gets no answer", async () => {
     return answer;
   });
   assert.deepEqual(await Promise.all(answers), [null, null, null, null]);
+  assert.deepEqual(
+    reasons,
+    ["none", "Error", "late", "TypeError"].map((reason) => `vault not opened: ${reason}`),
+  );
 });
 
 const failing = () => Promise.reject(new Error("synthetic secret"));

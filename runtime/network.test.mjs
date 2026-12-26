@@ -67,13 +67,29 @@ function fail() {
   throw new Error("synthetic");
 }
 const one = async () => ["1.2.3.4"];
-function ask(to, connect, { headers = { upgrade: "websocket" }, find = one } = {}) {
+function ask(to, connect, { headers = { upgrade: "websocket" }, find = one, log } = {}) {
   const url = new URL("http://network.lustret.internal/");
   url.searchParams.set("to", to);
   const route = { connect };
   const request = new Request(url, { headers });
-  return connectSite(request, { route, blocked, find, waitUntil: assert.fail });
+  return connectSite(request, { route, blocked, find, log, waitUntil: assert.fail });
 }
+
+test("the log has the reason why a site was not reached, but not the site", async () => {
+  const lines = [];
+  const log = (...line) => lines.push(line);
+  const shop = "shop.example.com:443";
+  await ask("own.example.com:443", assert.fail, { log });
+  await ask(shop, assert.fail, { log, find: fail });
+  await ask(shop, assert.fail, { log, find: async () => [] });
+  await ask(shop, assert.fail, { log, find: async () => ["10.0.0.1"] });
+  await ask(shop, fail, { log });
+  const reasons = ["refused name", "name lookup", "no address", "private address", "connection"];
+  assert.deepEqual(
+    lines,
+    reasons.map((reason) => ["site not reached", { reason }]),
+  );
+});
 
 test("a refusal and an unreachable site differ", async () => {
   const unasked = { find: assert.fail };

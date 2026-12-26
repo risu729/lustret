@@ -42,8 +42,9 @@ async function within(limit, work) {
 }
 
 // Mount the files of the task in a started container. record gets the name and
-// size of every complete file that the storage has confirmed to the guest.
-export async function mountFiles({ container, signal, record }) {
+// size of every complete file that the storage has confirmed to the guest. log
+// notes what costs the task a file.
+export async function mountFiles({ container, signal, record, log = ignore }) {
   const mount = () =>
     Promise.all(
       Object.keys(directories).map(async (name) => {
@@ -131,10 +132,11 @@ export async function mountFiles({ container, signal, record }) {
   async function watch(until, stopped, next = stopped) {
     const early = await Promise.race([sleep(lookInterval), next.then(() => true)]);
     if (until.aborted) return;
-    await Promise.all(mounts.map((each) => answer(each, stopped))).catch(async () => {
+    await Promise.all(mounts.map((each) => answer(each, stopped))).catch(async (error) => {
       if (until.aborted) return;
+      if (!renewing) log("mount lost", { error });
       renewing ??= renew()
-        .catch(ignore)
+        .catch((failed) => log("mount not renewed", { error: failed }))
         .finally(() => {
           renewing = null;
         });
@@ -162,14 +164,16 @@ export async function mountFiles({ container, signal, record }) {
       }
     },
     // After a late report, do not hold every reply until it ends.
-    report: async () => late || report(reportLimit),
+    async report() {
+      if (!late) await report(reportLimit).catch((error) => log("files not listed", { error }));
+    },
     // Call before Chrome stops. A mount that no longer answers would keep Chrome
     // from exiting, and a copy of the disk must not contain the mount. What the
     // storage has not confirmed by then is lost. A lost download is better than
     // a lost login.
     async close() {
       await renewing;
-      if (!late) await report(lastReportLimit).catch(ignore);
+      if (!late) await report(lastReportLimit).catch((error) => log("files not listed", { error }));
       const tried = await Promise.allSettled(
         mounts.map(({ name }) => within(unmountLimit, unmount(name))),
       );
@@ -181,6 +185,7 @@ export async function mountFiles({ container, signal, record }) {
         () => true,
       );
       if (!left.length && !stuck) return;
+      log("files unmounted by force");
       await within(unmountLimit, kill());
       await Promise.all(left.map((each) => within(unmountLimit, detach(each))));
     },

@@ -58,6 +58,8 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
     alarm: null,
     files: [],
     log,
+    // What Workers Logs would get.
+    lines: [],
     pending,
     pool: shared,
     faults,
@@ -186,6 +188,8 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
         state.alarm = at;
       },
       waitUntil: (work) => pending.push(work),
+      log: (message, { error, ...more } = {}) =>
+        state.lines.push([message, more, ...(error ? [error.message] : [])]),
       clock: () => state.at,
       wait: turn,
     });
@@ -283,6 +287,73 @@ test("opening starts nothing and the first script starts one browser", async (t)
   assert.deepEqual([replay.operation.phase, replay.result], ["completed", null]);
   assert.deepEqual(await state.execute(first, { script: "other" }), { refused: "stale_operation" });
   assert.equal(log.length, 3);
+});
+
+test("the log tells how a browser and its operations went, and nothing else", async (t) => {
+  const state = setup(t, {
+    run({ script }) {
+      state.at += 7;
+      const tabs = [page(1, "secret title")];
+      return outcome({ failed: script === "secret 2", text: "secret text", tabs });
+    },
+  });
+  const { first, lines } = state;
+  const { next } = await state.execute(first, { script: "secret 1" });
+  const { next: third } = await state.execute(next, { script: "secret 2" });
+  const ended = { kind: "execute", ms: 7, phase: "completed", failed: false, personNeeded: false };
+  assert.deepEqual(lines, [
+    ["browser started", { kind: "fresh", emptied: false, ms: 0 }],
+    ["operation ended", { operation: first, ...ended }],
+    ["operation ended", { operation: next, ...ended, failed: true }],
+  ]);
+
+  lines.length = 0;
+  state.crash();
+  await Promise.all(state.pending);
+  assert.deepEqual(lines, [["browser ended by itself", {}]]);
+  assert.deepEqual(await state.execute(third), { refused: "no_task" });
+});
+
+test("the log has the reason of every failure that a reply leaves out", async (t) => {
+  await t.test("a start", async (st) => {
+    const { first, execute, lines } = setup(st, { start: failed });
+    assert.deepEqual(await execute(first), { refused: "no_task" });
+    const operation = { operation: first, kind: "execute", ms: 0 };
+    assert.deepEqual(lines, [["browser not started", operation, "synthetic"]]);
+  });
+  await t.test("a script", async (st) => {
+    const { first, execute, lines } = setup(st, { run: failed });
+    assert.deepEqual(await execute(first), { refused: "no_task" });
+    const operation = { operation: first, kind: "execute", ms: 0 };
+    assert.deepEqual(lines.at(-1), ["operation lost", operation, "synthetic"]);
+  });
+  await t.test("a script that never stops", async (st) => {
+    const state = setup(st, { run: never });
+    const running = state.execute(state.first);
+    await state.reached("run");
+    await state.until(state.at + 15 * minute);
+    assert.deepEqual(await running, { refused: "no_task" });
+    // The line of the alarm has the reason, so neither has an error.
+    assert(state.lines.every(({ length }) => length === 2));
+    const messages = state.lines.map(([message]) => message);
+    assert.deepEqual(messages, ["browser started", "operation given up", "operation lost"]);
+  });
+  await t.test("a save and a stop", async (st) => {
+    const state = setup(st, { snapshot: failed });
+    await state.execute(state.first);
+    state.faults.stop = failed;
+    await state.until(state.at + 3 * minute);
+    await Promise.all(state.pending);
+    const found = state.lines.filter(([, , error]) => error).map(([message]) => message);
+    assert.deepEqual(new Set(found), new Set(["browser not saved", "browser not stopped"]));
+  });
+  await t.test("a new instance", async (st) => {
+    const state = setup(st);
+    await state.execute(state.first);
+    state.lines.length = 0;
+    state.reopen();
+    assert.deepEqual(state.lines, [["browser left by an earlier instance", {}]]);
+  });
 });
 
 test("a result waits for a caller that has given up until the next operation", async (t) => {

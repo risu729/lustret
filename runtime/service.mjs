@@ -4,6 +4,7 @@ const base = "http://pateat.invalid/v1/";
 const methods = new Set(["GET", "POST", "PUT", "DELETE"]);
 const bodies = new Set(["POST", "PUT"]);
 
+const ignore = () => {};
 const refuse = (status) => new Response(null, { status, headers: { "cache-control": "no-store" } });
 
 export const isService = ({ url }) => url.startsWith(base);
@@ -11,7 +12,7 @@ export const isService = ({ url }) => url.startsWith(base);
 // Pass on one request from the guest. Chrome leaves the origin out of a GET, also
 // for a page that a site or a script opened on this very host. So the extension
 // sends a POST and names the real method in a header.
-export async function answerService(request, { extension, current, service }) {
+export async function answerService(request, { extension, current, service, log = ignore }) {
   const { headers, url } = request;
   const method = headers.get("pateat-method");
   if (
@@ -31,7 +32,8 @@ export async function answerService(request, { extension, current, service }) {
       body: bodies.has(method) ? request.body : null,
       redirect: "manual",
     });
-  } catch {
+  } catch ({ name }) {
+    log("service request failed", { reason: name });
     return refuse(503);
   }
 }

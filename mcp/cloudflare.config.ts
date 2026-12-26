@@ -14,8 +14,8 @@ export default defineConfig({
     // leaves them alone, but would open workers.dev without this line.
     workersDev: false,
     previewUrls: false,
-    // Logs would record the links to files, which need no login.
-    observability: { enabled: false },
+    // See docs/logs.md. The query of the owner's page can name a file.
+    observability: { enabled: true, redactQueryString: true },
     // Every request goes through the check of the login first.
     assets: { htmlHandling: "none", notFoundHandling: "none", runWorkerFirst: true },
     env: {

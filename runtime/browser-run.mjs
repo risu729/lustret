@@ -146,9 +146,9 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
     try {
       await Promise.race([refused.promise, exchange()]);
       lease.throwIfAborted();
-    } catch {
+    } catch (error) {
       run.abort();
-      throw new Error("Unconfirmed browser exit");
+      throw new Error("Unconfirmed browser exit", { cause: error });
     } finally {
       clearTimeout(late);
       lease.removeEventListener("abort", refuse);
@@ -165,9 +165,9 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
     });
     await input.write(new TextEncoder().encode("open\n"));
     await Promise.race([lost, open]);
-  } catch {
+  } catch (error) {
     run.abort();
-    throw new Error("Unavailable browser");
+    throw new Error("Unavailable browser", { cause: error });
   }
   return { clear, close, ended, hold };
 }
@@ -190,8 +190,8 @@ export async function saveIdle({ task, scope, revision, lease, browser, guest })
       ended = false;
     }
     // On this error the caller must keep the guest fenced.
-    await stop().catch(() => {
-      throw new Error("Unconfirmed guest shutdown");
+    await stop().catch((error) => {
+      throw new Error("Unconfirmed guest shutdown", { cause: error });
     });
     // The guest has stopped, so no operation may run. The caller must end the
     // task before it admits anything else.
@@ -225,9 +225,9 @@ export async function saveIdle({ task, scope, revision, lease, browser, guest })
     // Publish in the same turn as this check.
     lease.throwIfAborted();
     return task.saved(scope, saving, handle);
-  } catch {
+  } catch (error) {
     await abandon();
-    throw new Error("Unsaved temporary profile");
+    throw new Error("Unsaved temporary profile", { cause: error });
   } finally {
     lease.removeEventListener("abort", revoke);
   }

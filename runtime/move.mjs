@@ -47,12 +47,14 @@ export function profileLoan(container, options) {
 
 // Resolves to whether the whole profile is in place. If not, nothing of it is
 // left. Rejects if something might be. lender gives a new lending object for each try.
+// failed gets the error of a try.
 export async function moveProfile({
   container,
   signal,
   lender,
   snapshot,
   waitUntil,
+  failed = ignore,
   limit = moveLimit,
 }) {
   const work = AbortSignal.any([signal, AbortSignal.timeout(limit)]);
@@ -72,7 +74,8 @@ export async function moveProfile({
       throw error;
     });
     const ends = await Promise.allSettled([finished(writing), sent]);
-    if (ends.some(({ status }) => status === "rejected")) throw new Error("Broken archive");
+    const broken = ends.find(({ status }) => status === "rejected");
+    if (broken) throw new Error("Broken archive", { cause: broken.reason });
     const [theirs, ours] = await within(
       Promise.all([source.checkLoan(), list(container, "list-new", work)]),
     );
@@ -85,7 +88,8 @@ export async function moveProfile({
     try {
       await copy(source);
       return true;
-    } catch {
+    } catch (error) {
+      failed(error);
       signal.throwIfAborted();
       const patience = AbortSignal.timeout(discardLimit);
       const expired = Promise.withResolvers();

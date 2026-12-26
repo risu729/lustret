@@ -379,7 +379,7 @@ test("a token must name the public Worker", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
   const as = async (token) => {
-    const headers = { "lustret-caller": token };
+    const headers = { "lustret-caller-token": token };
     const reply = await (await sendAs(server, headers, "OWNER", "list_profiles", {})).text();
     const file = await server
       .dispatchFetch(`http://local/OWNER/${"a".repeat(64)}`, { headers })

@@ -199,7 +199,8 @@ These choices are open to change:
   remembers a folder that it has just listed.
 - One object keeps the SHA-256 of every valid link. An unknown link therefore
   creates no object. The records are deleted when the last link has expired.
-- Workers Logs would record the links, so both Workers turn them off.
+- [Workers Logs](../logs.md) record each request for a link. Cloudflare hides
+  the part of the address that opens the file.
 - The announced size counts against the task's 20 GiB, even if the link is never
   used.
 - A task keeps its files for at least an hour after `create_upload`, so that a

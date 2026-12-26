@@ -11,7 +11,8 @@ function signingKeys(issuer) {
   return cached.keys;
 }
 
-export async function authorize(request, env, resolve = signingKeys) {
+// log notes why a login was refused.
+export async function authorize(request, env, resolve = signingKeys, log = () => {}) {
   const { ACCESS_ISSUER: issuer, ACCESS_AUDIENCE: audience, OWNER_SUBJECT: owner } = env;
   if (
     typeof issuer !== "string" ||
@@ -42,7 +43,8 @@ export async function authorize(request, env, resolve = signingKeys) {
       return { status: 401 };
     if (payload.sub !== owner || payload.common_name) return { status: 403 };
     return { status: 200, until: payload.exp * 1000 };
-  } catch {
+  } catch (error) {
+    log("login refused", { reason: error.code ?? error.name });
     return { status: 401 };
   }
 }
