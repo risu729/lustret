@@ -5,7 +5,7 @@ import { type MouseEvent, Suspense, lazy, useEffect, useState } from "react";
 import type { Live } from "./live.ts";
 import { Dot, useLive, useNow } from "./parts.tsx";
 import { type Row, browserTime, facts, hours, rows } from "./rows.ts";
-import type { Statistics } from "./tasks.ts";
+import { type Statistics, short } from "./tasks.ts";
 import { Button, buttonVariants } from "./ui/button.tsx";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./ui/card.tsx";
 
@@ -38,7 +38,8 @@ function Line({
   stop(): void;
   take(event: MouseEvent<HTMLAnchorElement>): void;
 }) {
-  const name = [row.name, row.mark].filter(Boolean).join(" ");
+  const mark = short(row.id);
+  const name = `${row.name} ${mark}`;
   const link = {
     "aria-label": `${row.action}: ${name}`,
     className: cn(
@@ -57,9 +58,7 @@ function Line({
     >
       <span className="text-[15px] font-semibold wrap-anywhere">
         {row.name}
-        {row.mark !== null && (
-          <span className="block text-xs font-normal text-muted-foreground">{row.mark}</span>
-        )}
+        <span className="block text-xs font-normal text-muted-foreground">{mark}</span>
       </span>
       <span className="flex min-w-0 items-center gap-2.5">
         <Dot who={row.who} active={row.active} />

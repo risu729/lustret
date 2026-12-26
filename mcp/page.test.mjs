@@ -611,16 +611,6 @@ test("the first page lists every profile and every other task", () => {
     ["Not in use", "Last used Dec 21", "Not kept", null],
   );
   assert.equal(fresh.detail(now), "Not used yet");
-  // Only rows of the same name need more than the name.
-  assert.deepEqual(
-    [left, shop, old, fresh].map(({ name, mark }) => [name, mark]),
-    [
-      ["Unnamed", null],
-      ["My shop", "shop-012"],
-      ["My shop", "old"],
-      ["New", null],
-    ],
-  );
   // Its profile is gone, but its owner can still end it.
   const [gone] = rows({ profiles, tasks: [{ ...waiting, profile: "gone" }] });
   assert.deepEqual([gone.name, gone.kept, gone.id], ["Unnamed", false, waiting.task]);

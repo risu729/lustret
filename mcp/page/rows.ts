@@ -11,7 +11,6 @@ import {
   day,
   hour,
   lasted,
-  short,
 } from "./tasks.ts";
 
 // In US dollars, by Cloudflare's prices of 2026-12 for a browser that waits.
@@ -46,7 +45,6 @@ function detail(task: Task, now: number) {
   }
   return task.since ? (states[task.state][3]?.(lasted(now - task.since)) ?? "") : "";
 }
-const title = ({ profile }: { profile: Profile | null }) => profile?.name ?? "Unnamed";
 const used = (profile: Profile | null) =>
   profile?.lastUsed ? `Last used ${dated(profile.lastUsed)}` : "Not used yet";
 function login(profile: Profile | null, running: boolean) {
@@ -67,9 +65,7 @@ export function rows({ profiles, tasks }: Pick<Tasks, "profiles" | "tasks">) {
     .filter(({ profile }) => !known.has(profile))
     .map((task) => line(task.task, null, task));
   const kept = profiles.map((profile) => line(profile.id, profile, choose(tasks, profile.id)));
-  const all = [...kept, ...unnamed];
-  const often = Map.groupBy(all, title);
-  return all
+  return [...kept, ...unnamed]
     .toSorted((one, other) => rank(one) - rank(other))
     .map(({ id, profile, task }) => {
       const running = task?.running === true;
@@ -79,9 +75,7 @@ export function rows({ profiles, tasks }: Pick<Tasks, "profiles" | "tasks">) {
       return {
         id,
         kept: profile !== null,
-        name: title({ profile }),
-        // The start of the ID, if another row has the same name.
-        mark: (often.get(title({ profile }))?.length ?? 0) > 1 ? short(id) : null,
+        name: profile?.name ?? "Unnamed",
         state,
         who,
         active: task?.state === "working",
