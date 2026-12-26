@@ -206,11 +206,15 @@ impl Browser {
             .await
     }
 
-    /// The extension opens a page of its own on installation too.
+    /// The extension opens a page of its own on installation too. Its page for
+    /// the pairing closes itself after that, so it can be gone before the
+    /// command: Chrome then refuses to close it, which is no failure.
     pub async fn close_pages(&mut self, origin: &str, end: Instant) -> Result<(), Lost> {
         for target in self.targets(origin, end).await? {
             if target.kind == "page" {
-                self.close_page(&target.id, end).await?;
+                let params = json!({ "targetId": target.id });
+                self.exchange("Target.closeTarget", Some(params), end)
+                    .await?;
             }
         }
         Ok(())

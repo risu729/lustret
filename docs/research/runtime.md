@@ -276,6 +276,22 @@ error. By default it then started another relay that outlived the supervisor.
 Lustret sets `OPENCODE_BROWSER_AUTOSTART=0` and treats that error as a lost
 browser. An unnamed task ends with it.
 
+### A start that failed after five seconds
+
+On 2026-12-26 3 of 19 starts in production (16:05, 21:26 and 21:28 UTC) ended
+about 5 s after they began (4.97 to 5.15 s), with
+`Unavailable browser < Lost browser`. Chrome had opened its first connections 2
+to 3 s before. The log does not say which step failed.
+
+The code has one race at that point. Browse's page for the pairing
+[closes itself](https://github.com/anomalyco/browse/blob/v0.5.2/src/status/onboarding.tsx)
+once the pairing succeeded and the page of the installation is open. The
+supervisor lists the pages of the extension at the same time and closes each. If
+the page went away in between, Chrome answers
+`No target found for targetId`, and the supervisor ended the whole run. It now
+accepts that answer there. A unit test covers it with a synthetic reply. That
+this caused the three failures is likely, but not observed.
+
 ## Streamable HTTP on loopback
 
 On 2026-12-21 UTC a

@@ -214,7 +214,7 @@ esac
 "#;
 
     /// Answers like Chrome's private pipe, without any browser.
-    fn chrome() -> (Browser, Arc<Mutex<Vec<String>>>) {
+    fn chrome(closed: bool) -> (Browser, Arc<Mutex<Vec<String>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let commands = seen.clone();
         let browser = answered(move |command| {
@@ -231,6 +231,10 @@ esac
                 .lock()
                 .unwrap()
                 .push(format!("{} {}", command["method"], command["params"]));
+            if closed && command["method"] == "Target.closeTarget" {
+                let error = json!({ "code": -32602, "message": "No target with given id found" });
+                return vec![json!({ "id": command["id"], "error": error }).to_string()];
+            }
             vec![json!({ "id": command["id"], "result": result }).to_string()]
         });
         (browser, seen)
@@ -240,6 +244,8 @@ esac
     async fn pairs_the_extension() {
         for (mode, want) in [
             ("pairs", true),
+            // The page of the extension closed itself before the command.
+            ("closed", true),
             ("silent", false),
             ("refused", false),
             ("dies", true),
@@ -275,7 +281,7 @@ esac
             if mode == "stale" {
                 fs::create_dir(&state).unwrap();
             }
-            let (mut browser, seen) = chrome();
+            let (mut browser, seen) = chrome(mode == "closed");
             let end = Instant::now() + Duration::from_secs(1);
             assert_eq!(relay.connect(&mut browser, end).await, want);
             if mode == "dies" {
