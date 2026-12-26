@@ -590,12 +590,11 @@ client transcripts, snapshots and CI artifacts. Exclude secrets, full URLs,
 request bodies, page data, screenshots and file names from routine logs. An
 application retention setting does not control clients.
 
-Track [live human takeover](https://github.com/risu729/lustret/issues/11)
-and [concurrent profile use](https://github.com/risu729/lustret/issues/12)
-separately. Keep acceptance of ordinary downloads, compatibility
-with Pateat, automatic updates, exit isolation, cancellation and recovery
-in the initial design review. A tool that is still missing an acceptance
-test should not be marked complete.
+[Live human takeover](takeover.md) and
+[concurrent profile use](concurrent-tasks.md) have records of their own. Keep
+acceptance of ordinary downloads, compatibility with Pateat, automatic updates,
+exit isolation, cancellation and recovery in the initial design review. A tool
+that is still missing an acceptance test should not be marked complete.
 
 ### Load and cost checks
 
