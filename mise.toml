@@ -7,7 +7,7 @@ bun = "1.5.0"
 node = "26.15.1"
 go = "1.27.5"
 rust = { version = "1.101.0", profile = "minimal", components = "clippy,rustfmt" }
-"npm:renovate" = { version = "45.51.1", trust_policy_excludes = [
+"npm:renovate" = { version = "45.51.4", trust_policy_excludes = [
   "@yarnpkg/libzip@3.2.2",
 ] }
 hk = "2.18.0"
