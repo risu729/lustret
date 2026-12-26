@@ -92,13 +92,17 @@ export function containerGuest({
       await Promise.race([lost.promise, ready()])
         .finally(() => signal.removeEventListener("abort", lose))
         .catch(refuse);
+      // The screen also ends with its browser, and then another try fails at once.
+      function unseen(error) {
+        if (!signal.aborted) log("screen not started", { error });
+      }
       async function open() {
         try {
           const desk = await openDesk({ container, signal });
-          if (!desk) log("screen not started", { error: true });
+          if (!desk) unseen(true);
           return desk;
         } catch (error) {
-          log("screen not started", { error });
+          unseen(error);
           throw error;
         }
       }

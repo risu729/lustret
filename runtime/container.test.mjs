@@ -237,6 +237,18 @@ test("the mount and the screen are gone before Chrome is asked to close", async 
   lease.abort();
 });
 
+test("the end of a browser is no failure of its screen", async () => {
+  const { files, lease, lines, start } = setup();
+  const browser = await start();
+  assert.equal(await browser.screen.ready(), true);
+  lease.abort();
+  await turn();
+  await turn();
+  assert.deepEqual(files.screens, ["open", "chrome", "end"]);
+  assert.equal(browser.screen.failed(), true);
+  assert.deepEqual(lines, []);
+});
+
 test("a storage that does not answer holds up neither replies nor a save", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let text = "";
