@@ -195,11 +195,14 @@ test("only the installed extension's own request is passed on", async () => {
   assert.equal(asked.length, 2);
   assert(refused.every(({ headers }) => headers.get("cache-control") === "no-store"));
 
+  const lines = [];
+  const log = (...line) => lines.push(line);
   // A refusal and a failure look the same from the guest.
   const last = await Promise.all([
     answer(url, { body: '{"op":"other"}' }),
-    answerVault(request(url), { extension, ask: failing }),
+    answerVault(request(url), { extension, ask: failing, log }),
   ]);
+  assert.deepEqual(lines, [["vault request failed", { reason: "Error", error: true }]]);
   assert.deepEqual(
     await Promise.all(last.map(async (reply) => [reply.status, await reply.text()])),
     [

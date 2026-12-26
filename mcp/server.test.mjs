@@ -569,6 +569,7 @@ test("A long page title does not hide the reply", async (t) => {
 });
 
 test("Arguments outside the contract never reach the runtime or come back", async (t) => {
+  const notes = t.mock.method(console, "log", () => {}).mock;
   const { use, calls } = await connected(t, () => assert.fail("The runtime was called"));
   const secret = "sentinel";
   const run = examples.execute[0];
@@ -600,6 +601,9 @@ test("Arguments outside the contract never reach the runtime or come back", asyn
     }),
   );
   assert.equal(calls.length, 0);
+  const lines = notes.calls.map(({ arguments: [line] }) => line);
+  assert(lines.some(({ message, tool }) => message === "arguments refused" && tool === "execute"));
+  assert(!JSON.stringify(lines).includes(secret));
 });
 
 test("A refusal tells the agent what to do, and any other reply is withheld", async (t) => {

@@ -192,7 +192,10 @@ export async function connectSite(
     return new Response(null, { status: 403 });
   }
   // Without a route not even the name leaves the Worker.
-  if (!route) return new Response(null, { status: 502 });
+  if (!route) {
+    log("site not reached", { reason: "no route", error: true });
+    return new Response(null, { status: 502 });
+  }
   if (current >= connections) {
     log("site not reached", { reason: "too many connections" });
     return new Response(null, { status: 503 });

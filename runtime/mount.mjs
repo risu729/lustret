@@ -185,7 +185,7 @@ export async function mountFiles({ container, signal, record, log = ignore }) {
         () => true,
       );
       if (!left.length && !stuck) return;
-      log("files unmounted by force");
+      log("files unmounted by force", { error: true });
       await within(unmountLimit, kill());
       await Promise.all(left.map((each) => within(unmountLimit, detach(each))));
     },

@@ -13,11 +13,12 @@ function kinds(error) {
   return found.length ? found.join(" < ") : "unknown";
 }
 
-// fields go into every line. An error makes the line an error.
+// fields go into every line. With error a line counts as a failure. It is true if
+// there is no more to say than the message does.
 export const logger =
   (fields = {}) =>
   (message, { error, ...more } = {}) => {
     const line = { message, ...fields, ...more };
     if (error === undefined) console.log(line);
-    else console.error({ ...line, error: kinds(error) });
+    else console.error(error === true ? line : { ...line, error: kinds(error) });
   };

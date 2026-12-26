@@ -189,7 +189,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       },
       waitUntil: (work) => pending.push(work),
       log: (message, { error, ...more } = {}) =>
-        state.lines.push([message, more, ...(error ? [error.message] : [])]),
+        state.lines.push([message, more, ...(error ? [error.message ?? "failure"] : [])]),
       clock: () => state.at,
       wait: turn,
     });
@@ -310,7 +310,7 @@ test("the log tells how a browser and its operations went, and nothing else", as
   lines.length = 0;
   state.crash();
   await Promise.all(state.pending);
-  assert.deepEqual(lines, [["browser ended by itself", {}]]);
+  assert.deepEqual(lines, [["browser ended by itself", {}, "failure"]]);
   assert.deepEqual(await state.execute(third), { refused: "no_task" });
 });
 
@@ -333,10 +333,9 @@ test("the log has the reason of every failure that a reply leaves out", async (t
     await state.reached("run");
     await state.until(state.at + 15 * minute);
     assert.deepEqual(await running, { refused: "no_task" });
-    // The line of the alarm has the reason, so neither has an error.
-    assert(state.lines.every(({ length }) => length === 2));
-    const messages = state.lines.map(([message]) => message);
-    assert.deepEqual(messages, ["browser started", "operation given up", "operation lost"]);
+    const messages = state.lines.map((line) => line.toSpliced(1, 1));
+    const given = ["operation given up", "failure"];
+    assert.deepEqual(messages, [["browser started"], given, ["operation lost"]]);
   });
   await t.test("a save and a stop", async (st) => {
     const state = setup(st, { snapshot: failed });
@@ -352,7 +351,7 @@ test("the log has the reason of every failure that a reply leaves out", async (t
     await state.execute(state.first);
     state.lines.length = 0;
     state.reopen();
-    assert.deepEqual(state.lines, [["browser left by an earlier instance", {}]]);
+    assert.deepEqual(state.lines, [["browser left by an earlier instance", {}, "failure"]]);
   });
 });
 

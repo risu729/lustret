@@ -95,7 +95,7 @@ export function containerGuest({
       async function open() {
         try {
           const desk = await openDesk({ container, signal });
-          if (!desk) log("screen not started");
+          if (!desk) log("screen not started", { error: true });
           return desk;
         } catch (error) {
           log("screen not started", { error });

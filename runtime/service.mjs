@@ -33,7 +33,7 @@ export async function answerService(request, { extension, current, service, log 
       redirect: "manual",
     });
   } catch ({ name }) {
-    log("service request failed", { reason: name });
+    log("service request failed", { reason: name, error: true });
     return refuse(503);
   }
 }

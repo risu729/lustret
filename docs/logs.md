@@ -13,7 +13,8 @@ They were off until 2026-12-26, because requests for
 
 Each line of Lustret is an object with a `message`, and most have the `task`. To
 follow one task, filter by `task`. `$metadata.level = "error"` finds the
-failures of all tasks.
+failures of all tasks. A refused call, a script that failed and a site that was
+not reached are not among them.
 
 | `message` | Other fields | Meaning |
 | --- | --- | --- |
@@ -21,21 +22,21 @@ failures of all tasks.
 | `tool failed` | `tool`, `ms`, `error` | It could not answer |
 | `no answer yet`, `no answer` | `tool`, `error` | What the agent got instead of a reply |
 | `arguments refused` | `tool`, `reason` | The agent's arguments did not fit |
-| `browser started` | `kind`, `emptied`, `ms` | `emptied`: the saved copy could not be used |
-| `browser not started`, `operation lost` | `operation`, `kind`, `ms`, `error` | The task or its operation ended with it. Without `error`, an earlier line has the reason |
+| `browser started` | `kind`, `emptied`, `ms` | `kind` is `fresh` or `restore`, and `emptied`: the saved copy could not be used |
+| `browser not started`, `operation lost` | `operation`, `kind`, `ms`, `error` | The task or its operation ended with it. Without `error`, an earlier line has the reason or the task was closed |
 | `operation ended` | `operation`, `kind`, `ms`, `phase`, `failed`, `personNeeded` | `kind` is `execute`, `clear_site_data` or `takeover` |
 | `operation given up` | `operation`, `kind`, `ms` | It did not end within its limit |
 | `browser ended by itself` | | Chrome or its Container is gone |
 | `browser left by an earlier instance` | | The Durable Object restarted, for example because of a release |
 | `browser saved`, `browser not saved` | `ms`, `error` | The copy of the profile after the last use |
-| `browser not stopped` | `error` | The alarm tries again every minute |
+| `browser not stopped` | `error` | Its end is not confirmed, or its slot not given back. The alarm tries again every minute |
 | `profile not moved` | `error` | One try to bring a profile into a [new image](research/profile-updates.md) |
 | `mount lost`, `mount not renewed`, `files not listed`, `files unmounted by force` | `error` | A file can be missing |
 | `file request failed` | `method`, `error` | The bucket did not answer the mount |
 | `screen not started`, `takeover refused` | `error`, `reason` | The owner cannot see the browser or act in it |
 | `site not reached` | `reason` | A connection of Chrome that failed |
 | `vault not opened`, `vault request failed`, `service request failed` | `reason` | Managed Pateat got no answer |
-| `login refused` | `reason` | The Access assertion was not valid |
+| `login refused` | `reason` | The Access assertion was not valid or could not be checked. Other refused logins only have their status in Cloudflare's line |
 | `request failed` | `error` | The public Worker answered 500 |
 
 An `error` names the failure and what caused it, such as
@@ -59,7 +60,7 @@ Cloudflare's lines have the address and headers of a request. It
 [hides](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#fetch-request-data)
 the login and every header with `token` in its name, so the header with the
 token between both Workers has that word. `redactQueryString` removes the query,
-which names the site of each connection. The path of a request from the
-[mount](research/files.md) stays, and with it the names of the task's files. So
-do the path in the header of an upload on the owner's page and the address of
-the client.
+which names the site of each connection. The path of a request stays, and with
+it the names of files that the [mount](research/files.md) or the owner's page
+moves. So do the header with the path of an upload there and the address of the
+client.

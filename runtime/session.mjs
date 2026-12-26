@@ -120,7 +120,7 @@ export function session({
   const named = namedAccounts(sql, clock);
   const coordinator = temporaryTask(storage, clock);
   if (sql.exec("SELECT 1 FROM session WHERE held IS NOT NULL").toArray().length)
-    log("browser left by an earlier instance");
+    log("browser left by an earlier instance", { error: true });
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
   // A start that has not settled can still bring a container up.
@@ -349,7 +349,7 @@ export function session({
       announce();
       function lost() {
         if (run !== owned || owned.savingAt !== null) return null;
-        log("browser ended by itself");
+        log("browser ended by itself", { error: true });
         return abandon(owned);
       }
       waitUntil(owned.browser.ended.then(lost));
@@ -423,7 +423,8 @@ export function session({
     try {
       return await perform(owned, scope, admitted, send, idleLimit);
     } catch (error) {
-      // The alarm, the end of the browser or the end of the task was first otherwise.
+      // Otherwise the alarm or the end of the browser was first, which has a line of
+      // its own, or the task was closed.
       const cause = run === owned ? { error } : {};
       const message = owned.browser ? "operation lost" : "browser not started";
       log(message, { operation, kind, ms: clock() - startedAt, ...cause });
@@ -855,7 +856,7 @@ export function session({
       owner.finish("closed");
     } catch (error) {
       const { reason: refused = "unavailable", holder } = error;
-      log("takeover refused", { reason: refused });
+      log("takeover refused", error instanceof Refusal ? { reason: refused } : { error });
       const usage = refused === "profile_in_use" ? await usageOf(holder) : {};
       // A script of the agent was faster, and the page shows it.
       const raced = refused === "busy" || refused === "stale_operation";
@@ -1021,7 +1022,8 @@ export function session({
         // A copy with which no browser ever gets ready has to be given up as well.
         if (late && !browser) missed = true;
         if (late) {
-          log("operation given up", { operation: operation.id, kind: operation.kind, ms: age });
+          const { id, kind } = operation;
+          log("operation given up", { operation: id, kind, ms: age, error: true });
           return abandon(run);
         }
       } else if (run.savingAt !== null) {

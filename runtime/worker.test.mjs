@@ -29,9 +29,11 @@ const binding = (given) => ({
   props: given,
 });
 
-function serve(directory) {
+// log gets every line that the Worker writes.
+function serve(directory, log = () => {}) {
   return new Miniflare({
     cf: false,
+    handleStructuredLogs: ({ message }) => log(message),
     resourcePersistencePath: directory,
     workers: [
       {
@@ -141,6 +143,33 @@ test("tasks share the kept profiles of one owner", { timeout: 60_000 }, async (t
     assert.deepEqual(await call(server, "open_session", args), { refused: why });
   assert.equal((await call(server, "list_profiles")).profiles.length, 2);
   assert.equal((await call(server, "open_session")).profile, undefined);
+});
+
+test("the log follows a task and quotes nothing", { timeout: 60_000 }, async (t) => {
+  let text = "";
+  const server = serve(await storage(t), (line) => {
+    text += `${line}\n`;
+  });
+  t.after(() => server.dispose());
+  const { task, next } = await create(server);
+  await call(server, "execute", { task, operation: next, script: "secret script" });
+  await call(server, "execute", { task, operation: next, script: "secret other" });
+  await send(server, "container", "Files", { task, key: "secret key" });
+  await call(server, "close_session", { task });
+  for (const [message, ...more] of [
+    ["tool called", "open_session"],
+    ["browser started", "fresh"],
+    ["operation ended", next, "completed"],
+    ["tool called", "execute", "stale_operation"],
+    ["browser saved"],
+    ["tool called", "close_session"],
+  ]) {
+    const found = text
+      .split(/(?=\{)/u)
+      .some((line) => [message, task, ...more].every((part) => line.includes(part)));
+    assert(found, `${message} ${more.join(" ")} in ${text}`);
+  }
+  assert.doesNotMatch(text, /secret|My shop|Synthetic|eyJ/u);
 });
 
 test(

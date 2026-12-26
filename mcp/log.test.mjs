@@ -30,8 +30,10 @@ test("an error names what caused it, without a message that can quote its input"
   assert.match(quoting.message, /secret/u);
   log("failed", { ms: 5, error: new Error("Unavailable", { cause: quoting }) });
   log("failed", { error: "secret" });
+  log("failed", { error: true });
   assert.deepEqual(lines(), [
     { message: "failed", ms: 5, error: "Unavailable < SyntaxError" },
     { message: "failed", error: "unknown" },
+    { message: "failed" },
   ]);
 });

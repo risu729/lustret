@@ -44,7 +44,7 @@ export function vaultLaunches(vault, answer, { wait = patience, log = ignore } =
       });
       launch.account = await Promise.race([account, late.promise]);
       clearTimeout(timer);
-      if (!launch.account) log("vault not opened", { reason });
+      if (!launch.account) log("vault not opened", { reason, error: true });
       return launch.id;
     },
     async ask(id, body) {
@@ -84,7 +84,7 @@ export async function answerVault(request, { extension, ask, log = ignore }) {
       reply = await ask(await request.json());
     } catch ({ name }) {
       // An error could quote the request or name the owner's Worker.
-      log("vault request failed", { reason: name });
+      log("vault request failed", { reason: name, error: true });
     }
   const init = { headers: { "cache-control": "no-store" } };
   return reply ? Response.json(reply, init) : new Response(null, { ...init, status: 403 });
