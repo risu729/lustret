@@ -1,8 +1,10 @@
 # Browser egress and relay placement
 
-Cloudflare Containers tests, 2026-12-14 and 15 JST. These tests used controlled
-destinations. The results apply to the tested transports and deployment.
-End-user IP addresses, routes, credentials and logs are excluded.
+Cloudflare Containers tests, 2026-12-14 and 15 JST. They used controlled
+destinations. The later look at
+[Lustret's exit](#how-sites-receive-lustrets-exit) used public sites. The
+results apply to the tested transports and deployment. End-user IP addresses,
+routes, credentials and logs are excluded.
 
 ## Which traffic reached the handler?
 
@@ -140,18 +142,19 @@ On 2026-12-26, seven new tasks asked only for public pages:
 | 3, at 13:53 UTC | 200 in 12 of 12 | The page in all, after a check that solved itself |
 
 All left through the account's virtual network, with addresses from the shared
-IPv4 pool of Cloudflare. The address differs between tasks, and between two
+IPv4 pool of Cloudflare. The address can differ between tasks, and between two
 sites of one task. The deployment and the account were the same when
 connpass.com refused and when it answered, so we assume that the reputation of
 the address decides, not a rule of the account. Nobody has seen the refusal of
 2026-12-25 again, so its cause is not proven.
 
-The exit stays as it is. A person can tick the box of Turnstile in a
-[takeover](takeover.md). On Zenn the box appeared on 2026-12-26 and wanted that.
-If a site that the owner needs refuses the exit again and again, the choices are
-a network of the owner's own for that task, or the Container's direct Internet
-access, which must not reach private hosts. Each needs the owner's decision. Do
-not open one task after another to get a better address.
+The exit stays as it is. On Zenn the box of Turnstile appeared at 09:28 UTC on
+2026-12-26, wanted a tick and gave no token by itself. A person can try that in
+a [takeover](takeover.md). Nobody has tested yet whether it passes. If a site
+that the owner needs refuses the exit again and again, the choices are a network
+of the owner's own for that task, or the Container's direct Internet access,
+which must not reach private hosts. Each needs the owner's decision. Do not open
+one task after another to get a better address.
 
 ## Public WSS versus intercepted WS
 
