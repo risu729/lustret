@@ -140,6 +140,17 @@ for every argument and result. It checks the Access assertion, accepts MCP
 deployed. The [private side](#one-durable-object-per-task) of the binding is
 incomplete. Choices made there, all open to change:
 
+- Each argument has its own description, and that of `script` lists what the
+  code can use. Every tool description works without the server's instructions,
+  because on 2026-12-26 Claude Code showed only the start of the Portal's
+  combined instructions, without those of Lustret. It also
+  [cuts](https://code.claude.com/docs/en/mcp#for-mcp-server-authors) a tool
+  description after 4,096 characters, or after 16,384 if the tool comes from a
+  tool search. In 36 simulated conversations each with Claude Opus 5.6, the
+  texts before this split passed 35 of 36 checks and the new ones all 36. The
+  one failure came from the check itself. With the new texts the task was closed
+  in 16 conversations instead of 7. No other model or client was tried, and
+  small corrections after a review came later.
 - `open_session` takes no network until there is a second one to choose.
 - `create_upload` and `create_download` return
   [links that need no login](lustret-files.md#links-for-the-client).

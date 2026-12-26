@@ -460,9 +460,12 @@ test("Listing tools needs no runtime and names exactly the nine agreed ones", as
     Object.keys(examples),
   );
   assert.deepEqual(Object.keys(inputs), Object.keys(examples));
-  for (const { description, inputSchema } of tools) {
-    assert.ok(description);
+  for (const { name, description, inputSchema } of tools) {
+    // Claude Code cuts a longer one.
+    assert.ok(description && description.length <= 4096, name);
     assert.equal(inputSchema.additionalProperties, false);
+    for (const [key, property] of Object.entries(inputSchema.properties))
+      assert.ok(property.description, `${name}.${key}`);
   }
   const having = (hint) =>
     tools.filter(({ annotations }) => annotations[hint]).map(({ name }) => name);
