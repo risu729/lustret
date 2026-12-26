@@ -46,6 +46,16 @@ const linked = crypto.randomUUID();
 const link = { url: "https://files.example.test/a", expires: "2026-12-23T10:00:00.000Z" };
 
 // Only the guest is synthetic. run answers each script. It can wait.
+// Without the limit, a test whose steps come in another order would run on until
+// its memory is full.
+async function eventually(find, limit = performance.now() + 10_000) {
+  const found = find();
+  if (found) return found;
+  assert(performance.now() < limit, `nothing fits ${find}`);
+  await turn();
+  return eventually(find, limit);
+}
+
 function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {}) {
   const db = sqlite(t);
   const shared = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
@@ -176,7 +186,10 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       guest,
       files,
       browsers: {
-        take: async (...args) => shared.take(...args),
+        take: async (...args) => {
+          await faults.take?.();
+          return shared.take(...args);
+        },
         release: async (...args) => shared.release(...args),
         usage: async (task) => faults.usage?.() ?? shared.tasks.get(task).task.usage(),
         tell: async (...args) => {
@@ -213,11 +226,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
     await state.until(end);
   };
   state.names = () => log.map((entry) => (Array.isArray(entry) ? entry[0] : entry));
-  state.reached = async (name) => {
-    if (state.names().includes(name)) return;
-    await turn();
-    await state.reached(name);
-  };
+  state.reached = (name) => eventually(() => state.names().includes(name));
   state.reopen();
   shared.tasks.set(id, state);
   const opened = state.task.open({ ...scope, task: id, profile });
@@ -1607,12 +1616,8 @@ function visit(state, hand = null) {
   };
   screen.ask = (message) => hear(JSON.stringify(message));
   // Wait for a state that is not the present one.
-  screen.heard = async (find, from = screen.got.length) => {
-    const found = screen.got.slice(from).find(find);
-    if (found) return found;
-    await turn();
-    return screen.heard(find, from);
-  };
+  screen.heard = (find, from = screen.got.length) =>
+    eventually(() => screen.got.slice(from).find(find));
   screen.reach = (find) => screen.heard(find, screen.got.length - 1);
   screen.start = () => {
     const ready = screen.heard((message) => message.hands?.ready);
@@ -2087,12 +2092,22 @@ test("a stop before the owner has done anything keeps the request", async (t) =>
 
 test("a script that is faster than the owner's start goes on", async (t) => {
   const held = gate();
-  const state = setup(t, { run: () => held.promise });
+  const asked = gate();
+  const taken = gate();
+  const take = () => {
+    asked.resolve();
+    return taken.promise;
+  };
+  const state = setup(t, { run: () => held.promise, take });
   await state.call("status");
   const screen = visit(state);
   const running = state.execute(state.first);
+  // The script holds the task from here on, but nobody can see that yet.
+  await asked.promise;
+  assert.equal(screen.now().startable, true);
   screen.ask({ start: true });
-  await screen.reach((message) => message.working);
+  taken.resolve();
+  await screen.reach((message) => message.working && message.note === "raced");
   held.resolve(outcome());
   await running;
   assert.deepEqual([screen.now().note, screen.now().control], ["raced", null]);
