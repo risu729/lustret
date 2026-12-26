@@ -5,7 +5,7 @@ A Container snapshot
 The runtime therefore [moves the profile](#what-the-runtime-does) of an earlier
 image into the current one. This record compares the choices for
 [issue 22](https://github.com/risu729/lustret/issues/22) and says what
-Cloudflare [still has to show](#what-cloudflare-must-show).
+Cloudflare [has shown so far](#what-cloudflare-has-shown).
 
 ## Can a newer Chrome use the profile?
 
@@ -131,6 +131,7 @@ These are the times on Cloudflare from the call to the first line of the script:
 | Saved profile, same image | about 6 s |
 | Move of a small profile | 40 to 54 s |
 | Move of 126 MB of site data | 27 to 56 s |
+| Move of 126 MB of site data, 22 hours and several images later | about 90 s |
 | Move of a small profile, old image used 4 minutes before | 28 s |
 | Move of 126 MB right after another move | 69 s, with the logins lost |
 
@@ -157,12 +158,20 @@ replaced it. Then every copy that needs it has moved or expired.
 **Rollouts.** During a gradual deployment or after a rollback a profile can move
 back. The probe found no loss when going back, but only for these versions.
 
-## What Cloudflare must show
+## What Cloudflare has shown
 
-- An old snapshot must still start after the Worker was deployed with another
-  image, and also some days later. The documentation does not say so. If it does
-  not, every update costs the logins and only the archive remains.
-- A lost Container must show in the exit code or in the lists.
-- Measure the copy for a real profile size.
+- An old snapshot still starts after the Worker was deployed with other images.
+  On 2026-12-26 UTC a copy that was 30 hours old started. Another one, 22 hours
+  old, still had its cookie, its localStorage and its IndexedDB database of
+  126 MB. The documentation does not promise this, and nobody has tried a copy
+  that is weeks old. If Cloudflare refuses one, the call gives
+  `logins_unavailable` first, and the logins are lost only after
+  [three tries and an hour](#what-the-runtime-does).
+- That start took about 90 seconds, of the 150 that a move may take. The copy
+  itself has not been timed there, so we do not know how much larger a profile
+  can be. If a real one comes near the limit, measure it before anything else
+  changes.
+- Nobody has tried there whether a lost Container shows in the exit code or in
+  the lists.
 
-Use synthetic data for these checks.
+All of this used synthetic data.
