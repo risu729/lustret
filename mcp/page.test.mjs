@@ -620,6 +620,9 @@ test("the first page lists every profile and every other task", () => {
       ["New", null],
     ],
   );
+  // Its profile is gone, but its owner can still end it.
+  const [gone] = rows({ profiles, tasks: [{ ...waiting, profile: "gone" }] });
+  assert.deepEqual([gone.name, gone.kept, gone.id], ["Unnamed", false, waiting.task]);
   // A task that waits without a browser has nothing to stop.
   const [asks] = rows({ profiles, tasks: [{ ...waiting, ...used, since: now - 2 * day }] });
   assert.deepEqual(

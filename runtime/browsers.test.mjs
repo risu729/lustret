@@ -84,13 +84,14 @@ test("profiles are told apart by their IDs only", (t) => {
   state.at = 200;
   browsers.create("b", "Shop");
   assert.throws(() => browsers.create("b", "Another"));
-  assert.deepEqual([browsers.has("a"), browsers.has("Shop")], [true, false]);
   const never = { name: "Shop", lastUsed: null, busy: false };
   assert.deepEqual(browsers.list().profiles, [
     { profile: "b", ...never },
     { profile: "a", ...never },
   ]);
   state.at = 300;
+  assert.deepEqual([browsers.open("a"), browsers.open("Shop")], [true, false]);
+  assert.equal(browsers.list().profiles[0].profile, "a");
   browsers.take("1", "a");
   browsers.release("1", saved("copy"));
   assert.deepEqual(browsers.take("2", "b"), { snapshot: null });
@@ -98,19 +99,23 @@ test("profiles are told apart by their IDs only", (t) => {
 });
 
 test("a profile that no task ever used goes after three days", (t) => {
-  const state = setup(t, "used", "never");
+  const state = setup(t, "used", "never", "waits");
   const { browsers } = state;
+  const listed = () =>
+    browsers
+      .list()
+      .profiles.map(({ profile }) => profile)
+      .toSorted();
   browsers.take("1", "used");
   browsers.release("1", unused);
   state.at += 3 * day;
   browsers.create("next", "Next");
-  assert.equal(browsers.has("never"), true);
+  assert.deepEqual(listed(), ["never", "next", "used", "waits"]);
+  // A task has opened with it and can still use it.
+  assert.equal(browsers.open("waits"), true);
   state.at += 1;
   browsers.create("last", "Last");
-  assert.deepEqual(
-    ["used", "never", "next"].map((profile) => browsers.has(profile)),
-    [true, false, true],
-  );
+  assert.deepEqual(listed(), ["last", "next", "used", "waits"]);
 });
 
 test("the profiles that were known by their names are given up once", (t) => {
@@ -118,20 +123,38 @@ test("the profiles that were known by their names are given up once", (t) => {
   const shown = { version: 1, state: "idle", running: false, since: null, until: null };
   state.browsers.tell("one", { ...shown, profile: "shop" });
   state.browsers.tell("two", { ...shown, profile: null });
-  const { sql } = state.db.open();
-  sql.exec("CREATE TABLE profiles (name TEXT PRIMARY KEY, last_used INTEGER, snapshot TEXT)");
-  sql.exec("INSERT INTO profiles VALUES ('shop', 1, 'copy')");
-  const browsers = state.reopen();
-  browsers.create("new", "Shop");
-  browsers.tell("three", { ...shown, profile: "new" });
-  const { has, overview } = state.reopen();
-  assert.deepEqual([has("shop"), has("new")], [false, true]);
-  assert.deepEqual(
-    overview()
+  const tasks = () =>
+    state.browsers
+      .overview()
       .tasks.map(({ task }) => task)
-      .toSorted(),
-    ["three", "two"],
+      .toSorted();
+  // What an earlier version leaves for a profile, also when it runs in between.
+  function earlier(profile) {
+    const { sql } = state.db.open();
+    sql.exec("CREATE TABLE profiles (name TEXT PRIMARY KEY, last_used INTEGER, snapshot TEXT)");
+    sql.exec("INSERT INTO profiles VALUES (?, 1, 'copy')", profile);
+    sql.exec("INSERT OR IGNORE INTO missed_copies VALUES (?, 'copy', 9, 1)", profile);
+    sql.exec("INSERT OR IGNORE INTO lost_profiles VALUES (?)", profile);
+    state.reopen();
+  }
+  const left = () =>
+    ["missed_copies", "lost_profiles"].map((table) =>
+      state.db.read(`SELECT * FROM ${table}`).map(({ profile, name = profile }) => name),
+    );
+  earlier("shop");
+  assert.deepEqual([tasks(), left()], [["two"], [[], []]]);
+  assert.equal(state.browsers.open("shop"), false);
+  state.browsers.create("new", "Shop");
+  state.browsers.tell("three", { ...shown, profile: "new" });
+  earlier("new");
+  assert.deepEqual(
+    [tasks(), left()],
+    [
+      ["three", "two"],
+      [["new"], ["new"]],
+    ],
   );
+  assert.deepEqual(state.browsers.take("1", "new"), { snapshot: null, lost: true });
 });
 
 test("a copy that Cloudflare may have deleted is not used", (t) => {
@@ -301,8 +324,10 @@ test("an earlier version can run in between", (t) => {
   const owner = { version: 1, profile: "work", state: "owner", running: true };
   browsers.take("1", "work", "one");
   browsers.tell("one", { ...owner, since: 100, until: null });
-  // What it writes: it knows neither the times nor the statistics.
+  // What it writes: it knows neither the times nor the statistics, and it has
+  // profiles of its own.
   const { sql } = db.open();
+  sql.exec("CREATE TABLE profiles (name TEXT PRIMARY KEY)");
   sql.exec("INSERT OR REPLACE INTO shown_tasks VALUES ('one', 2, 200, 'work', 'idle', 0)");
   sql.exec("DELETE FROM runs");
   at = 5 * day;

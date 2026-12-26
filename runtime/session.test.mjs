@@ -64,7 +64,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
     db,
     screens: 0,
   };
-  if (profile !== null && !shared.has(profile)) shared.create(profile, "Shop");
+  if (profile !== null && !shared.open(profile)) shared.create(profile, "Shop");
   function browser(lease, changed) {
     const exit = Promise.withResolvers();
     lease.addEventListener("abort", () => exit.resolve(), { once: true });

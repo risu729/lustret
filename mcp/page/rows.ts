@@ -59,10 +59,12 @@ const rank = ({ task }: { task: Task | null }) => (task ? order.indexOf(task.sta
 
 const line = (id: string, profile: Profile | null, task: Task | null) => ({ id, profile, task });
 
-// What the list shows. A profile has one row, also while several tasks want it.
+// What the list shows. A profile has one row, also while several tasks want it. A
+// task whose profile is not in the list has its own row.
 export function rows({ profiles, tasks }: Pick<Tasks, "profiles" | "tasks">) {
+  const known = new Set<string | null>(profiles.map(({ id }) => id));
   const unnamed = tasks
-    .filter(({ profile }) => profile === null)
+    .filter(({ profile }) => !known.has(profile))
     .map((task) => line(task.task, null, task));
   const kept = profiles.map((profile) => line(profile.id, profile, choose(tasks, profile.id)));
   const all = [...kept, ...unnamed];

@@ -54,6 +54,7 @@ let at = Date.now();
 let alarm = null;
 let next;
 const shared = ownerBrowsers(nodeStorage(new DatabaseSync("/work/owner.sqlite")), () => at);
+shared.create("shared", "Shared");
 function open(name) {
   let files = [];
   const record = async (reported) => {

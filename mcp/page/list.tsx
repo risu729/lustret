@@ -158,9 +158,7 @@ export function ListPage({ live }: { live: Live }) {
         <Card>
           <CardHeader>
             <CardTitle>No profiles yet</CardTitle>
-            <CardDescription>
-              A profile appears here when the AI first opens a browser.
-            </CardDescription>
+            <CardDescription>A profile appears here when the AI opens one.</CardDescription>
           </CardHeader>
         </Card>
       )}

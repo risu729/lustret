@@ -96,7 +96,7 @@ export class Browsers extends OwnObject {
       this.#browsers.create(profile, name);
       this.#push();
     },
-    has: (profile) => this.#browsers.has(profile),
+    open: (profile) => this.#browsers.open(profile),
     tell: (task, state) => {
       this.#browsers.tell(task, state);
       this.#push();
@@ -420,7 +420,7 @@ export class Runtime extends WorkerEntrypoint {
         if (profile !== null) return { refused: "two_profiles" };
         profile = crypto.randomUUID();
         await ask(this.env, known, "create", profile, newProfile);
-      } else if (profile !== null && !(await ask(this.env, known, "has", profile)))
+      } else if (profile !== null && !(await ask(this.env, known, "open", profile)))
         return { refused: "unknown_profile" };
       const opened = await ask(this.env, tasks.getByName(crypto.randomUUID()), "open", profile);
       return { ...opened, ...(profile !== null && { profile }) };

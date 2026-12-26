@@ -25,8 +25,9 @@ const count = (max = Number.MAX_SAFE_INTEGER) =>
   v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(max));
 const list = (schema, max = limits.list) => v.pipe(v.array(schema), v.maxLength(max));
 // What a profile is for, in the agent's words. It is one line, without spaces at
-// its ends and without marks that change the direction of the text around it.
-const marks = String.raw`\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069`;
+// its ends, without marks that change the direction of the text around it and
+// without characters that nobody sees.
+const marks = String.raw`\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff`;
 const profileName = v.pipe(
   v.string(),
   v.maxLength(64),

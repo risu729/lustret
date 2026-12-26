@@ -448,7 +448,8 @@ browser, its new copy replaces the earlier one, also if there is none. A crash
 after a logout therefore cannot bring the earlier login back. A timeout alone
 never returns a profile. A repeated or late message cannot affect a later run. A
 copy that Cloudflare may already have deleted starts a fresh profile under the
-same ID. An ID that no task has used after three days is dropped.
+same ID. A profile that never had a browser is
+dropped once no task has opened with it for three days.
 
 An idle save returns the profile as well. The task keeps its ID and borrows the
 newest copy again for its next script. Another task can use the profile in

@@ -573,6 +573,7 @@ test("Arguments outside the contract never reach the runtime or come back", asyn
     ["open_session", { newProfile: `${secret} ` }],
     ["open_session", { newProfile: `a\n${secret}` }],
     ["open_session", { newProfile: `\u202E${secret}` }],
+    ["open_session", { newProfile: `${secret}\u200B` }],
     ["open_session", { newProfile: secret.repeat(9) }],
     ["open_session", { owner: secret }],
     ["execute", { ...run, script: "" }],
