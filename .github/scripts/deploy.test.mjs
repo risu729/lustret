@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { deploy, released, workerIds } from "./deploy.mjs";
+import { currentImage, deploy, released, workerIds } from "./deploy.mjs";
 
 const env = {
   CLOUDFLARE_ACCOUNT_ID: "synthetic-account",
@@ -67,8 +67,8 @@ test("the settings are removed after a failed release", () => {
   assert.equal(existsSync(path), false);
 });
 
-// Cloudflare with these messages on the active versions.
-function cloudflare(messages) {
+// Cloudflare with these messages on the active versions, which run an image.
+function cloudflare(messages, containers) {
   return (url, { headers }) => {
     const { host, pathname } = new URL(url);
     assert.equal(host, "api.cloudflare.com");
@@ -80,7 +80,8 @@ function cloudflare(messages) {
     if (kind === "deployments") return Response.json({ result: { deployments: [newest, older] } });
     assert.equal(id, "newest");
     const annotations = { "workers/message": messages[worker] };
-    return Response.json({ result: { id, annotations } });
+    const resources = { script_runtime: { containers } };
+    return Response.json({ result: { id, annotations, resources } });
   };
 }
 
@@ -100,6 +101,26 @@ for (const [name, messages] of [
   test(`a release is not complete when ${name}`, async () => {
     assert.equal(await released(env, cloudflare(messages)), null);
   });
+
+const task = (browser) => [{ class_name: "Other" }, { class_name: "Task", images: { browser } }];
+
+test("the image to keep is the browser of the private Worker that runs", async () => {
+  const image = `registry.cloudflare.com/${"d".repeat(32)}/lustret-guest-browser@sha256:${"e".repeat(64)}`;
+  const kept = (containers) => currentImage(env, cloudflare({ runtime: commit }, containers));
+  assert.equal(await kept(task(image)), image);
+  // Anything else has no fixed content, or is not from this registry.
+  for (const containers of [
+    undefined,
+    [],
+    task(undefined),
+    task(image.split("@")[0]),
+    task(image.replace("registry.cloudflare.com", "registry.example.test")),
+    task(`${image}\nkept=other`),
+  ])
+    // oxlint-disable-next-line no-await-in-loop -- One answer after another.
+    assert.equal(await kept(containers), null);
+  assert.equal(await currentImage(env, cloudflare({})), null);
+});
 
 test("the release reads the IDs of both Workers", async () => {
   const ids = { mcp: env.MCP_WORKER_ID, runtime: env.RUNTIME_WORKER_ID };

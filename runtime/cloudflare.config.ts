@@ -2,10 +2,15 @@ import { readFileSync } from "node:fs";
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
 import * as entrypoint from "./worker.mjs" with { type: "cf-worker" };
 
+// A release names the image of the last one here if that is still good. Another
+// image would have to reach each location first, and every saved profile would
+// have to move into it. See .github/scripts/kept-image.sh.
+const { BROWSER_IMAGE: kept } = process.env;
+
 const guest = defineContainer({
   name: "lustret-guest",
   schedulingPolicy: "durable-object",
-  images: { browser: { dockerfile: "../guest/Dockerfile" } },
+  images: { browser: kept ? { reference: kept } : { dockerfile: "../guest/Dockerfile" } },
   // Nobody opens a shell beside the owner's logins.
   ssh: { enabled: false },
 });

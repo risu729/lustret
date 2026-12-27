@@ -1,7 +1,7 @@
 // Deploy one built Worker together with its settings: node deploy.mjs runtime|mcp
 // Every release sends the settings, so the deployed ones follow the environment
 // in the infrastructure repository. node deploy.mjs released prints the commit
-// of the last complete release.
+// of the last complete release, and node deploy.mjs image its browser image.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +18,8 @@ const settings = {
   ],
   mcp: ["MCP_HOST", "FILES_HOST", "ACCESS_ISSUER", "ACCESS_AUDIENCE", "OWNER_SUBJECT"],
 };
+
+const imageReference = /^registry\.cloudflare\.com\/[0-9a-f]{32}\/[\w./-]+@sha256:[0-9a-f]{64}$/u;
 
 function check(env, names) {
   const missing = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", ...names].filter(
@@ -54,18 +56,32 @@ export async function workerIds(env, request = fetch) {
   return { MCP_WORKER_ID, RUNTIME_WORKER_ID };
 }
 
+// The version of a Worker that runs, or null.
+async function running(env, worker, request) {
+  const ask = (path) => read(env, `scripts/${worker}/${path}`, "the last release", request);
+  const active = (await ask("deployments"))?.deployments[0];
+  return active ? ask(`versions/${active.versions[0].version_id}`) : null;
+}
+
 // The commit that a complete release left behind, which both Workers run. null
 // asks for a new release.
 export async function released(env, request = fetch) {
-  const running = async (worker) => {
-    const ask = (path) => read(env, `scripts/${worker}/${path}`, "the last release", request);
-    const active = (await ask("deployments"))?.deployments[0];
-    if (!active) return null;
-    const version = await ask(`versions/${active.versions[0].version_id}`);
-    return version?.annotations?.["workers/message"];
-  };
-  const [commit, other] = await Promise.all(["lustret-mcp", "lustret-runtime"].map(running));
+  const [commit, other] = await Promise.all(
+    ["lustret-mcp", "lustret-runtime"].map(async (worker) => {
+      const version = await running(env, worker, request);
+      return version?.annotations?.["workers/message"];
+    }),
+  );
   return commit === other && /^[0-9a-f]{40}$/u.test(commit) ? commit : null;
+}
+
+// The browser image of the private Worker that runs, as cf names it in a
+// configuration. null asks for a new image.
+export async function currentImage(env, request = fetch) {
+  const version = await running(env, "lustret-runtime", request);
+  const containers = version?.resources?.script_runtime?.containers ?? [];
+  const image = containers.find(({ class_name: name }) => name === "Task")?.images?.browser;
+  return imageReference.test(image) ? image : null;
 }
 
 export function deploy(worker, env, run = cf) {
@@ -99,6 +115,7 @@ function cf(worker, file, commit) {
 if (import.meta.main) {
   const [, , worker] = process.argv;
   if (worker === "released") console.log((await released(process.env)) ?? "");
+  else if (worker === "image") console.log((await currentImage(process.env)) ?? "");
   else {
     const ids = await workerIds(process.env);
     // cf prints the ID of a Worker that has a token binding.

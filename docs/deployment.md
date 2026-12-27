@@ -21,8 +21,15 @@ A push deploys only if the image, a Worker or a tool version differs from the
 last complete release. A release is complete when both Workers name the same
 commit. A run of the workflow by hand deploys again, for
 example after a setting changed, unless a newer commit is already out. Each
-release stores another browser image in the account's registry and ends the open
-tasks. Delete old images by hand before they fill the
+release ends the open tasks.
+
+A release [keeps the browser image](../.github/scripts/kept-image.sh) of the
+last one unless `guest/` has changed or Debian has updates for its packages. A
+new image has to reach each location before a browser starts quickly there, and
+every saved profile has to [move into it](research/profile-updates.md). If the
+script cannot tell, the release builds a new image and the log says why. Each
+new one stays in the account's registry. Delete old images by hand before they
+fill the
 [storage limit](https://developers.cloudflare.com/containers/platform/limits/),
 but not until 30 days after a later release replaced them: a saved profile still
 [needs its image](research/profile-updates.md).

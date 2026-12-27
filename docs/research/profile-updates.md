@@ -84,6 +84,9 @@ do not build on it. Check again when Cloudflare documents it.
 
 ## What the runtime does
 
+A release [keeps the image](../deployment.md) if nothing in it would change, so
+most releases move no profile.
+
 The first use after an update moves the full profile directory once. A smaller
 list of files saves little work and can miss what a later Chrome adds. The code
 is in [move.mjs](../../runtime/move.mjs).
