@@ -119,7 +119,7 @@ separately.
 | `open_session` | Accept the ID of a profile, or the name of a new one. Return an opaque task reference, the profile's ID and the initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
 | `list_profiles` | Return the ID and name of the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
 | `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
-| `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. If the operation still runs, wait up to 40 seconds for its end. |
+| `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. Wait up to 40 seconds for the end of an operation that still runs, but not for a takeover. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
 | `close_session` | Close the task. Explicit close ends access to an unnamed profile. |
 | `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |
@@ -625,7 +625,10 @@ gave:
 
 There `https://en.wikipedia.org/wiki/Tokyo` answered after 0.1 seconds and had
 loaded after 8.2. In a local trial Chromium with a window loaded three recorded
-pages with a limited CPU, three times each:
+pages (that one, its Japanese counterpart and `https://www.yahoo.co.jp/`) with a
+limited CPU, three times each. It used Chrome for Testing 159.0.8154.112, Xvfb
+outside the limit, a CFS quota on Linux with four CPUs, and no Pateat, relay or
+Selkies, so only the ratios count:
 
 | CPUs | Seconds for one page |
 | --- | ---: |

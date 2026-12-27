@@ -95,7 +95,7 @@ export function session({
   waitUntil,
   log = ignore,
   clock = Date.now,
-  wait = (time) => sleep(time, null, { ref: false }),
+  wait = (time, signal) => sleep(time, null, { ref: false, signal }),
 }) {
   const { sql } = storage;
   // held names the run that the browsers object may count, from before its start
@@ -646,8 +646,11 @@ export function session({
       // An agent that asks again and again hears late that its script has ended. A
       // takeover ends when the owner says so, and the agent must not wait for that.
       const awaited = running && !running.owner && (operation ?? running.id) === running.id;
-      if (awaited) await Promise.race([running.work, wait(statusLimit)]);
-      else if (run?.browser && !running && run.savingAt === null) await run.browser.report();
+      if (awaited) {
+        const ended = new AbortController();
+        await Promise.race([running.work, wait(statusLimit, ended.signal)]);
+        ended.abort();
+      } else if (run?.browser && !running && run.savingAt === null) await run.browser.report();
       const state = coordinator.status(current(), operation);
       const { phase } = state.profile;
       const browser =

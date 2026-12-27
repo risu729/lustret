@@ -459,6 +459,23 @@ test("status waits for the end of a running script", async (t) => {
   assert.deepEqual(named.result, result);
 });
 
+test("status waits for a site reset but not for a takeover", async (t) => {
+  const cleared = gate();
+  const state = setup(t, { clear: () => cleared.promise, wait: never });
+  const site = { site: "example.com", confirm: "example.com" };
+  const running = state.call("clear_site_data", { operation: state.first, ...site });
+  await state.reached("clear");
+  const asked = state.call("status");
+  assert.equal(await Promise.race([asked, turn().then(() => "waiting")]), "waiting");
+  cleared.resolve({ cleared: true, tabs: [] });
+  await running;
+  assert.equal((await asked).operation.phase, "completed");
+
+  const taken = await takeOver(t, { wait: never });
+  const during = await taken.state.call("status");
+  assert.deepEqual([during.operation.phase, during.next], ["dispatched", null]);
+});
+
 test("status answers while a script goes on, and when its browser is lost", async (t) => {
   const late = gate();
   const state = setup(t, { run: never, wait: () => late.promise });
