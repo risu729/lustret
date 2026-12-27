@@ -638,7 +638,18 @@ Selkies, so only the ratios count:
 | 4 | 0.8 to 1.1 |
 
 The owner then chose two CPUs, which is standard-3 with 8 GiB of memory and 16
-GB of disk. By the
+GB of disk. Production loaded the same live pages once before and once after the
+change, each time in a fresh profile:
+
+| Page | Seconds before | Seconds after |
+| --- | ---: | ---: |
+| `https://en.wikipedia.org/wiki/Tokyo` | 8.7 | 1.8 |
+| `https://ja.wikipedia.org/wiki/東京都` | 5.1 | 1.5 |
+| `https://www.yahoo.co.jp/` | 13.7 | 6.6 |
+
+A profile saved before the change started afterwards with its data.
+
+By the
 [December 2026 rates](https://developers.cloudflare.com/containers/platform/pricing/)
 an active hour costs
 `3600 × (8 × 0.0000025 + 16 × 0.00000007 + used_vCPU × 0.000020)` USD. That is
