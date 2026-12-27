@@ -660,6 +660,24 @@ change, each time in a fresh profile:
 
 A profile saved before the change started afterwards with its data.
 
+The start of the browser was measured in production on the same day, before and
+after `open_session` began to start it. Each value is one start:
+
+| Start | Seconds before | Seconds after |
+| --- | ---: | ---: |
+| Fresh profile | 3.7, 3.9 | 3.1, 3.5, 3.5 |
+| Saved profile | 3.2 | 2.6, 8.8 |
+| Fresh profile, first start of a new image | 14.3 | not measured |
+| Saved profile, first start in a new image | 23.6 | not measured |
+
+It is not known why one saved profile took 8.8 seconds. The start itself is
+about as long as before, but it now runs while the agent writes its first
+script. In the four tasks that ran a script the first `execute` came 4 to 11
+seconds after `open_session` and took 0.3 to 0.5 seconds in all. Before, it took
+3.6 to 4.5 seconds when the image was not new. A browser that no script used
+ended by itself 3 minutes after `open_session`. The release before these starts
+kept the browser image, so no profile had to move into a new one.
+
 By the
 [December 2026 rates](https://developers.cloudflare.com/containers/platform/pricing/)
 an active hour costs
