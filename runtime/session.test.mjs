@@ -56,7 +56,7 @@ async function eventually(find, limit = performance.now() + 10_000) {
 }
 
 // Only the guest is synthetic. run answers each script. It can wait.
-function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {}) {
+function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ...faults } = {}) {
   const db = sqlite(t);
   const shared = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
   shared.tasks ??= new Map();
@@ -204,7 +204,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, ...faults } = {
       log: (message, { error, ...more } = {}) =>
         state.lines.push([message, more, ...(error ? [error.message ?? "failure"] : [])]),
       clock: () => state.at,
-      wait: turn,
+      wait,
     });
   };
   // Every reply must fit the contract with the public Worker.
@@ -432,6 +432,68 @@ test("an operation outlives its call and blocks another one", async (t) => {
   assert.deepEqual([operation.failed, operation.personNeeded], [true, true]);
   assert.deepEqual((await state.call("status")).operation, operation);
   assert.deepEqual(state.names(), ["start", "run"]);
+});
+
+test("status waits for the end of a running script", async (t) => {
+  const held = gate();
+  const waits = [];
+  const wait = (time) => {
+    waits.push(time);
+    return never();
+  };
+  const state = setup(t, { run: () => held.promise, wait });
+  const running = state.execute(state.first);
+  await state.reached("run");
+  const asked = [state.call("status"), state.call("status", { operation: state.first })];
+  // Only the running operation is worth a wait.
+  const other = await state.call("status", { operation: crypto.randomUUID() });
+  assert.deepEqual(other, { refused: "no_operation" });
+  assert.equal(await Promise.race([...asked, turn().then(() => "waiting")]), "waiting");
+  // The public Worker gives up after 45 seconds.
+  assert.deepEqual(waits, [40_000, 40_000]);
+  held.resolve(outcome());
+  const { next, result } = await running;
+  const [last, named] = await Promise.all(asked);
+  for (const { operation, next: following } of [last, named])
+    assert.deepEqual([operation.phase, following], ["completed", next]);
+  assert.deepEqual(named.result, result);
+});
+
+test("status waits for a site reset but not for a takeover", async (t) => {
+  const cleared = gate();
+  const state = setup(t, { clear: () => cleared.promise, wait: never });
+  const site = { site: "example.com", confirm: "example.com" };
+  const running = state.call("clear_site_data", { operation: state.first, ...site });
+  await state.reached("clear");
+  const asked = state.call("status");
+  assert.equal(await Promise.race([asked, turn().then(() => "waiting")]), "waiting");
+  cleared.resolve({ cleared: true, tabs: [] });
+  await running;
+  assert.equal((await asked).operation.phase, "completed");
+
+  const taken = await takeOver(t, { wait: never });
+  const during = await taken.state.call("status");
+  assert.deepEqual([during.operation.phase, during.next], ["dispatched", null]);
+});
+
+test("status answers while a script goes on, and when its browser is lost", async (t) => {
+  const late = gate();
+  const state = setup(t, { run: never, wait: () => late.promise });
+  const running = state.execute(state.first);
+  await state.reached("run");
+  const slow = state.call("status");
+  late.resolve();
+  const { operation, next } = await slow;
+  assert.deepEqual([operation.phase, next], ["dispatched", null]);
+
+  const lost = setup(t, { run: never, wait: never });
+  void lost.execute(lost.first);
+  await lost.reached("run");
+  const asked = lost.call("status");
+  lost.crash();
+  assert.deepEqual(await asked, { refused: "no_task" });
+  state.crash();
+  await running;
 });
 
 test("tab handles belong to one browser", async (t) => {

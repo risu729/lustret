@@ -13,8 +13,9 @@ import {
   lasted,
 } from "./tasks.ts";
 
-// In US dollars, by Cloudflare's prices of 2026-12 for a browser that waits.
-const price = 0.04;
+// In US dollars, by Cloudflare's prices of 2026-12 for a browser that waits. One that uses
+// all of its CPU costs almost three times as much.
+const price = 0.08;
 
 export const dated = (at: number, month: "short" | "long" = "short") =>
   new Date(at).toLocaleDateString("en-US", { month, day: "numeric" });

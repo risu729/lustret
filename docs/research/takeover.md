@@ -46,7 +46,7 @@ passed. The page was 780 × 493 pixels at JPEG quality 60, on one local machine.
 | Moving page, not watched | 0 | at most 2 | about 2 % of one core |
 
 The first frame took about 10 ms. The times cover Chrome only, not the programs
-that would pass the frames on. The guest's Container has
+that would pass the frames on. The guest's Container then had
 [half a CPU](https://developers.cloudflare.com/containers/platform/pricing/),
 so a moving page could need all of it. Limit the frames per second there.
 
@@ -115,9 +115,10 @@ By
 [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/)
 on 2026-12-24, beyond the included usage, the Container costs about 0.04 US
 dollars an hour while it waits and at most about 0.075 with its CPU in full use.
-A moving page sends about 1.1 GiB an hour, for 0.03 to 0.06 dollars more. The
-waiting time therefore matters more than the way of showing the page. A waiting
-task also holds one of the owner's five browsers.
+Since 2026-12-27 it is a [larger one](lustret.md#load-and-cost-checks) for 0.076
+to 0.220 dollars. A moving page sends about 1.1 GiB an hour, for 0.03 to 0.06
+dollars more. The waiting time therefore matters more than the way of showing
+the page. A waiting task also holds one of the owner's five browsers.
 
 ## Recommendation of 2026-12-24
 
@@ -255,7 +256,8 @@ profile, how often agents asked for a person and the owner took over, and how
 long scripts ran on average. The object of all browsers counts this from the
 release that added it on, and deletes a record after 31 days. The records hold
 only times, numbers, the profile and the ID of the task. The page estimates the
-price with the 0.04 US dollars an hour [above](#cost).
+price with 0.08 US dollars an hour, which a browser [costs](#cost) while it
+waits.
 
 ## The whole screen with Selkies
 

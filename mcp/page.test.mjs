@@ -657,7 +657,7 @@ test("the list shows the statistics of 30 days", () => {
   const { statistics, all: tasks } = page.live.get();
   assert.equal(tasks.tasks.length, 1);
   const { total, cost, label, days: dated } = browserTime(statistics);
-  assert.deepEqual([total, cost], ["2.0 h", "Browser time, about $0.08"]);
+  assert.deepEqual([total, cost], ["2.0 h", "Browser time, about $0.16"]);
   assert.match(label, /highest 1\.5 h on November 27$/u);
   assert.deepEqual(
     [dated.at(0).at, dated.at(-1).at].map((at) => new Date(at).getDate()),
