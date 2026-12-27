@@ -22,7 +22,9 @@ not reached are not among them.
 | `tool failed` | `tool`, `ms`, `error` | It could not answer |
 | `no answer yet`, `no answer` | `tool`, `error` | What the agent got instead of a reply |
 | `arguments refused` | `tool`, `reason` | The agent's arguments did not fit |
-| `browser started` | `kind`, `emptied`, `ms` | `kind` is `fresh` or `restore`, and `emptied`: the saved copy could not be used |
+| `browser started` | `kind`, `emptied`, `ms`, `early` | `kind` is `fresh` or `restore`, and `emptied`: the saved copy could not be used. `early`: it began before the first operation |
+| `early browser not used`, `early browser given up` | | It ended before any operation came, or because another task needed it |
+| `early browser not started`, `early browser ended by itself` | `error` | The first operation starts another one |
 | `browser not started`, `operation lost` | `operation`, `kind`, `ms`, `error` | The task or its operation ended with it. Without `error`, an earlier line has the reason or the task was closed |
 | `operation ended` | `operation`, `kind`, `ms`, `phase`, `failed`, `personNeeded` | `kind` is `execute`, `clear_site_data` or `takeover` |
 | `operation given up` | `operation`, `kind`, `ms` | It did not end within its limit |

@@ -86,10 +86,14 @@ export class Browsers extends OwnObject {
   }
 
   [operations] = {
-    take: (run, profile, task) => {
-      const taken = this.#browsers.take(run, profile, task);
+    take: (...args) => {
+      const taken = this.#browsers.take(...args);
       this.#push();
       return taken;
+    },
+    use: (run) => {
+      this.#browsers.use(run);
+      this.#push();
     },
     release: (run, state) => {
       this.#browsers.release(run, state);
@@ -196,7 +200,9 @@ export class Task extends OwnObject {
     browsers: {
       take: (...args) => this.#shared("take", ...args),
       release: (...args) => this.#shared("release", ...args),
+      use: (...args) => this.#shared("use", ...args),
       usage: (task) => ask(this.env, this.ctx.exports.Task.getByName(task), "usage"),
+      giveWay: (task) => ask(this.env, this.ctx.exports.Task.getByName(task), "giveWay"),
       tell: (...args) => this.#shared("tell", ...args),
     },
     // Storage holds back every reply until this write is safe.
@@ -234,15 +240,24 @@ export class Task extends OwnObject {
           endLoan: () => ask(this.env, other, "endLoan"),
         };
       },
-      prepare: async ({ container: started, signal }) => {
-        const { Files, Network, Pateat } = exports;
+      connect: async ({ container: started }) => {
+        const { Files, Network } = exports;
         this.#key = crypto.randomUUID();
         const props = { task, key: this.#key };
-        await started.interceptOutboundHttp("network.lustret.internal", Network({ props }));
-        await started.interceptOutboundHttp("files.lustret.internal", Files({ props }));
+        await Promise.all([
+          started.interceptOutboundHttp("network.lustret.internal", Network({ props })),
+          started.interceptOutboundHttp("files.lustret.internal", Files({ props })),
+        ]);
+      },
+      install: async ({ container: started, signal }) => {
         if (!release) return;
-        await prepareManaged({ assets, container, release, signal });
-        const launch = await this.#vault.open();
+        const { Pateat } = exports;
+        const [launch] = await Promise.all([
+          this.#vault.open(),
+          prepareManaged({ assets, container, release, signal }),
+        ]);
+        // A later start could own the container by now.
+        signal.throwIfAborted();
         await started.interceptOutboundHttp("pateat.invalid", Pateat({ props: { task, launch } }));
       },
       record: (reported) => this.#files.record(reported),
@@ -258,10 +273,14 @@ export class Task extends OwnObject {
     };
   }
   [operations] = {
-    open: (profile) =>
-      this.#session.open({ owner, task: this.ctx.id.name, authorization, profile }),
+    open: (profile) => {
+      const opened = this.#session.open({ owner, task: this.ctx.id.name, authorization, profile });
+      this.#session.startEarly();
+      return opened;
+    },
     call: (name, args) => this.#session.call(name, args),
     usage: () => this.#session.usage(),
+    giveWay: () => this.#session.giveWay(),
     stop: () => this.#session.stop(),
     lend: (snapshot) => this.#lend(snapshot),
     checkLoan: () => this.#loan.check(),

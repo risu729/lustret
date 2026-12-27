@@ -22,8 +22,8 @@ export async function stopContainer(container) {
 // The guest of one Durable Object, on the container that belongs to it. See
 // session for what start, snapshot and stop must guarantee.
 //
-// prepare registers the network and installs managed Pateat before Chrome
-// starts. Without it nothing in the container reaches a network. record gets the
+// connect registers the network. Without it nothing in the container reaches one.
+// install adds managed Pateat before Chrome starts. record gets the
 // complete files of the task after each script. lender gives an object that can
 // lend a profile once. log notes a failure that the browser survives. No inactivity
 // timeout is set. An object that leaves memory has lost its browser, so its
@@ -32,7 +32,8 @@ export function containerGuest({
   container,
   image,
   instance,
-  prepare,
+  connect,
+  install,
   record,
   lender,
   log = ignore,
@@ -65,9 +66,8 @@ export function containerGuest({
       lost.promise.catch(ignore);
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
-      let files;
       let emptied = Boolean(hopeless);
-      async function ready() {
+      async function reachable() {
         if (outdated)
           emptied = !(await moveProfile({
             container,
@@ -78,8 +78,7 @@ export function containerGuest({
             failed: (error) => log("profile not moved", { error }),
           }));
         if (emptied && !launch.optional) throw new Error("Unavailable logins");
-        await prepare({ container, signal });
-        files = await mountFiles({ container, signal, record, log });
+        await connect({ container, signal });
       }
       // Nobody has used this browser yet, so a failure costs nothing, also if Chrome
       // has started. A saved copy waits for the next try then, unless the caller can
@@ -89,9 +88,17 @@ export function containerGuest({
         if (!final && id !== undefined) throw new Refusal("logins_unavailable", { cause: error });
         throw error;
       }
-      await Promise.race([lost.promise, ready()])
+      await Promise.race([lost.promise, reachable()])
         .finally(() => signal.removeEventListener("abort", lose))
         .catch(refuse);
+      // Chrome needs all of these, but none of them needs another. Selkies looks
+      // for the files only when a page asks for them.
+      const prepared = Promise.all([
+        mountFiles({ container, signal, record, log }),
+        install({ container, signal }),
+      ]);
+      prepared.catch(ignore);
+      let files;
       // The screen also ends with its browser, and then another try fails at once.
       function unseen(error) {
         if (!signal.aborted) log("screen not started", { error });
@@ -110,7 +117,7 @@ export function containerGuest({
       // Chrome leaves its file dialogs to Selkies only if that runs already. A
       // browser without it still serves the agent. Chrome starts right after this.
       async function attend() {
-        await screen.ready();
+        [[files]] = await Promise.all([prepared, screen.ready()]);
         signal.throwIfAborted();
         await begin(emptied);
       }

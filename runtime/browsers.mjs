@@ -26,6 +26,11 @@ const remembered = day;
 function requireRun(ok) {
   if (!ok) throw new Error("Unavailable browser run");
 }
+// The tasks of these runs whose browser nobody uses yet.
+function unused(rows) {
+  const tasks = rows.filter(({ early }) => early === 1).map(({ task }) => task);
+  return tasks.length > 0 && { unused: tasks };
+}
 // An owner who has lost the connection still has the browser.
 const acts = (state) => state === "owner" || state === "away";
 
@@ -35,6 +40,10 @@ export function ownerBrowsers(storage, clock = Date.now) {
   // Objects from before this column keep their rows.
   if (!sql.exec("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'task'").toArray().length)
     sql.exec("ALTER TABLE runs ADD COLUMN task TEXT");
+  // Whether nothing has used the browser yet. Its task then gives it to another
+  // one that needs it, so nobody waits for a browser that only might be used.
+  if (!sql.exec("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'early'").toArray().length)
+    sql.exec("ALTER TABLE runs ADD COLUMN early INTEGER NOT NULL DEFAULT 0");
   sql.exec("CREATE TABLE IF NOT EXISTS ended_runs (run TEXT PRIMARY KEY, at INTEGER NOT NULL)");
   // name is what an agent has called the profile, and several can have the same.
   // Everywhere else profile is the ID. opened is when a task last asked for it, and
@@ -139,24 +148,28 @@ export function ownerBrowsers(storage, clock = Date.now) {
       return find(profile) !== null;
     },
     // run is a new random ID for each start. profile is null for one that ends with
-    // its task. task is told to a later task that wants the same profile. An exception
-    // loses its properties between Workers, so return the refusal.
-    take(run, profile, task = null) {
+    // its task. task is told to a later task that wants the same profile. early is
+    // for a browser that starts before its first use, which use then reports. A
+    // refusal names the tasks with such a browser in unused. An exception loses its
+    // properties between Workers, so return the refusal.
+    take(run, profile, task = null, early = false) {
       return storage.transactionSync(() => {
-        const held = sql.exec("SELECT run, profile, task FROM runs").toArray();
+        const held = sql
+          .exec("SELECT run, profile, task, early FROM runs ORDER BY rowid")
+          .toArray();
         const ended = sql.exec("SELECT run FROM ended_runs WHERE run = ?", run).toArray();
         // A call that arrives after the release of its run must hold nothing.
         requireRun(!ended.length && held.every((row) => row.run !== run));
         const other = profile !== null && held.find((row) => row.profile === profile);
-        if (other) return { refused: "profile_in_use", holder: other.task };
+        if (other) return { refused: "profile_in_use", holder: other.task, ...unused([other]) };
         const saved = profile === null ? null : find(profile);
         if (profile !== null && !saved) return { refused: "unknown_profile" };
-        if (held.length >= browsers) return { refused: "too_many_browsers" };
-        sql.exec("INSERT INTO runs (run, profile, task) VALUES (?, ?, ?)", run, profile, task);
+        if (held.length >= browsers) return { refused: "too_many_browsers", ...unused(held) };
+        sql.exec("INSERT INTO runs VALUES (?, ?, ?, ?)", run, profile, task, early ? 1 : 0);
         begin("browser", { run, task, profile });
         if (!saved) return { snapshot: null };
         const now = clock();
-        sql.exec("UPDATE kept_profiles SET last_used = ? WHERE id = ?", now, profile);
+        if (!early) sql.exec("UPDATE kept_profiles SET last_used = ? WHERE id = ?", now, profile);
         const { snapshot } = saved;
         const expired = snapshot !== null && now - saved.saved_at >= kept;
         const untold = sql.exec("SELECT 1 FROM lost_profiles WHERE name = ?", profile).toArray();
@@ -167,6 +180,17 @@ export function ownerBrowsers(storage, clock = Date.now) {
           .toArray();
         const optional = missed?.number >= triesLimit && now - missed.first >= triesTime;
         return { snapshot, ...(optional && { optional }), ...news };
+      });
+    },
+    // Something uses the early browser of this run now. This changes nothing after
+    // its release.
+    use(run) {
+      storage.transactionSync(() => {
+        const [row] = sql
+          .exec("UPDATE runs SET early = 0 WHERE run = ? RETURNING profile", run)
+          .toArray();
+        if (row?.profile)
+          sql.exec("UPDATE kept_profiles SET last_used = ? WHERE id = ?", clock(), row.profile);
       });
     },
     // Only after the guest of this run has stopped. A run that was used replaces
@@ -312,7 +336,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
       return {
         profiles: sql
           .exec(
-            `SELECT id, name, last_used, id IN (SELECT profile FROM runs) AS busy
+            `SELECT id, name, last_used, id IN (SELECT profile FROM runs WHERE early = 0) AS busy
              FROM kept_profiles ${recent}`,
             listed,
           )

@@ -116,9 +116,9 @@ separately.
 
 | Tool | Expected behavior |
 | --- | --- |
-| `open_session` | Accept the ID of a profile, or the name of a new one. Return an opaque task reference, the profile's ID and the initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
-| `list_profiles` | Return the ID and name of the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
-| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
+| `open_session` | Accept the ID of a profile, or the name of a new one. Return an opaque task reference, the profile's ID and the initial operation ID without waiting for Chrome, which starts in the background. Losing this reply cannot submit a site action. |
+| `list_profiles` | Return the ID and name of the owner's named profiles with the last use and whether a task uses each one. Do not start a guest or return tasks, tabs or site data. |
+| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use, unless the early browser holds it. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
 | `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. Wait up to 40 seconds for the end of an operation that still runs, but not for a takeover. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
 | `close_session` | Close the task. Explicit close ends access to an unnamed profile. |
@@ -217,6 +217,16 @@ address of its page without the query.
   its named profile before the operation is admitted. A refusal leaves the
   operation ID and a saved profile unused. Both return only after a confirmed
   shutdown.
+- Since 2026-12-27 a new task does that already when it opens, and starts the
+  browser. In the logs the first script came at least 4.5 seconds after
+  `open_session`. This is only a head start: if the browser is refused, fails or
+  is not used for three minutes, the first script starts one as before. Nothing
+  has happened in such a browser, so it ends without a save and a named profile
+  keeps its copy. It also ends as soon as a script of another task needs its
+  profile or the last of the five browsers. The owner's list of tasks does not
+  show it, but the statistics count its time. At the
+  [prices](#load-and-cost-checks) below, one that nobody uses costs 0.004 to
+  0.011 USD.
 - `cancel` waits for the guest. A confirmed stop keeps the browser and marks the
   operation unknown. The reply lists the open tabs, so that the agent can check
   the page. Without a confirmed stop within 30 seconds the task ends, because
@@ -229,7 +239,8 @@ address of its page without the query.
   longer.
 - The Container starts without internet access. A prepare step registers the
   [site relay](lustret-files.md#the-site-relay) and the task's storage before
-  Chrome starts. It installs managed Pateat too, once a release is configured.
+  Chrome starts. Then it installs managed Pateat, mounts the files and starts
+  the screen at the same time, and Chrome once all of them are ready.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
