@@ -119,7 +119,7 @@ separately.
 | `open_session` | Accept the ID of a profile, or the name of a new one. Return an opaque task reference, the profile's ID and the initial operation ID without starting Chrome. Losing this reply cannot submit a site action. |
 | `list_profiles` | Return the ID and name of the owner's named profiles with the last use and whether a task holds each one. Do not start a guest or return tasks, tabs or site data. |
 | `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
-| `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. |
+| `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. If the operation still runs, wait up to 40 seconds for its end. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
 | `close_session` | Close the task. Explicit close ends access to an unnamed profile. |
 | `create_upload`, `create_download` | Reserve a transfer in the same task. Support input before the first action. Output requires a committed file. |
@@ -170,9 +170,13 @@ incomplete. Choices made there, all open to change:
 - For a call that names a task, any other error or malformed reply is withheld
   and reported as an operation that may have run.
 - The Worker answers after 45 seconds at the latest. The agent then calls
-  `status` or `cancel`. If `status` names the last operation, it also returns
-  the result of its script. The task's object keeps that in memory only, until
-  the next operation or takeover. The object can lose it once the browser has
+  `status` or `cancel`. `status` waits up to 40 seconds for a script or a site
+  reset that still runs, but not for a takeover. Before 2026-12-27 it answered
+  at once. In a task of that day 13 to 48 seconds then passed between the end of
+  a script and the start of the next one, against 5 to 6 after a script of less
+  than 45 seconds. If `status` names the last operation, it also returns the
+  result of its script. The task's object keeps that in memory only, until the
+  next operation or takeover. The object can lose it once the browser has
   stopped, and loses it in a restart.
 
 On the private side a Durable Object must own an admitted operation
@@ -606,21 +610,45 @@ minutes without use and allow up to five browsers at once. Adjust these
 values after measuring real use. The length of an extension
 is open.
 
-Measure actual active seconds, vCPU-seconds, bytes, storage lifetime and cleanup
-backlog. For one
-[standard-1 Container](https://developers.cloudflare.com/containers/platform/pricing/)
-with 4 GiB memory, 8 GB disk and up to 0.5 vCPU, the December 2026 example rates
-give `3600 × (4 × 0.0000025 + 8 × 0.00000007 + used_vCPU × 0.000020)` USD per
-active hour. That is about
-0.038–0.074 USD before included usage. Twenty five-minute tasks per day for
-30 days would total 50 hours and cost 1.90–3.70 USD
-at those rates. This excludes the base plan, Workers, Durable Objects, logs,
+Until 2026-12-27 each browser had a
+[standard-1 Container](https://developers.cloudflare.com/containers/platform/limits/)
+with half a CPU and 4 GiB of memory. On that day Cloudflare's metrics showed two
+tasks at the limit of their CPU for nearly their whole time, 10 and 4 minutes,
+and up to 3.8 GB of memory in use. Their scripts took up to 98 seconds. The logs
+do not say how much of that they waited for a site. A task with a fresh profile
+gave:
+
+| Page in front | CPU, of the limit |
+| --- | ---: |
+| Still page | 14 to 19% |
+| Two CSS animations | 102 to 105% |
+
+There `https://en.wikipedia.org/wiki/Tokyo` answered after 0.1 seconds and had
+loaded after 8.2. In a local trial Chromium with a window loaded three recorded
+pages with a limited CPU, three times each:
+
+| CPUs | Seconds for one page |
+| --- | ---: |
+| 0.5 | 3.4 to 4.2 |
+| 1 | 1.4 to 2.2 |
+| 2 | 0.8 to 1.3 |
+| 4 | 0.8 to 1.1 |
+
+The owner then chose two CPUs, which is standard-3 with 8 GiB of memory and 16
+GB of disk. By the
+[December 2026 rates](https://developers.cloudflare.com/containers/platform/pricing/)
+an active hour costs
+`3600 × (8 × 0.0000025 + 16 × 0.00000007 + used_vCPU × 0.000020)` USD. That is
+about 0.076–0.220 USD before included usage, against 0.038–0.074 before. Twenty
+five-minute tasks per day for 30 days would total 50 hours and cost 3.80–11.00
+USD at those rates. This excludes the base plan, Workers, Durable Objects, logs,
 egress including traffic to storage,
 [R2](https://developers.cloudflare.com/r2/pricing/) and any change to snapshot
 pricing. Verify the
 [announced R2 change](https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/)
-and current limits before budgeting. Placement hints do not guarantee where the
-guest runs or where data is stored.
+and current limits before budgeting. Still measure actual active seconds,
+vCPU-seconds, bytes, storage lifetime and cleanup backlog. Placement hints do
+not guarantee where the guest runs or where data is stored.
 
 [Browser research](./) ·
 [Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)

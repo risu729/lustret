@@ -28,6 +28,9 @@ const ownerStopLimit = 1.5 * minute;
 const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
 const callLimit = minute / 2;
+// How long status waits for an operation to end. The public Worker answers after
+// 45 seconds, with or without a reply.
+const statusLimit = (2 * minute) / 3;
 // For a question whose answer only helps the agent to choose when to try again.
 const askLimit = minute / 12;
 const listLimit = 100;
@@ -639,7 +642,12 @@ export function session({
     },
     async status({ operation }) {
       current();
-      if (run?.browser && !run.operation && run.savingAt === null) await run.browser.report();
+      const running = run?.operation;
+      // An agent that asks again and again hears late that its script has ended. A
+      // takeover ends when the owner says so, and the agent must not wait for that.
+      const awaited = running && !running.owner && (operation ?? running.id) === running.id;
+      if (awaited) await Promise.race([running.work, wait(statusLimit)]);
+      else if (run?.browser && !running && run.savingAt === null) await run.browser.report();
       const state = coordinator.status(current(), operation);
       const { phase } = state.profile;
       const browser =
