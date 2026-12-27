@@ -191,7 +191,9 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
           return shared.take(...args);
         },
         release: async (...args) => shared.release(...args),
+        use: async (...args) => shared.use(...args),
         usage: async (task) => faults.usage?.() ?? shared.tasks.get(task).task.usage(),
+        giveWay: async (task) => shared.tasks.get(task).task.giveWay(),
         tell: async (...args) => {
           await faults.tell?.();
           shared.tell(...args);
@@ -2333,4 +2335,275 @@ test("the list learns of an end that it has missed", async (t) => {
     await turn();
   assert.equal(calls, 3);
   assert.deepEqual(state.pool.overview().tasks, []);
+});
+
+const messages = ({ lines }) => lines.map(([message]) => message);
+// Start the browser of a new task early and wait until it is ready.
+async function early(t, options) {
+  const state = setup(t, options);
+  state.task.startEarly();
+  await eventually(() => messages(state).includes("browser started"));
+  return state;
+}
+const fails = (state) => aborted(state.lease).then(failed);
+
+test("the first operation uses the browser that has started before it", async (t) => {
+  const state = await early(t, { profile: "shop" });
+  state.at += minute;
+  assert.equal((await state.call("status")).browser, "not_started");
+  assert.deepEqual(state.pool.list().profiles[0], {
+    profile: "shop",
+    name: "Shop",
+    lastUsed: null,
+    busy: false,
+  });
+  const { operation, tabs } = await state.execute(state.first);
+  assert.deepEqual([operation.phase, tabs.length], ["completed", 1]);
+  assert.deepEqual(state.names(), ["start", "run"]);
+  assert.deepEqual(state.lines[0], [
+    "browser started",
+    { kind: "fresh", emptied: false, ms: 0, early: true },
+  ]);
+  const { lastUsed, busy } = state.pool.list().profiles[0];
+  assert.deepEqual([lastUsed, busy], [new Date(state.at).toISOString(), true]);
+  // From here on it is a browser like any other.
+  await state.until(state.at + 3 * minute);
+  const kept = state.names().filter((name) => name !== "hold");
+  assert.deepEqual(kept.slice(2), ["close", "snapshot", "stop", "stop"]);
+  assert(free(state));
+});
+
+test("the first operation waits for a browser that still starts", async (t) => {
+  const starts = Promise.withResolvers();
+  const state = setup(t, { prepare: () => starts.promise });
+  state.task.startEarly();
+  // Even before the browser has been taken.
+  const running = state.execute(state.first);
+  await state.reached("start");
+  assert.equal((await state.call("status", { operation: state.first })).browser, "running");
+  starts.resolve();
+  assert.equal((await running).operation.phase, "completed");
+  assert.deepEqual(state.names(), ["start", "run"]);
+});
+
+test("a browser that nobody uses ends after three minutes without a trace", async (t) => {
+  const one = setup(t, { profile: "shop" });
+  await one.execute(one.first);
+  await one.call("close_session");
+  const two = await early(t, { profile: "shop", pool: one.pool });
+  await two.until(two.at + 3 * minute - 1);
+  assert(!two.names().includes("stop"));
+  await two.until(two.at + 1);
+  assert.deepEqual(two.names(), ["start", "hold", "hold", "stop"]);
+  assert.equal(messages(two).at(-1), "early browser not used");
+  assert(free(two));
+  // The task goes on as if there had been none, with the same copy.
+  assert.equal((await two.execute(two.first)).operation.phase, "completed");
+  const copy = { kind: "restore", snapshot: "private-handle" };
+  assert.deepEqual(started(two), [copy, copy]);
+});
+
+for (const [what, options] of [
+  ["any reason", { prepare: failed }],
+  ["a saved copy that cannot be used yet", { prepare: () => notYet() }],
+  ["a Chrome that ends by itself", {}],
+])
+  test(`an early browser lost for ${what} costs the task nothing`, async (t) => {
+    const state = setup(t, { profile: "shop", ...options });
+    state.task.startEarly();
+    if (!options.prepare) {
+      await eventually(() => messages(state).includes("browser started"));
+      state.crash();
+    }
+    await state.reached("stop");
+    const lost = options.prepare ? "early browser not started" : "early browser ended by itself";
+    assert.equal(messages(state).at(-1), lost);
+    state.faults.prepare = null;
+    const { operation, result } = await state.execute(state.first);
+    assert.deepEqual([operation.phase, result.loginsLost], ["completed", undefined]);
+    assert.equal(started(state).length, 2);
+  });
+
+test("a refused early browser changes nothing", async (t) => {
+  const one = setup(t);
+  const runs = occupy(one);
+  one.task.startEarly();
+  await Promise.all(one.pending);
+  assert.deepEqual([one.log, one.lines], [[], []]);
+  assert.deepEqual(await one.execute(one.first), { refused: "too_many_browsers" });
+  vacate(one, runs);
+  assert.equal((await one.execute(one.first)).operation.phase, "completed");
+});
+
+test("a copy that is to be given up waits for the first operation", async (t) => {
+  const state = setup(t, { profile: "shop" });
+  const { take } = state.pool;
+  state.pool.take = (...args) => ({ ...take(...args), snapshot: "bad", optional: true });
+  state.task.startEarly();
+  await state.reached("stop");
+  assert.deepEqual(state.names(), ["stop"]);
+  await state.execute(state.first);
+  assert.deepEqual(started(state), [{ kind: "restore", snapshot: "bad", optional: true }]);
+});
+
+test("closing a task ends its unused browser", async (t) => {
+  await t.test("that is ready", async (st) => {
+    const state = await early(st, { profile: "shop" });
+    await state.call("close_session");
+    assert.deepEqual(state.names(), ["start", "stop"]);
+    assert(free(state));
+  });
+  await t.test("that still starts", async (st) => {
+    const state = setup(st, { prepare: () => fails(state) });
+    state.task.startEarly();
+    await state.reached("start");
+    await state.call("close_session");
+    assert(free(state));
+  });
+  await t.test("that has not been taken yet", async (st) => {
+    const state = setup(st);
+    state.task.startEarly();
+    await state.call("close_session");
+    assert(!state.names().includes("start"));
+    assert(free(state));
+  });
+  await t.test("whose end is not certain", async (st) => {
+    const state = await early(st, { stop: failed });
+    await assert.rejects(state.call("close_session"), /synthetic/u);
+    assert(!free(state));
+    state.faults.stop = null;
+    await state.until(state.at + minute);
+    assert(free(state));
+  });
+});
+
+test("an unused browser gives way to an operation of another task", async (t) => {
+  const starts = Promise.withResolvers();
+  const one = setup(t, {
+    profile: "shop",
+    prepare: () => Promise.race([starts.promise, fails(one)]),
+  });
+  one.task.startEarly();
+  await one.reached("start");
+  // Not for one that perhaps nobody uses either.
+  const two = setup(t, { profile: "shop", pool: one.pool });
+  two.task.startEarly();
+  await Promise.all(two.pending);
+  assert.deepEqual([two.log, one.names()], [[], ["start"]]);
+  assert.equal((await two.execute(two.first)).operation.phase, "completed");
+  assert.deepEqual(one.names(), ["start", "stop"]);
+  assert.equal(messages(one).at(-1), "early browser given up");
+  // Now it is in use.
+  assert.deepEqual(await one.execute(one.first), {
+    refused: "profile_in_use",
+    use: "idle",
+    freeAt: new Date(two.at + 3 * minute).toISOString(),
+  });
+
+  const three = await early(t, { pool: one.pool });
+  const runs = occupy(three);
+  const four = setup(t, { pool: one.pool });
+  assert.equal((await four.execute(four.first)).operation.phase, "completed");
+  assert.deepEqual(three.names(), ["start", "stop"]);
+  assert.deepEqual(await three.execute(three.first), { refused: "too_many_browsers" });
+  vacate(three, runs);
+});
+
+test("a browser in use does not give way", async (t) => {
+  const state = await early(t);
+  await state.execute(state.first);
+  await state.task.giveWay();
+  assert.deepEqual(state.names(), ["start", "run"]);
+});
+
+test("no second browser starts while an unused one might still come up", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const starts = Promise.withResolvers();
+  const state = setup(t, { prepare: () => starts.promise });
+  state.task.startEarly();
+  await state.reached("start");
+  const dropped = state.until(state.at + 3 * minute);
+  await eventually(() => messages(state).includes("early browser not used"));
+  await turn();
+  t.mock.timers.tick(minute / 2);
+  await dropped;
+  async function late() {
+    let reply = null;
+    state.execute(state.first).then((given) => (reply = given));
+    return eventually(() => {
+      t.mock.timers.tick(1000);
+      return reply;
+    });
+  }
+  assert.deepEqual(await late(), { refused: "profile_unavailable" });
+  // The start ends while the guest is being stopped.
+  state.faults.stop = async () => {
+    starts.resolve();
+    await turn();
+  };
+  assert.deepEqual(await late(), { refused: "profile_unavailable" });
+  assert.equal((await state.execute(state.first)).operation.phase, "completed");
+  assert.equal(started(state).length, 2);
+  await state.call("close_session");
+  assert(free(state));
+});
+
+for (const profile of [null, "shop"])
+  test(`an operation right after its browser was given up, with the profile ${profile}`, async (t) => {
+    const taking = gate();
+    let starts = 0;
+    const state = setup(t, {
+      profile,
+      stop: turn,
+      take: () => taking.promise,
+      prepare: () => (starts += 1) === 1 && fails(state),
+    });
+    state.task.startEarly();
+    // Both wait until the browser has been taken, and it starts just then.
+    const given = state.task.giveWay();
+    const running = state.execute(state.first);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    taking.resolve();
+    await given;
+    assert.equal((await running).operation.phase, "completed");
+    await state.call("close_session");
+    assert(free(state));
+  });
+
+test("a browser of an earlier instance gives way too", async (t) => {
+  const one = await early(t, { profile: "shop" });
+  one.reopen();
+  const two = setup(t, { profile: "shop", pool: one.pool });
+  assert.equal((await two.execute(two.first)).operation.phase, "completed");
+  assert.deepEqual(one.names(), ["start", "stop"]);
+});
+
+test("a task whose use got lost does not hide another unused browser", async (t) => {
+  const one = await early(t);
+  const { use } = one.pool;
+  one.pool.use = () => assert.fail("synthetic");
+  await one.execute(one.first);
+  one.pool.use = use;
+  const two = await early(t, { pool: one.pool });
+  const runs = occupy(two);
+  const three = setup(t, { pool: one.pool });
+  assert.equal((await three.execute(three.first)).operation.phase, "completed");
+  assert.deepEqual(
+    [one.names(), two.names()],
+    [
+      ["start", "run"],
+      ["start", "stop"],
+    ],
+  );
+  vacate(two, runs);
+});
+
+test("a new instance stops the unused browser of the last one", async (t) => {
+  const state = await early(t);
+  state.reopen();
+  assert.equal(messages(state).at(-1), "browser left by an earlier instance");
+  assert.equal((await state.execute(state.first)).operation.phase, "completed");
+  assert.deepEqual(state.names(), ["start", "stop", "start", "run"]);
 });

@@ -90,7 +90,8 @@ function filesystem({ report = () => "", unmount = () => 0, look = () => 1, moun
 // A synthetic Container whose supervisor reports started at once. running and
 // monitor follow Cloudflare's reference.
 function setup({
-  prepare = async () => {},
+  connect = async () => {},
+  install = async () => {},
   begin = async () => {},
   destroy,
   lender = () => assert.fail("Nothing to move"),
@@ -160,9 +161,13 @@ function setup({
     container,
     image,
     instance: "standard-1",
-    async prepare(given) {
-      calls.push(["prepare", given.container === container]);
-      await prepare(given);
+    async connect(given) {
+      calls.push(["connect", given.container === container]);
+      await connect(given);
+    },
+    async install(given) {
+      calls.push(["install", given.container === container]);
+      await install(given);
     },
     record: files.record,
     lender,
@@ -191,12 +196,32 @@ async function settled(promise) {
   return Promise.race([promise.then(() => true), turn(undefined).then(() => false)]);
 }
 
-test("a new container starts closed and is prepared before Chrome", async () => {
+test("a new container starts closed and gets its network first", async () => {
   const { calls, guest, names, start } = setup();
   await start();
-  assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
+  assert.deepEqual(names(), ["start", "connect", "install", "supervisor"]);
   assert.deepEqual(calls[0][1], { image, ...fixed });
   assert.equal(await guest.snapshot(), copy);
+});
+
+test("Chrome waits for Pateat and the files, and the screen for neither", async () => {
+  const installed = Promise.withResolvers();
+  const listed = Promise.withResolvers();
+  const { files, start } = setup({
+    install: () => installed.promise,
+    report: () => listed.promise,
+  });
+  const starting = start();
+  await turn();
+  await turn();
+  assert.deepEqual(files.steps, ["mount in", "mount out", "report"]);
+  installed.resolve();
+  await turn();
+  await turn();
+  assert.deepEqual(files.screens, ["open"]);
+  listed.resolve("");
+  await starting;
+  assert.deepEqual(files.screens, ["open", "chrome"]);
 });
 
 test("the files are mounted before Chrome and reported on request", async () => {
@@ -411,9 +436,10 @@ test("only a busy mount is detached", async () => {
 
 test("Chrome does not start without the mount", async () => {
   let begun = 0;
-  const { names, start } = setup({ report: () => null, begin: async () => (begun += 1) });
-  await assert.rejects(start(), /Unavailable files/u);
-  assert.deepEqual([names(), begun], [["start", "prepare"], 0]);
+  const { files, start } = setup({ report: () => null, begin: async () => (begun += 1) });
+  await assert.rejects(start(), ({ cause }) => /Unavailable files/u.test(cause.message));
+  assert.equal(begun, 0);
+  assert(!files.screens.includes("chrome"));
 });
 
 test("Chrome is not closed for a copy that would contain the mount", async () => {
@@ -496,7 +522,7 @@ test("a copy that was given up is not needed", async () => {
   // Two tries. Nothing else tells why the logins are gone.
   assert.deepEqual(lines, ["profile not moved", "profile not moved"]);
   assert.deepEqual(asked, tries);
-  assert.deepEqual(names(), ["start", "prepare", "supervisor"]);
+  assert.deepEqual(names(), ["start", "connect", "install", "supervisor"]);
   assert.deepEqual(begun, [true]);
 });
 
@@ -531,41 +557,45 @@ for (const [what, end] of Object.entries(endings)) {
     await script;
   });
 
-  test(`${what} during the preparation ends the start`, { timeout: 5000 }, async () => {
-    let given;
-    const prepare = ({ signal }) => {
-      given = signal;
-      return new Promise(() => {});
-    };
-    const fixture = setup({ prepare });
-    const starting = fixture.start();
-    await turn();
-    end(fixture);
-    await assert.rejects(starting, lost);
-    assert(given.aborted && !fixture.names().includes("supervisor"));
-  });
+  for (const step of ["connect", "install"])
+    test(`${what} during ${step} ends the start`, { timeout: 5000 }, async () => {
+      let given;
+      const hang = ({ signal }) => {
+        given = signal;
+        return new Promise(() => {});
+      };
+      const fixture = setup({ [step]: hang });
+      const starting = fixture.start();
+      await turn();
+      end(fixture);
+      await assert.rejects(
+        starting,
+        step === "connect" ? lost : { message: "Unavailable browser" },
+      );
+      assert(given.aborted && !fixture.files.screens.includes("chrome"));
+    });
 }
 
-test("a failed preparation never starts Chrome", async () => {
-  const { names, start } = setup({
-    prepare: async () => {
-      throw new Error("synthetic");
-    },
+for (const step of ["connect", "install"])
+  test(`a failed ${step} never starts Chrome`, async () => {
+    const { files, start } = setup({ [step]: () => Promise.reject(new Error("synthetic")) });
+    await assert.rejects(start(), ({ message, cause }) =>
+      [message, cause?.message].includes("synthetic"),
+    );
+    assert(!files.screens.includes("chrome"));
   });
-  await assert.rejects(start(), { message: "synthetic" });
-  assert.deepEqual(names(), ["start", "prepare"]);
-});
 
 const crashed = { kind: "restore", snapshot: copy };
 for (const [when, faults] of Object.entries({
-  "during the preparation": { prepare: () => new Promise(() => {}) },
+  "before the network": { connect: () => new Promise(() => {}) },
+  "during the preparation": { install: () => new Promise(() => {}) },
   "right before Chrome": {},
 }))
   test(`a crash ${when} keeps the saved copy for the next try`, async () => {
     const begun = [];
     const fixture = setup({ ...faults, begin: async () => begun.push("begin") });
     const starting = fixture.start(crashed);
-    if (faults.prepare) await turn();
+    if (faults.connect || faults.install) await turn();
     // oxlint-disable-next-line no-await-in-loop -- One step after another.
     else while (!fixture.names().includes("supervisor")) await Promise.resolve();
     fixture.crash(new Error("synthetic"));

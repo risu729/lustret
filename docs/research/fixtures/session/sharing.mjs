@@ -79,7 +79,13 @@ let files = [];
 const record = async (reported) => {
   files = reported;
 };
-const guest = containerGuest({ container, image, prepare: async () => {}, record });
+const guest = containerGuest({
+  container,
+  image,
+  connect: async () => {},
+  install: async () => {},
+  record,
+});
 let lease;
 async function start(snapshot) {
   lease = new AbortController();

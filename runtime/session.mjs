@@ -64,8 +64,8 @@ async function limited(call, limit = callLimit) {
 
 // The Durable Object of one task. It owns an admitted operation until it ends,
 // even if the caller has left. A named profile outlives its tasks. The owner's
-// browsers object lends it to one of them from the first script until the next
-// save.
+// browsers object lends it to one of them from the start of its browser until the
+// next save.
 //
 // guest.start calls begin right before Chrome starts, with whether the saved copy
 // could not be used. It resolves to a browser
@@ -78,8 +78,9 @@ async function limited(call, limit = callLimit) {
 // that as cleared. It cannot be stopped. Every one of them lists the open tabs.
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
 // running. browser.report looks for files that were completed after a script.
-// browsers.usage asks another task how it uses its profile, and browsers.tell
-// gets what the owner can see of this one.
+// browsers.usage asks another task how it uses its profile, browsers.giveWay asks
+// it to stop a browser that it has not used yet, and browsers.tell gets what the
+// owner can see of this one.
 // browser.screen is what the owner sees. guest.start gets changed, which it calls
 // when the screen comes or goes. browser.open and browser.quiet serve the owner's
 // takeover.
@@ -126,8 +127,13 @@ export function session({
     log("browser left by an earlier instance", { error: true });
   // The browser of this instance. A new instance cannot take over an old one.
   let run = null;
+  // One that has been started for the first operation, before that is known. It
+  // becomes run then. Until then nothing has happened in it, so it ends without a
+  // trace, and the owner does not see the task.
+  let early = null;
   // A start that has not settled can still bring a container up.
   let starting = false;
+  let lastStart = null;
   // The result of the last script, for a caller that no longer got the reply. It
   // is stored nowhere, and the next operation replaces it.
   let kept = null;
@@ -227,7 +233,7 @@ export function session({
   }
   async function release() {
     const [row] = sql.exec("SELECT held, used, copy FROM session").toArray();
-    if (run || !row) return;
+    if (run || early || !row) return;
     if (row.held === null) return rest();
     setAlarm(clock() + minute);
     const late = starting;
@@ -306,7 +312,124 @@ export function session({
   // something else than a script acts in the empty browser.
   const use = () => sql.exec("UPDATE session SET used = 1");
 
-  async function perform(owned, scope, { launch, copy, profile }, send, idleLimit) {
+  // Take one of the owner's browsers, with the newest copy of a named profile. Call
+  // this in exclusive, and only without a browser. ahead is for one that nothing
+  // uses yet. Such a browser of another task gives way to every other call.
+  async function hold({ profile, task }, ahead = false) {
+    // Before the call, so that a crash after this line gives it back.
+    setAlarm(clock() + minute);
+    const held = crypto.randomUUID();
+    sql.exec("UPDATE session SET held = ?", held);
+    const ask = () => limited(() => browsers.take(held, profile, task, ahead));
+    let taken = await ask();
+    // Another task may use its browser by now.
+    for (const other of ahead ? [] : (taken.unused ?? [])) {
+      // oxlint-disable-next-line no-await-in-loop -- Stop no more than needed.
+      await limited(() => browsers.giveWay(other)).catch(ignore);
+      // oxlint-disable-next-line no-await-in-loop
+      taken = await ask();
+      if (!taken.refused) break;
+    }
+    if (taken.refused) sql.exec("UPDATE session SET held = NULL");
+    return taken;
+  }
+  // unnamed is the launch of a task without a named profile.
+  function newRun({ profile }, { lost = false, ...copy }, unnamed = { kind: "fresh" }) {
+    untold = lost;
+    const saved = copy.snapshot === null ? { kind: "fresh" } : { kind: "restore", ...copy };
+    const launch = profile === null ? unnamed : saved;
+    return {
+      lease: new AbortController(),
+      tabs: new Map(),
+      savingAt: null,
+      closing: null,
+      // Whether this browser has had the page in which the agent asked.
+      hadPage: false,
+      // How the last takeover ended, until something else acts.
+      handed: null,
+      launch,
+      startLimit: launch.kind === "restore" ? restoreLimit : startLimit,
+    };
+  }
+
+  // Start the browser of a run, which may still be early when it is ready.
+  async function boot(owned) {
+    const { launch } = owned;
+    const { signal: lease } = owned.lease;
+    function begin(emptied = false) {
+      lease.throwIfAborted();
+      owned.emptied = emptied;
+      if (emptied) untold = true;
+      // A copy that was given up does not get another try if Chrome fails with it.
+      if (!emptied && launch.optional) use();
+      return storage.sync();
+    }
+    function changed() {
+      if (owned.browser?.screen.failed()) owned.operation?.owner?.fail();
+      announce();
+    }
+    starting = true;
+    const startedAt = clock();
+    try {
+      owned.browser = await guest.start({ launch, lease, waitUntil, begin, changed });
+    } finally {
+      starting = false;
+    }
+    const { emptied } = owned;
+    const ms = clock() - startedAt;
+    log("browser started", { kind: launch.kind, emptied, ms, ...(owned.early && { early: true }) });
+    announce();
+    function lost() {
+      if (early === owned) return drop("early browser ended by itself", { error: true });
+      if (run !== owned || owned.savingAt !== null) return null;
+      log("browser ended by itself", { error: true });
+      return abandon(owned);
+    }
+    waitUntil(owned.browser.ended.then(lost));
+  }
+
+  // The first operation usually comes seconds after the task was opened. Whatever
+  // goes wrong here, that operation then starts its browser itself.
+  async function prepareEarly() {
+    const scope = current();
+    const taken = await hold(scope, true);
+    if (taken.refused) return;
+    // The task can have ended during that wait.
+    coordinator.status(scope);
+    // This copy has failed several times. Its next try gives it up, which is not for
+    // a browser that perhaps nobody uses.
+    if (taken.optional) {
+      await stopGuest();
+      return;
+    }
+    early = { ...newRun(scope, taken), early: true, idleAt: clock() + idleMinutes * minute };
+    const owned = early;
+    launchRun(owned);
+    const failed = (error) => early === owned && drop("early browser not started", { error });
+    waitUntil(owned.start.catch(failed));
+  }
+  function launchRun(owned) {
+    lastStart = boot(owned);
+    owned.start = lastStart;
+    return lastStart;
+  }
+  // Give the last browser back. A stop is final only once nothing can start the
+  // guest any more.
+  async function vacate() {
+    await limited(() => lastStart).catch(ignore);
+    await stopGuest();
+  }
+  // Stop the early browser. An operation that comes now waits for that.
+  function drop(message, more = {}) {
+    const unused = early;
+    early = null;
+    log(message, more);
+    unused.lease.abort();
+    setAlarm(clock() + minute);
+    return exclusive(vacate).catch(ignore);
+  }
+
+  async function perform(owned, scope, { launch, profile }, send, idleLimit) {
     const { id, script, owner, stopping } = owned.operation;
     const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
@@ -321,42 +444,7 @@ export function session({
       schedule();
       return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
     }
-    function begin(emptied = false) {
-      lease.throwIfAborted();
-      owned.emptied = emptied;
-      if (emptied) untold = true;
-      // A copy that was given up does not get another try if Chrome fails with it.
-      if (!emptied && copy?.optional) use();
-      return storage.sync();
-    }
-    function changed() {
-      if (owned.browser?.screen.failed()) owned.operation?.owner?.fail();
-      announce();
-    }
-    if (launch) {
-      starting = true;
-      const startedAt = clock();
-      try {
-        owned.browser = await guest.start({
-          launch: copy ?? launch,
-          lease,
-          waitUntil,
-          begin,
-          changed,
-        });
-      } finally {
-        starting = false;
-      }
-      const { emptied } = owned;
-      log("browser started", { kind: (copy ?? launch).kind, emptied, ms: clock() - startedAt });
-      announce();
-      function lost() {
-        if (run !== owned || owned.savingAt !== null) return null;
-        log("browser ended by itself", { error: true });
-        return abandon(owned);
-      }
-      waitUntil(owned.browser.ended.then(lost));
-    }
+    if (launch) await (owned.start ?? launchRun(owned));
     // Nothing was sent, so this cancels the operation. A restored profile is
     // not ready before its first operation, so there it also ends the task.
     if (stopping.signal.aborted)
@@ -440,6 +528,12 @@ export function session({
     }
   }
 
+  // Only for the lists, so nothing waits for it.
+  function reportUse() {
+    const [{ held }] = sql.exec("SELECT held FROM session").toArray();
+    waitUntil(limited(() => browsers.use(held)).catch(ignore));
+  }
+
   // input is everything that decides what the operation does to a site. accounts
   // are the vault items to use from now on, if the agent names them. send
   // gets the browser, a signal to stop and the number of the chosen tab. limit is
@@ -466,19 +560,15 @@ export function session({
       let taken = null;
       const wanted = coordinator.status(scope).next === operation;
       if (wanted) admitIf(tab === undefined || run?.tabs.has(tab), "no_tab");
-      if (wanted && !run) {
-        await stopGuest().catch(() => {
+      if (wanted && !run && !early) {
+        await vacate().catch(() => {
           throw new Refusal("profile_unavailable");
         });
-        // Before the call, so that a crash after this line gives it back.
-        setAlarm(clock() + minute);
-        const held = crypto.randomUUID();
-        sql.exec("UPDATE session SET held = ?", held);
-        taken = await limited(() => browsers.take(held, scope.profile, scope.task));
-        if (taken.refused) {
-          sql.exec("UPDATE session SET held = NULL");
-          throw new Refusal(taken.refused, taken);
-        }
+        // The next one would overwrite this, and then nobody could give it back.
+        const [{ held }] = sql.exec("SELECT held FROM session").toArray();
+        admitIf(held === null, "profile_unavailable");
+        taken = await hold(scope);
+        if (taken.refused) throw new Refusal(taken.refused, taken);
       }
       let admitted;
       try {
@@ -506,24 +596,10 @@ export function session({
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
-        run = {
-          lease: new AbortController(),
-          tabs: new Map(),
-          savingAt: null,
-          closing: null,
-          // Whether this browser has had the page in which the agent asked.
-          hadPage: false,
-          // How the last takeover ended, until something else acts.
-          handed: null,
-        };
+        run = early ?? newRun(scope, taken, admitted.launch);
+        if (early) reportUse();
+        early = null;
         sql.exec("UPDATE session SET clean = NULL");
-        // The newest copy of a named profile, which another task may have saved.
-        const { lost = false, ...copy } = taken;
-        untold = lost;
-        if (scope.profile !== null)
-          admitted.copy = copy.snapshot === null ? { kind: "fresh" } : { kind: "restore", ...copy };
-        const { kind } = admitted.copy ?? admitted.launch;
-        run.startLimit = kind === "restore" ? restoreLimit : startLimit;
       }
       run.since = clock();
       run.operation = {
@@ -705,6 +781,8 @@ export function session({
       announce();
       closed?.lease.abort();
       sql.exec("UPDATE session SET clean = NULL");
+      if (early) await drop("early browser not used");
+      // This fails if the browser might still run.
       await exclusive(stopGuest);
       return { closed: true };
     },
@@ -966,9 +1044,26 @@ export function session({
     // giving it back. An idle one begins its save at freeAt unless it is used
     // again. This changes nothing and waits for nothing.
     usage() {
+      if (early) return { use: "idle", freeAt: new Date(early.idleAt).toISOString() };
       if (!run || run.closing || run.savingAt !== null) return { use: "ending", freeAt: null };
       if (run.operation || named.signsIn()) return { use: "running", freeAt: null };
       return { use: "idle", freeAt: new Date(run.idleAt).toISOString() };
+    },
+    // Start the browser of a new task before its first operation. The reply to the
+    // agent does not wait for it.
+    startEarly() {
+      waitUntil(
+        exclusive(prepareEarly).catch((error) => {
+          if (!(error instanceof Refusal)) log("early browser not started", { error });
+        }),
+      );
+    },
+    // Another task needs the browser or the profile, and here nothing uses them yet.
+    async giveWay() {
+      await exclusive(ignore);
+      if (early) await drop("early browser given up");
+      // One that an earlier instance has left.
+      else if (!run) await exclusive(vacate).catch(ignore);
     },
     open(scope) {
       const { owner, task, authorization, profile } = scope;
@@ -1007,6 +1102,14 @@ export function session({
         }
         // The list still has what an instance before this one told.
         announce();
+        if (early) {
+          const now = clock();
+          if (now >= early.idleAt) return drop("early browser not used");
+          setAlarm(Math.min(now + minute, early.idleAt));
+          early.browser?.hold();
+          waitUntil(early.start.catch(ignore));
+          return null;
+        }
         return exclusive(async () => {
           await stopGuest();
           await cleanUp();

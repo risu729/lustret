@@ -393,3 +393,30 @@ test("the statistics split the time at midnight of the owner", (t) => {
     scriptTime: 6000,
   });
 });
+
+test("a refusal names the tasks whose browser nobody uses yet", (t) => {
+  const state = setup(t, "work");
+  const { browsers } = state;
+  const profile = () => state.browsers.list().profiles[0];
+  state.at = 200;
+  assert.deepEqual(browsers.take("1", "work", "one", true), { snapshot: null });
+  assert.deepEqual([profile().lastUsed, profile().busy], [null, false]);
+  const refused = { refused: "profile_in_use", holder: "one" };
+  assert.deepEqual(browsers.take("2", "work", "two"), { ...refused, unused: ["one"] });
+  browsers.take("2", null, "two");
+  browsers.take("3", null, "three", true);
+  for (const run of ["4", "5"]) browsers.take(run, null);
+  const full = { refused: "too_many_browsers" };
+  assert.deepEqual(state.reopen().take("6", null), { ...full, unused: ["one", "three"] });
+  state.browsers.use("1");
+  assert.deepEqual([profile().lastUsed, profile().busy], [new Date(200).toISOString(), true]);
+  assert.deepEqual(state.browsers.take("6", "work"), refused);
+  assert.deepEqual(state.browsers.take("6", null), { ...full, unused: ["three"] });
+  state.browsers.use("3");
+  assert.deepEqual(state.browsers.take("6", null), full);
+  // One that comes late changes nothing.
+  state.browsers.release("1", unused);
+  state.at = 300;
+  state.browsers.use("1");
+  assert.equal(profile().lastUsed, new Date(200).toISOString());
+});

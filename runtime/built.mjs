@@ -279,12 +279,25 @@ async function connected(t, { pateat = null } = {}) {
 
 const limit = { timeout: 90_000 };
 
-test("a task opens without a Container", limit, async (t) => {
+test("a task that is closed unused leaves nothing of its browser", limit, async (t) => {
   const { use, guests } = await connected(t);
   assert.deepEqual((await use("list_profiles", {})).profiles, []);
-  const { task } = await use("open_session", {});
+  const { task, profile } = await use("open_session", { newProfile: "Shop" });
   assert.equal((await use("status", { task })).browser, "not_started");
-  assert.deepEqual(guests(), []);
+  while (!guests().length)
+    // oxlint-disable-next-line no-await-in-loop -- The limit of the test ends this.
+    await sleep(100);
+  assert.equal((await use("close_session", { task })).closed, true);
+  const next = await use("open_session", { profile });
+  const script = "return page.url();";
+  const { result } = await use("execute", { task: next.task, operation: next.next, script });
+  assert.equal(result.loginsLost, undefined);
+  await use("close_session", { task: next.task });
+  // The second one started before its script too, and not again for that.
+  assert.deepEqual(
+    guests().map(([, image]) => image.split(":")[0]),
+    ["lustret@sha256", "lustret@sha256"],
+  );
 });
 
 test("Chrome in the image serves one profile to two tasks", limit, async (t) => {
