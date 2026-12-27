@@ -74,7 +74,7 @@ description = "Test the release script without credentials."
 run = "node --test .github/scripts/*.test.mjs"
 
 [tasks.build]
-description = "Build both Workers and the browser image for a release."
+description = "Build both Workers for a release, and the browser image unless BROWSER_IMAGE names one."
 run = """
 rm -rf runtime/release mcp/release
 node managed/fetch.mjs runtime/release

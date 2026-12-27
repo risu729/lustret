@@ -27,9 +27,9 @@ A release [keeps the browser image](../.github/scripts/kept-image.sh) of the
 last one unless `guest/` has changed or Debian has updates for its packages. A
 new image has to reach each location before a browser starts quickly there, and
 every saved profile has to [move into it](research/profile-updates.md). If the
-script cannot tell, the release builds a new image and the log says why. Each
-new one stays in the account's registry. Delete old images by hand before they
-fill the
+script cannot tell, the release builds a new image and the log says why. A run
+by hand builds one if "Build a new browser image" is ticked. Each new one stays
+in the account's registry. Delete old images by hand before they fill the
 [storage limit](https://developers.cloudflare.com/containers/platform/limits/),
 but not until 30 days after a later release replaced them: a saved profile still
 [needs its image](research/profile-updates.md).

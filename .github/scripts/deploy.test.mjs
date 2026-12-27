@@ -107,7 +107,8 @@ const task = (browser) => [{ class_name: "Other" }, { class_name: "Task", images
 test("the image to keep is the browser of the private Worker that runs", async () => {
   const image = `registry.cloudflare.com/${"d".repeat(32)}/lustret-guest-browser@sha256:${"e".repeat(64)}`;
   const kept = (containers) => currentImage(env, cloudflare({ runtime: commit }, containers));
-  assert.equal(await kept(task(image)), image);
+  assert.equal(await kept(task(image)), `${commit} ${image}`);
+  assert.equal(await currentImage(env, cloudflare({ runtime: "by hand" }, task(image))), null);
   // Anything else has no fixed content, or is not from this registry.
   for (const containers of [
     undefined,
