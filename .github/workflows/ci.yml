@@ -4,7 +4,11 @@ name: CI
   push:
     branches:
       - main
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Build a new browser image
+        type: boolean
 permissions: {}
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
@@ -89,8 +93,8 @@ jobs:
       - name: Install locked dependencies
         shell: bash
         run: mise deps
-      # Each release stores another image and ends the open tasks. Compare with
-      # the last complete release, because the one before may have failed.
+      # Each release ends the open tasks. Compare with the last complete one,
+      # because the one before may have failed.
       - name: Look for a change since the last release
         id: change
         env:
@@ -109,9 +113,20 @@ jobs:
             change="$(bash .github/scripts/image-scope.sh "${released}")"
           fi
           echo "${change}" >> "${GITHUB_OUTPUT}"
-      - name: Build the production Workers and the image
+      - name: Look for a browser image to keep
+        id: image
+        if: ${{ steps.change.outputs.required != 'false' && !inputs.image }}
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |-
+          kept="$(bash .github/scripts/kept-image.sh)"
+          echo "kept=${kept}" >> "${GITHUB_OUTPUT}"
+      - name: Build the production Workers and a new image if needed
         if: ${{ steps.change.outputs.required != 'false' }}
         env:
+          BROWSER_IMAGE: ${{ steps.image.outputs.kept }}
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: mise run build

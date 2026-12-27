@@ -30,6 +30,9 @@ starts it. A pinned Debian 13 slim base, OS packages, Chrome including the
 Debian revision, the matched browse release, TigrisFS and the guest programs
 are image inputs. Track OS package upgrades independently of the base digest.
 An update limited to the Worker or managed Pateat does not rebuild the image.
+[A script](../../.github/scripts/kept-image.sh) does this since 2026-12-27.
+Until then every release stored another image: 18 in the 15 hours before, of
+which one had changed an input.
 
 1. Build and test one Linux x64 image in GitHub Actions. The guest programs
    prepare and unmount task storage, start and check the relay, install verified
