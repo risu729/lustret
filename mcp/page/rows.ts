@@ -51,8 +51,7 @@ const order: TaskState[] = [
 
 function detail(task: Task, now: number) {
   const left = (task.until ?? now) - now;
-  if (task.state === "stopped")
-    return left > 0 ? `You can go on for ${lasted(left)}` : "It can no longer go on";
+  if (task.state === "stopped") return `You can go on for ${lasted(left)}`;
   if (task.state === "away") {
     return left > 0 ? `Back to the AI in ${lasted(left)}` : "Back to the AI soon";
   }
@@ -73,7 +72,9 @@ const line = (id: string, profile: Profile | null, task: Task | null) => ({ id, 
 
 // What the list shows. A profile has one row, also while several tasks want it. A
 // task whose profile is not in the list has its own row.
-export function rows({ profiles, tasks }: Pick<Tasks, "profiles" | "tasks">) {
+export function rows({ profiles, tasks: all }: Pick<Tasks, "profiles" | "tasks">) {
+  // Nothing tells the page when one can no longer start.
+  const tasks = all.filter(({ state, until }) => state !== "stopped" || (until ?? 0) > Date.now());
   const known = new Set<string | null>(profiles.map(({ id }) => id));
   const unnamed = tasks
     .filter(({ profile }) => !known.has(profile))

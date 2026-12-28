@@ -209,7 +209,9 @@ copy's handle until the profile returns, the names of files and for every
 operation its IDs, its outcome and an unkeyed SHA-256 of its input. A guessed
 site or short script can be confirmed from that digest. Scripts and results are
 not stored, except for the message of a script that asked for a person and the
-address of its page without the query.
+address of its page without the query. The same goes for the address of the
+[last page](takeover.md#going-on-after-a-stop) of a browser that has stopped,
+until the agent acts again.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.

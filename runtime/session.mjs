@@ -114,7 +114,7 @@ export function session({
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), message TEXT, address TEXT,
     at INTEGER NOT NULL
   )`);
-  // The page that was open when the browser stopped, until a script runs again.
+  // The page that was open when the browser stopped, until the agent acts again.
   sql.exec(`CREATE TABLE IF NOT EXISTS last_page (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), address TEXT NOT NULL
   )`);
@@ -348,6 +348,8 @@ export function session({
       tabs: new Map(),
       savingAt: null,
       closing: null,
+      // Whether the task ends with this browser.
+      last: false,
       // Whether this browser has had the page that the owner could open again.
       hadPage: false,
       // How the last takeover ended, until something else acts.
@@ -455,8 +457,8 @@ export function session({
     if (stopping.signal.aborted)
       return finish(coordinator.interrupted(scope, id, profile.revision), null);
     if (!owned.emptied || !script) use();
-    // The agent goes on somewhere else.
-    if (script) sql.exec("DELETE FROM last_page");
+    // The agent goes on somewhere else, or deletes what that site has kept.
+    if (!owner) sql.exec("DELETE FROM last_page");
     const { revision } = coordinator.dispatch(scope, id, profile.revision).profile;
     const gone = Promise.withResolvers();
     const leave = () => gone.reject(new Error("Lost browser"));
@@ -644,7 +646,7 @@ export function session({
   async function stopIdle(owned, scope) {
     // No operation can start any more when this is called.
     async function close() {
-      if (!owned.closing) await keepPage(owned);
+      if (!owned.last) await keepPage(owned);
       await owned.browser.close();
     }
     try {
@@ -692,6 +694,7 @@ export function session({
   // Closing must not lose the logins of a named profile. The alarm still limits
   // each step.
   async function closeNamed(owned) {
+    owned.last = true;
     const { operation } = owned;
     if (operation) {
       requestStop(operation);

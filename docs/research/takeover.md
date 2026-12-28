@@ -215,9 +215,11 @@ ends, 24 hours after its last operation, and "Take over" starts its browser.
 When a browser stops, the task also keeps the address of the site that a script
 used last, as in step 1 without the query and the fragment. The page names its
 host, and the owner can open it again after the start. The next script of the
-agent deletes that address. The page that the agent named in a request comes
-first. Browse does not tell which tab is in front, so after a takeover it can be
-another one than the owner saw last. The list still names no site.
+agent or deletion of site data removes that address, and otherwise it goes with
+the task's records, two days after the stop. The page that the agent named in a
+request comes first. Browse does not tell which tab is in front and may not list
+one that the owner opened, so after a takeover it can be another page than the
+owner saw last. The list still names no site.
 
 ### Watching the browser
 

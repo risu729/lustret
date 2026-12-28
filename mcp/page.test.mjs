@@ -671,15 +671,16 @@ test("the list keeps a browser that has stopped while it can start again", () =>
   const stopped = [
     { task: "7", profile: null, until: Date.parse("2099-12-21T12:00:00Z") },
     { task: "8", profile: "shop", until: now + 90 * minute },
+    { task: "9", profile: null, until: now - 1 },
   ];
   page.lists()[0].say({ browsers: 5, profiles, tasks: [{ ...own, profile: null }], stopped });
-  const [script, shop, unnamed] = rows(page.live.get().all);
+  const [script, shop, unnamed, ...more] = rows(page.live.get().all);
   assert.equal(script.state, "Script running");
   assert.deepEqual(
     [shop.state, shop.detail(now), shop.action, shop.stops, shop.kept, shop.id],
     ["Stopped", "You can go on for 1 h", "Open", null, true, "shop"],
   );
-  assert.equal(shop.detail(now + day), "It can no longer go on");
+  assert.deepEqual(more, []);
   // Its logins end with it.
   assert.deepEqual([unnamed.id, unnamed.kept, unnamed.login], ["7", false, "Dec 21"]);
   assert.equal(page.window.document.title, "Lustret");

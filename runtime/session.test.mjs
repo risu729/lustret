@@ -2291,6 +2291,30 @@ test("the owner finds a browser that stopped by itself and its last page", async
   assert.deepEqual(list(), [[], []]);
 });
 
+test("no last page stays after the site data is cleared or the task is closed", async (t) => {
+  let last = "https://shop.example/cart";
+  let asked = 0;
+  const lastPage = () => {
+    asked += 1;
+    return last;
+  };
+  const wiped = { cleared: true, tabs: [] };
+  const state = setup(t, { profile: "shop", lastPage, clear: () => wiped });
+  const { next } = await state.execute(state.first);
+  await state.until(state.at + 4 * minute);
+  const screen = visit(state);
+  assert.equal(screen.now().lost, last);
+  last = null;
+  const site = { site: "shop.example", confirm: "shop.example" };
+  const cleared = await state.call("clear_site_data", { operation: next, ...site });
+  await state.until(state.at + 4 * minute);
+  assert.deepEqual([screen.now().browser, "lost" in screen.now()], ["stopped", false]);
+  await state.execute(cleared.next);
+  assert.equal(asked, 2);
+  await state.call("close_session");
+  assert.equal(asked, 2);
+});
+
 test("a browser that does not tell its last page is saved all the same", async (t) => {
   const state = setup(t, { lastPage: failed });
   await state.execute(state.first);
