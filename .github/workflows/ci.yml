@@ -123,10 +123,21 @@ jobs:
         run: |-
           kept="$(bash .github/scripts/kept-image.sh)"
           echo "kept=${kept}" >> "${GITHUB_OUTPUT}"
+      # cf prints each binding. GitHub only hides the setting as a whole.
+      - name: Hide the names and IDs of the networks
+        if: ${{ steps.change.outputs.required != 'false' }}
+        env:
+          NETWORKS: ${{ secrets.NETWORKS }}
+        shell: bash
+        run: |-
+          for part in ${NETWORKS//=/ }; do
+            echo "::add-mask::${part}"
+          done
       - name: Build the production Workers and a new image if needed
         if: ${{ steps.change.outputs.required != 'false' }}
         env:
           BROWSER_IMAGE: ${{ steps.image.outputs.kept }}
+          NETWORKS: ${{ secrets.NETWORKS }}
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: mise run build
@@ -138,6 +149,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           FILES_HOST: ${{ secrets.FILES_HOST }}
           BLOCKED_HOSTS: ${{ secrets.BLOCKED_HOSTS }}
+          # Temporary, see runtime/gateway-probe.mjs.
+          PROBE_TARGETS: ${{ secrets.PROBE_TARGETS }}
         shell: bash
         run: mise exec -- node .github/scripts/deploy.mjs runtime
       - name: Deploy the public Worker

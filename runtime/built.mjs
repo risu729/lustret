@@ -24,6 +24,7 @@ const settings = {
   OWNER_SUBJECT: "test-user",
   FILES_HOST: "files.example.test",
   BLOCKED_HOSTS: "own.example.com",
+  PROBE_TARGETS: "default=192.0.2.1:22",
   ...ids,
 };
 
