@@ -78,6 +78,12 @@ export const inputs = {
         "The name of a new profile that keeps the logins of this task for later ones. It only says what the profile is for, such as GitHub for work. The reply has its ID.",
       ),
     ),
+    network: v.optional(
+      about(
+        networkName,
+        "The network through which this task reaches websites, a name from networks in list_profiles. Choose another one only if the user asks for it or a site refuses the present one. A saved profile keeps the choice for later tasks. Omit it to use the one that the profile has, or else default. Some sites always use a network of their own.",
+      ),
+    ),
   }),
   list_profiles: v.strictObject({}),
   execute: v.strictObject({
@@ -224,17 +230,16 @@ export const outputs = {
   open_session: v.strictObject({
     task: uuid,
     next: uuid,
-    // The private Worker is released first. It will soon name the networks.
-    network: v.optional(networkName),
+    network: networkName,
     profile: v.optional(uuid),
   }),
   list_profiles: v.strictObject({
-    networks: v.optional(list(networkName)),
+    networks: list(networkName),
     profiles: list(
       v.strictObject({
         profile: uuid,
         name: profileName,
-        network: v.optional(networkName),
+        network: networkName,
         // Null before its first use.
         lastUsed: v.nullable(time),
         busy: v.boolean(),
@@ -291,6 +296,8 @@ export const refusals = {
     "There is no profile with this ID. A profile is deleted after 29 days without use, or after three days if it never had a browser. list_profiles has the IDs. To make a new profile, open a session with its name in newProfile.",
   two_profiles:
     "Pass the ID of a profile in profile, or the name of a new one in newProfile, but not both.",
+  unknown_network:
+    "There is no network with this name, or the one that the profile has is gone. Pass a name from networks in list_profiles as network.",
   profile_unavailable: "This profile cannot be used until its last browser is confirmed stopped.",
   logins_unavailable:
     "The saved logins of this profile could not be loaded this time, which can happen right after an update of Lustret. Nothing ran and nothing is lost. After a minute repeat the execute or clear_site_data call with the same operation ID, not status or cancel. Until then only a session without this profile can go on.",

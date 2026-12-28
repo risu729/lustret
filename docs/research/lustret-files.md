@@ -235,7 +235,7 @@ policy stops it. DNS queries for TURN servers still leave.
 
 | Flow | Initial behavior | Failure boundary |
 | --- | --- | --- |
-| Forwardable HTTP, HTTPS and WebSocket connections | Prefer the configured path, keep end-to-end TLS and recheck the destination at the exit. Include frames and background requests. | Only try an allowed alternate route for a public destination after confirming a routing failure before the operation was sent. Never retry a denial, certificate error, site error or uncertain submission that way. |
+| Forwardable HTTP, HTTPS and WebSocket connections | Prefer the configured path, keep end-to-end TLS and have Gateway check the destination. Include frames and background requests. | Only try an allowed alternate route for a public destination after confirming a routing failure before the operation was sent. Never retry a denial, certificate error, site error or uncertain submission that way. |
 | Other public traffic | Allow direct public connectivity with standard Chrome QUIC, WebRTC and WebTransport settings. Browser QUIC and a tunnel's QUIC are independent. | Test IPv6, UDP, DNS, aliases, proxy exclusions, connection reuse and policy at connection time. Revisit individual transports if measurements show harm. |
 | Control, enrollment, Portal, file channels and internal destinations | Keep these unreachable from website traffic, including direct connections. Use dedicated authenticated internal operations. | Fail closed across all transports. Test redirects, subframes, background execution, debugger targets and unrelated processes. |
 | Proxy or tunnel infrastructure | Keep its required network connections separate from caller-controlled operations. | Check tunnel health and destination-visible routing independently. |
@@ -252,29 +252,25 @@ Chrome uses an HTTP proxy inside its guest for every site. For each connection
 the [proxy](../../guest/supervisor/src/network.rs) opens a WebSocket to a name
 that only the Container's
 [HTTP intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
-knows. The [private Worker](../../runtime/network.mjs) checks the destination
-and connects to one of the site's addresses through the
-[`cf1:network` binding](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/).
-TLS stays between Chrome and the site. For plain HTTP the proxy adds no header.
+knows. The [private Worker](../../runtime/network.mjs) passes the destination as
+Chrome named it to the binding of the
+[network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/)
+that the task uses. TLS stays between Chrome and the site. For plain HTTP the
+proxy adds no header.
 
-- Only ports 80 and 443 of a name on the
-  [public suffix list](https://publicsuffix.org/) are allowed. The Worker
-  refuses IP addresses, endings such as `.local` and `.internal` and the owner's
-  own hosts. Those come from the secret `BLOCKED_HOSTS`, lowercase names
-  separated by spaces. Each entry covers the names below it. If the secret is
-  missing or malformed, no site opens.
-- The Worker checks the name that the guest asks for. It does not read TLS. A
-  script in the guest could ask for another site on the same CDN and then name
-  the owner's host inside TLS. A page cannot. The owner's hosts must therefore
-  keep their own login.
-- A public name can point to a private address, and `cf1:network` also reaches
-  the account's private networks. The Worker therefore
-  [checks the address itself](#refusing-private-destinations) and connects to
-  that address, not to the name.
+- Gateway resolves the name. The account's DNS policies, its network policies
+  and its hostname routes therefore apply. A hostname route wins over the
+  network that the task has chosen.
+- The Worker checks neither names nor addresses nor ports. It refused private
+  addresses, the owner's hosts and other ports until 2026-12-28. The owner
+  dropped that for one [rule in Gateway](#refusing-private-destinations), and
+  wants their own public apps to open. Those must keep their own login.
 - Chrome learns that a tunnel is open only after the binding reports the
-  connection as opened. Whether that means that the site accepted it needs the
-  trial on Cloudflare. The Worker waits 15 seconds. After a refusal or a failure
-  Chrome tries no other route.
+  connection as opened. Gateway does that
+  [before it applies a policy](network.md#blocking-destinations-in-gateway-for-one-virtual-network),
+  so a blocked site looks to Chrome like one that closes the connection. Only
+  Gateway's log tells the two apart. The Worker waits 15 seconds. After a
+  refusal or a failure Chrome tries no other route.
 - Each side sends at most 256 KiB that the other has not passed on yet.
   Otherwise a large upload to a slow site would fill the memory of the Worker. A
   guest that ignores this loses the connection. One Worker isolate accepts 200
@@ -298,88 +294,49 @@ tunnels of HTTPS, without TLS and Chrome.
 
 #### Refusing private destinations
 
-The Worker asks Cloudflare's public DNS service over HTTPS for the addresses of
-a name, drops every address that is not on the Internet and passes a remaining
-one to the binding. The name's owner can change the answer later, but not the
-address that was checked. If a name has only refused addresses, the relay
-answers 403.
+One network policy in Gateway blocks private addresses on every virtual network
+of the account. It matches the address that Gateway connects to, so a public
+name that points to a private address is blocked as well, whatever its owner
+changes in between. Lustret has no second check. The owner accepted that on
+2026-12-28.
 
-- Refused are the private, loopback, link-local, shared (`100.64.0.0/10`),
-  multicast and other special ranges of IPv4 and IPv6, IPv4 addresses inside
-  IPv6, and what
+- The policy has to cover the private, loopback, link-local, shared
+  (`100.64.0.0/10`), multicast and other special ranges of IPv4 and IPv6, also
+  IPv4 addresses inside IPv6, and the addresses that
   [Cloudflare gives](https://developers.cloudflare.com/cloudflare-one/networks/routes/reserved-ips/)
-  to devices and to names with a route into a tunnel (`172.64.128.0/20` and
-  `2606:4700:cf1::/48`). The IPv4 range is Cloudflare's default. If the account
-  ever uses another public range for such names, refuse that one here.
-- A tunnel route for a public address in the account's default network would
-  still be reachable. On 2026-12-24 there was none. Before adding one, refuse
-  its range here too.
-- A hostname route of the account does not apply, because Gateway sees no name
-  when the connection opens. Such a site opens from Cloudflare's network and not
-  through the tunnel.
-- Gateway's DNS policies do not apply either. Its network policies do.
+  to devices. Names with a route into a tunnel get an address of
+  `2606:4700:cf1:4000::/64` or `172.64.128.0/20` first. Those must stay open, or
+  such a name does not open.
+- An exception for the owner's devices must not match Workers.
+- A tunnel route for a public address that leads to a private host stays
+  reachable. Cover its range too before adding one.
+- Gateway opens a connection before it applies the policy. A private host behind
+  a default route therefore still sees a connection that carries no data. A
+  firewall at the tunnel's host can stop that.
 
-Two rules outside the Worker were considered on 2026-12-24:
+To test it, open public names that point to an address of each kind, IPv4 and
+IPv6, such as `10-0-0-1.nip.io` or `fd00--1.nip.io`, and the same addresses
+without a name, once through each network. Names of the same forms that point to
+a public address must open. Otherwise the test proves nothing. Gateway's
+[network log](https://developers.cloudflare.com/cloudflare-one/insights/logs/dashboard-logs/gateway-logs/#network-logs)
+must show each private connection as blocked by this policy. It lists only
+established connections, so use addresses where something listens. Also open a
+name with a hostname route. It must open if it leads to a public site, and be
+blocked if it leads to a private host. Chrome does
+not use the proxy for loopback and link-local addresses without a name. They
+lead to the guest itself, which has no other way to a network.
 
-- A Gateway rule for the whole account that blocks private destinations for
-  every source but the documented ones. The
-  [Traffic Source](https://developers.cloudflare.com/cloudflare-one/traffic-controls/network-policies/#traffic-source)
-  selector is in beta and has no documented value for Workers. An error in it
-  would cut the owner's devices off from their own hosts.
-- A
-  [virtual network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/#select-a-virtual-network)
-  without private routes. The documentation does not say whether it still
-  reaches the owner's devices or public sites. It stays an option as a second
-  barrier.
+##### The earlier check in the Worker
 
-Unit tests cover aliases and names with both a public and a private address.
-The rest needs a test on Cloudflare. Two observations
-together show what happened to a plain HTTP request:
+Until 2026-12-28 the Worker resolved each name with Cloudflare's public DNS
+service, dropped every address that is not on the Internet and connected to a
+remaining one. It allowed only ports 80 and 443 of public names and refused the
+owner's own hosts. The guest then got 403. DNS policies and hostname routes did
+not apply, because Gateway saw no name.
 
-| Chrome's status | Gateway's network log | Meaning |
-| --- | --- | --- |
-| 403 | No connection | The relay refused the address |
-| 502 | No connection | No answer from DNS, or the relay tried in vain |
-| Any | A connection | The address was reached |
-
-The
-[log](https://developers.cloudflare.com/cloudflare-one/insights/logs/dashboard-logs/gateway-logs/#network-logs)
-lists only connections that were established, so it does not show an attempt at
-a silent address. The status does. A private server's own 403 looks like a
-refusal to Chrome, and the log tells them apart.
-
-Send the requests with `fetch(address, { mode: "no-cors" })` from a blank page,
-because Chrome warns before it opens a page over HTTP. `network.start()` and
-`network.stop()` in the `execute` script show the statuses. For HTTPS the relay
-runs the same check, but Chrome reports `ERR_TUNNEL_CONNECTION_FAILED` for the
-first two rows. Use a public wildcard DNS service that returns the address
-written in the name, such as `10-0-0-1.nip.io` or `fd00--1.nip.io`.
-
-1. Compare the ranges that lead into the account today with `publicAddress` in
-   the [relay](../../runtime/network.mjs): tunnel and other private routes,
-   device addresses and the addresses for names with a route. Each must be
-   refused.
-2. Open a name of each form, IPv4 and IPv6, that points to a public address. It
-   must open and appear in the log. Otherwise the next steps prove nothing.
-3. Open names of the same forms that point to an address of each refused range,
-   also over HTTPS. Every plain request must give 403.
-4. Open a name whose answer changes between a public and a private address. Wait
-   more than 30 seconds and longer than the answer may be cached between two
-   requests, because the guest keeps idle connections that long. Repeat until
-   both the public site and 403 were seen. A name that changes back after a few
-   seconds may never show the private address.
-5. Open addresses without a name, and the owner's own hosts. The answer must be
-   403. Chrome does not use the proxy for loopback and link-local addresses.
-   They lead to the guest itself, which has no other way to a network.
-6. Open public sites over IPv4 and IPv6, also sites behind Cloudflare. Workers
-   may not
-   [connect to Cloudflare's addresses](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/)
-   directly, but the binding may.
-7. Read the log for the time of the test. It must list no connection from
-   Lustret to a refused address. Its connections have the on-ramp `workers_vpc`.
-
-The test passed on 2026-12-25 from 05:17 to 05:29 UTC (14:17 to 14:29 JST) with
-release `7aee02c`:
+Its test passed on 2026-12-25 from 05:17 to 05:29 UTC (14:17 to 14:29 JST) with
+release `7aee02c`. The steps are in the
+[text of that time](https://github.com/risu729/lustret/blob/b69f09aeae26bffc6aae8f6f3dd5a47b7aa070ca/docs/research/lustret-files.md#refusing-private-destinations):
 
 | Step | Result |
 | --- | --- |
@@ -398,11 +355,6 @@ The answers of plain HTTP sites had a `Cf-Team` header, which probably comes
 from Gateway's HTTP proxy. The test covers the ranges of that day and no
 sign-in.
 
-An earlier version of this plan first connected a second Worker to a listener on
-the private side, to show that the binding reaches it. The table makes that
-unnecessary, because it also tells a refusal from an address that does not
-answer. That test would have needed the deployment token outside a release.
-
 Keep Gateway's TLS decryption off for this traffic. With it Gateway would read
 what the browser exchanges with a site. Gateway's logs can still hold each
 site's name and address, the URLs of plain HTTP requests and the start of such a
@@ -413,7 +365,7 @@ the path in the site's TLS connection. Enforce destination restrictions at
 the point of connection and test aliases, redirects, re-resolution, private
 ranges, loopback, link-local and metadata services. Account for guest-side
 bypasses and connection coalescing. Avoid a blanket TLS interception policy.
-Disallow caller-supplied tunnel IDs, raw proxy addresses and arbitrary ports.
+Disallow caller-supplied tunnel IDs and raw proxy addresses.
 A profile's lease must remain unique even if the requested exit changes.
 
 For each route compare the DNS answer, actual connected address, exit

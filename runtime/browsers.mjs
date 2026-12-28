@@ -1,3 +1,5 @@
+import { standard } from "./networks.mjs";
+
 // One private instance per owner. It decides which tasks may run a browser and
 // which one of them uses a profile that keeps its logins. A task keeps both until
 // its guest is confirmed stopped, so a lost controller cannot free a browser or a
@@ -56,6 +58,10 @@ export function ownerBrowsers(storage, clock = Date.now) {
   sql.exec(`CREATE TABLE IF NOT EXISTS missed_copies (
     profile TEXT PRIMARY KEY, snapshot TEXT NOT NULL, number INTEGER NOT NULL,
     first INTEGER NOT NULL
+  )`);
+  // The network that a task last chose for the profile. Without one it is the default.
+  sql.exec(`CREATE TABLE IF NOT EXISTS profile_networks (
+    profile TEXT PRIMARY KEY, network TEXT NOT NULL
   )`);
   // The profiles that have lost logins, until an agent has been told.
   sql.exec("CREATE TABLE IF NOT EXISTS lost_profiles (name TEXT PRIMARY KEY)");
@@ -127,13 +133,17 @@ export function ownerBrowsers(storage, clock = Date.now) {
     );
     const gone = "NOT IN (SELECT id FROM kept_profiles)";
     sql.exec(`DELETE FROM missed_copies WHERE profile ${gone}`);
+    sql.exec(`DELETE FROM profile_networks WHERE profile ${gone}`);
     sql.exec(`DELETE FROM lost_profiles WHERE name ${gone}`);
   }
+
+  const keepNetwork = (profile, network) =>
+    sql.exec("INSERT OR REPLACE INTO profile_networks VALUES (?, ?)", profile, network);
 
   return {
     // Add a profile under a new random ID. A call whose reply was lost leaves one
     // that no task ever uses.
-    create(profile, name) {
+    create(profile, name, network = standard) {
       forget();
       sql.exec(
         "INSERT INTO kept_profiles VALUES (?, ?, ?, NULL, NULL, NULL)",
@@ -141,12 +151,19 @@ export function ownerBrowsers(storage, clock = Date.now) {
         name,
         clock(),
       );
+      keepNetwork(profile, network);
     },
-    // Tell whether a task can open with this profile. It then stays for that task.
-    open(profile) {
+    // The network for a task that opens with this profile, or null if there is no
+    // such profile. It then stays for that task. network is a new choice.
+    open(profile, network = null) {
       forget();
       sql.exec("UPDATE kept_profiles SET opened = ? WHERE id = ?", clock(), profile);
-      return find(profile) !== null;
+      if (find(profile) === null) return null;
+      if (network !== null) keepNetwork(profile, network);
+      const [row] = sql
+        .exec("SELECT network FROM profile_networks WHERE profile = ?", profile)
+        .toArray();
+      return row?.network ?? standard;
     },
     // run is a new random ID for each start. profile is null for one that ends with
     // its task. task is told to a later task that wants the same profile. early is
@@ -348,14 +365,16 @@ export function ownerBrowsers(storage, clock = Date.now) {
       return {
         profiles: sql
           .exec(
-            `SELECT id, name, last_used, id IN (SELECT profile FROM runs WHERE early = 0) AS busy
-             FROM kept_profiles ${recent}`,
+            `SELECT id, name, last_used, network,
+               id IN (SELECT profile FROM runs WHERE early = 0) AS busy
+             FROM kept_profiles LEFT JOIN profile_networks ON profile = id ${recent}`,
             listed,
           )
           .toArray()
-          .map(({ id, name, last_used: at, busy }) => ({
+          .map(({ id, name, last_used: at, network, busy }) => ({
             profile: id,
             name,
+            network: network ?? standard,
             lastUsed: at === null ? null : new Date(at).toISOString(),
             busy: busy === 1,
           })),

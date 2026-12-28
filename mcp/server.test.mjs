@@ -77,10 +77,24 @@ const ran = {
   result: { text: "Order 42", truncated: false, screenshots: [image] },
 };
 const examples = {
-  open_session: [{ newProfile: "買い物 for the family" }, { task, next, profile: file }],
+  open_session: [
+    { newProfile: "買い物 for the family", network: "second" },
+    { task, next, network: "second", profile: file },
+  ],
   list_profiles: [
     {},
-    { profiles: [{ profile: file, name: "買い物 for the family", lastUsed: null, busy: false }] },
+    {
+      networks: ["default", "second"],
+      profiles: [
+        {
+          profile: file,
+          name: "買い物 for the family",
+          network: "second",
+          lastUsed: null,
+          busy: false,
+        },
+      ],
+    },
   ],
   execute: [{ task, operation, script: "return await snapshot()", accounts: [file] }, ran],
   status: [{ task }, { ...receipt, browser: "running", tabs: [], files: [] }],
@@ -582,6 +596,7 @@ test("Arguments outside the contract never reach the runtime or come back", asyn
     ["open_session", { newProfile: `${secret}\u200B` }],
     ["open_session", { newProfile: secret.repeat(9) }],
     ["open_session", { owner: secret }],
+    ["open_session", { network: `${secret}=` }],
     ["execute", { ...run, script: "" }],
     ["execute", { ...run, script: secret.repeat(10_000) }],
     ["execute", { ...run, operation: secret }],

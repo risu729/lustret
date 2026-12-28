@@ -1,232 +1,61 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
-import { carry, connectSite, destination, lookup, publicAddress } from "./network.mjs";
+import { carry, connectSite } from "./network.mjs";
 
 const window = 256 << 10;
-const blocked = "own.example.com other.example.org";
-
-test("only public names on the web ports are destinations", () => {
-  for (const [to, address] of [
-    ["shop.example.com:443", "shop.example.com:443"],
-    ["Shop.Example.com.:80", "shop.example.com:80"],
-    ["xn--r8jz45g.xn--q9jyb4c:443", "xn--r8jz45g.xn--q9jyb4c:443"],
-    ["notown.example.com:443", "notown.example.com:443"],
-    ["example.com:443", "example.com:443"],
-    ["user.github.io:443", "user.github.io:443"],
-  ])
-    assert.equal(destination(to, blocked), address);
-  for (const to of [
-    null,
-    "",
-    "shop.example.com",
-    "shop.example.com:22",
-    "shop.example.com:443:443",
-    "shop.example.com:443@own.example.com:443",
-    "own.example.com:443",
-    "OWN.example.com.:443",
-    "a.b.own.example.com:443",
-    "other.example.org:80",
-    "localhost:80",
-    "router:80",
-    "printer.local:80",
-    "db.internal:443",
-    "nas.homelab:80",
-    "localhost.localdomain:80",
-    "db.prod.vpc:443",
-    "co.uk.intra:443",
-    "1.0.0.10.in-addr.arpa:443",
-    "10.0.0.1:443",
-    "192.0.2.1:80",
-    "0x7f.1:80",
-    "2130706433:80",
-    "[::1]:443",
-    "::1:443",
-    "shop..example.com:443",
-    "shop.example.com..:443",
-    "shop.example.com/x:443",
-    `${"a".repeat(64)}.example.com:443`,
-    `${"a.".repeat(127)}com:443`,
-  ])
-    assert.equal(destination(to, blocked), null, to);
-  // Without a list that can be understood nothing opens.
-  for (const list of [
-    "",
-    " \n",
-    "own.example.com,b.example.com",
-    "https://own.example.com",
-    "*.own.example.com",
-    "own.example.com.",
-    "own.example.com:443",
-    "own.example.com Other.example.org",
-  ])
-    assert.throws(() => destination("shop.example.com:443", list), /BLOCKED_HOSTS/u, list);
-});
 
 function fail() {
   throw new Error("synthetic");
 }
-const one = async () => ["1.2.3.4"];
-function ask(to, connect, { headers = { upgrade: "websocket" }, find = one, log } = {}) {
+const shop = "shop.example.com:443";
+function ask(to, connect, { headers = { upgrade: "websocket" }, ...more } = {}) {
   const url = new URL("http://network.lustret.internal/");
-  url.searchParams.set("to", to);
-  const route = { connect };
+  if (to !== null) url.searchParams.set("to", to);
   const request = new Request(url, { headers });
-  return connectSite(request, { route, blocked, find, log, waitUntil: assert.fail });
+  return connectSite(request, { route: { connect }, waitUntil: assert.fail, ...more });
 }
+const refused = () => ({ opened: Promise.reject(new Error("synthetic")), close: async () => {} });
 
-test("the log has the reason why a site was not reached, but not the site", async () => {
+test("the route gets each destination once and as Chrome named it", async () => {
+  for (const to of [shop, "Shop.Example.com.:8443", "192.168.0.10:80", "[2606:4700::1]:443"]) {
+    const asked = [];
+    const connect = (address) => {
+      asked.push(address);
+      return refused();
+    };
+    // oxlint-disable-next-line no-await-in-loop -- One connection after another.
+    assert.deepEqual([(await ask(to, connect)).status, asked], [502, [to]]);
+  }
+});
+
+test("a site that is not reached is closed and logged without its name", async () => {
   const lines = [];
   const log = (...line) => lines.push(line);
-  const shop = "shop.example.com:443";
-  await ask("own.example.com:443", assert.fail, { log });
-  await ask(shop, assert.fail, { log, find: fail });
-  await ask(shop, assert.fail, { log, find: async () => [] });
-  await ask(shop, assert.fail, { log, find: async () => ["10.0.0.1"] });
-  await ask(shop, fail, { log });
-  const reasons = ["refused name", "name lookup", "no address", "private address", "connection"];
-  assert.deepEqual(
-    lines,
-    reasons.map((reason) => ["site not reached", { reason }]),
-  );
-});
-
-test("a refusal and an unreachable site differ", async () => {
-  const unasked = { find: assert.fail };
-  assert.equal((await ask("own.example.com:443", assert.fail, unasked)).status, 403);
-  assert.equal((await ask("shop.example.com:443", assert.fail, { headers: {} })).status, 426);
   let closed = 0;
-  const asked = [];
-  const { status } = await ask("shop.example.com:443", (address) => {
-    asked.push(address);
-    return { opened: Promise.reject(new Error("synthetic")), close: async () => closed++ };
-  });
-  assert.deepEqual([status, asked, closed], [502, ["1.2.3.4:443"], 1]);
-  const thrown = await ask("shop.example.com:443", fail);
-  assert.equal(thrown.status, 502);
-});
-
-test("only addresses on the Internet count as public", () => {
-  for (const [text, address] of [
-    ["1.2.3.4", "1.2.3.4"],
-    ["104.16.124.96", "104.16.124.96"],
-    ["::ffff:1.2.3.4", "1.2.3.4"],
-    ["2606:4700:0:0::6810:7c60", "[2606:4700::6810:7c60]"],
-  ])
-    assert.equal(publicAddress(text), address);
-  for (const text of [
-    "0.0.0.0",
-    "10.1.0.10",
-    "100.64.0.1",
-    "100.96.0.1",
-    "127.0.0.1",
-    "169.254.169.254",
-    "172.16.0.1",
-    "172.31.255.255",
-    "192.168.1.1",
-    "224.0.0.1",
-    "255.255.255.255",
-    "172.64.128.1",
-    "172.64.143.255",
-    "::",
-    "::1",
-    "::ffff:10.1.0.10",
-    "::ffff:a01:a",
-    "::10.1.0.10",
-    "64:ff9b::a01:a",
-    "2002:a01:a::1",
-    "2001:0:a01:a::1",
-    "fe80::1",
-    "fe80::1%eth0",
-    "fec0::1",
-    "fd00::1",
-    "ff02::1",
-    "2606:4700:cf1:1000::1",
-    "2606:4700:cf1:4000::1",
-    "",
-    "shop.example.com",
-    "1.2.3.4:22",
-    "1.2.3.4 10.1.0.10",
-    undefined,
-  ])
-    assert.equal(publicAddress(text), null, text);
-});
-
-test("a connection goes to a checked address, never to the name", async () => {
-  const asked = [];
-  const refuse = (address) => {
-    asked.push(address);
-    return { opened: Promise.reject(new Error("synthetic")), close: async () => {} };
-  };
-  const reach = async (found) => {
-    asked.length = 0;
-    const find = async (host) => {
-      assert.equal(host, "shop.example.com");
-      return found;
-    };
-    return [(await ask("shop.example.com:443", refuse, { find })).status, ...asked];
-  };
-  // A private address gets no attempt, also beside a public one.
-  assert.deepEqual(await reach(["10.1.0.10"]), [403]);
-  assert.deepEqual(await reach(["10.1.0.10", "1.2.3.4"]), [502, "1.2.3.4:443"]);
-  // The next address gets its turn.
-  assert.deepEqual(await reach(["1.2.3.4", "2606:4700::1"]), [
-    502,
-    "1.2.3.4:443",
-    "[2606:4700::1]:443",
+  const connect = () => ({ ...refused(), close: async () => closed++ });
+  assert.equal((await ask(shop, connect, { log })).status, 502);
+  assert.equal(closed, 1);
+  // The binding refuses some destinations at once.
+  assert.equal((await ask(null, fail, { log })).status, 502);
+  assert.equal((await ask(shop, assert.fail, { log, route: undefined })).status, 502);
+  assert.equal((await ask(shop, assert.fail, { log, headers: {} })).status, 426);
+  assert.deepEqual(lines, [
+    ["site not reached", { reason: "connection" }],
+    ["site not reached", { reason: "connection" }],
+    ["site not reached", { reason: "no route", error: true }],
   ]);
-  assert.deepEqual(await reach([]), [502]);
-  // A name with many addresses gets only a few attempts.
-  assert.equal((await reach(Array.from({ length: 50 }, () => "1.2.3.4"))).length, 4);
-  assert.equal((await ask("shop.example.com:443", assert.fail, { find: fail })).status, 502);
 });
 
-const late = () => delay(200, ["1.2.3.4"]);
-const two = async () => ["1.2.3.4", "1.2.3.5"];
-test("a silent address leaves time for the next one", async (t) => {
-  // Every limit runs a hundred times faster.
+test("a silent site is given up", async (t) => {
+  // The limit runs a hundred times faster.
   const timeout = AbortSignal.timeout.bind(AbortSignal);
   t.mock.method(AbortSignal, "timeout", (ms) => timeout(ms / 100));
-  const asked = [];
   let closed = 0;
-  const connect = (address) => {
-    asked.push(address);
-    return { opened: new Promise(() => {}), close: async () => closed++ };
-  };
-  assert.equal((await ask("shop.example.com:443", connect, { find: two })).status, 502);
-  assert.deepEqual([asked, closed], [["1.2.3.4:443", "1.2.3.5:443"], 2]);
-  // Here the lookup takes all the time.
-  assert.equal((await ask("shop.example.com:443", assert.fail, { find: late })).status, 502);
-});
-
-test("without a route not even the name leaves the Worker", async () => {
-  const request = new Request("http://network.lustret.internal/?to=shop.example.com:443", {
-    headers: { upgrade: "websocket" },
-  });
-  const { status } = await connectSite(request, { blocked, find: assert.fail });
-  assert.equal(status, 502);
-});
-
-test("a lookup reads the addresses behind aliases", async (t) => {
-  const asked = [];
-  let answers = {};
-  t.mock.method(globalThis, "fetch", async (url, init) => {
-    asked.push(url);
-    assert.equal(init.headers.accept, "application/dns-json");
-    const answer = answers[new URL(url).searchParams.get("type")];
-    return answer ? Response.json(answer) : new Response(null, { status: 500 });
-  });
-  const { signal } = new AbortController();
-  const alias = { type: 5, data: "cdn.example.net." };
-  answers = { A: { Answer: [alias, { type: 1, data: "1.2.3.4" }] } };
-  assert.deepEqual(await lookup("shop.example.com", signal), ["1.2.3.4"]);
-  assert.deepEqual(asked, ["https://cloudflare-dns.com/dns-query?name=shop.example.com&type=A"]);
-  answers = { A: { Answer: [alias] }, AAAA: { Answer: [{ type: 28, data: "2606:4700::1" }] } };
-  assert.deepEqual(await lookup("shop.example.com", signal), ["2606:4700::1"]);
-  answers = { A: { Status: 3 }, AAAA: { Status: 3 } };
-  assert.deepEqual(await lookup("shop.example.com", signal), []);
-  answers = {};
-  await assert.rejects(lookup("shop.example.com", signal), /answered 500/u);
+  const connect = () => ({ opened: new Promise(() => {}), close: async () => closed++ });
+  // The timer of the limit alone does not keep the test running.
+  const [{ status }] = await Promise.all([ask(shop, connect), delay(300)]);
+  assert.deepEqual([status, closed], [502, 1]);
 });
 
 // Both ends in memory. The site takes a write only when a test lets it.
@@ -374,9 +203,9 @@ test("a site that stops reading is dropped after the guest has left", async (t) 
 test("one isolate holds a limited number of connections", async () => {
   const opening = Promise.withResolvers();
   const connect = () => ({ opened: opening.promise, close: async () => {} });
-  const held = Array.from({ length: 200 }, () => ask("shop.example.com:443", connect));
-  assert.equal((await ask("shop.example.com:443", assert.fail)).status, 503);
+  const held = Array.from({ length: 200 }, () => ask(shop, connect));
+  assert.equal((await ask(shop, assert.fail)).status, 503);
   opening.reject(new Error("synthetic"));
   assert.deepEqual(new Set((await Promise.all(held)).map(({ status }) => status)), new Set([502]));
-  assert.equal((await ask("shop.example.com:443", fail)).status, 502);
+  assert.equal((await ask(shop, fail)).status, 502);
 });

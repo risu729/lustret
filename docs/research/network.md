@@ -78,11 +78,12 @@ exit visible to an origin are four different observations.
 
 ## Blocking destinations in Gateway for one virtual network
 
-If Lustret passed the name of a site to the binding, Gateway would resolve it
-and the account's hostname routes would apply. Gateway would then have to block
-private addresses. The documentation says that Gateway's network policies apply
-to `cf1:network`, but not whether the Virtual Network selector matches Workers
-VPC. It does, as a trial in the running private Worker showed on 2026-12-28 UTC.
+Lustret passes the name of a site to the binding, so that Gateway resolves it
+and the account's hostname routes apply. Gateway then has to block private
+addresses. Before that change the question was whether it can. The documentation
+says that Gateway's network policies apply to `cf1:network`, but not whether the
+Virtual Network selector matches Workers VPC. It does, as a trial in the running
+private Worker showed on 2026-12-28 UTC.
 
 The Worker had a second binding, `cf1:vnet:<ID>`, to a temporary virtual network
 without routes. A temporary policy blocked the four addresses of `dns.google` on
@@ -104,9 +105,12 @@ and by two IPv6 addresses, and waited for a TLS handshake:
   An open connection therefore does not show that a site was reached.
 - A name with a hostname route left through its tunnel from the temporary
   network as well, according to Gateway's log.
+- Gateway's DNS log has both names at the time of the second round, with the
+  decision `allowedOnNoPolicyMatch`. The account's DNS policies therefore apply
+  to a connection by name. No name of a blocking policy was tried.
 
 Private addresses were not tried. The network, the policy and the binding were
-temporary, and Lustret still connects to addresses that the Worker has checked.
+temporary.
 
 ## What Chrome sends around its proxy
 
@@ -138,8 +142,8 @@ The WebRTC settings all had the value `disable_non_proxied_udp`.
   explains the
   [earlier failure](browser-controls.md#webrtc-while-https-uses-a-proxy).
 - **Calls** then need a TURN server over TCP or TLS. Chrome still asked the
-  proxy for both. A connection between two peers of the same page failed. The
-  proxy in the guest allows only ports 80 and 443, so many TURN servers stay
+  proxy for both. A connection between two peers of the same page failed. At
+  that time Lustret allowed only ports 80 and 443, so many TURN servers were
   unreachable.
 - **`QuicAllowed` false** did not stop WebTransport without a proxy.
 - **A proxy exclusion** for one host sent its WebSocket and WebTransport

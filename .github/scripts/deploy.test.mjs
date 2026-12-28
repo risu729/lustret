@@ -12,8 +12,6 @@ const env = {
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
-  BLOCKED_HOSTS: "own.example.com other.example.com",
-  PROBE_TARGETS: "default=192.0.2.1:22",
   MCP_WORKER_ID: "b".repeat(32),
   RUNTIME_WORKER_ID: "c".repeat(32),
 };

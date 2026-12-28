@@ -6,6 +6,7 @@ import { sqlite } from "./test-storage.mjs";
 const day = 86_400_000;
 const scripts = { number: 0, time: 0 };
 const saved = (snapshot) => ({ used: true, snapshot, scripts });
+const used = (at) => ({ network: "default", lastUsed: new Date(at).toISOString() });
 const unused = { used: false, snapshot: null, scripts };
 
 // The tests use short IDs instead of the random ones of the runtime.
@@ -44,8 +45,8 @@ test("one run holds a kept profile and gets its last copy once", (t) => {
   browsers.release("1", saved("copy"));
   assert.deepEqual(browsers.list(), {
     profiles: [
-      { profile: "work", name: "For work", lastUsed: new Date(200).toISOString(), busy: false },
-      { profile: "other", name: "For other", lastUsed: new Date(100).toISOString(), busy: true },
+      { profile: "work", name: "For work", ...used(200), busy: false },
+      { profile: "other", name: "For other", ...used(100), busy: true },
     ],
   });
   const fresh = state.reopen();
@@ -84,18 +85,41 @@ test("profiles are told apart by their IDs only", (t) => {
   state.at = 200;
   browsers.create("b", "Shop");
   assert.throws(() => browsers.create("b", "Another"));
-  const never = { name: "Shop", lastUsed: null, busy: false };
+  const never = { name: "Shop", network: "default", lastUsed: null, busy: false };
   assert.deepEqual(browsers.list().profiles, [
     { profile: "b", ...never },
     { profile: "a", ...never },
   ]);
   state.at = 300;
-  assert.deepEqual([browsers.open("a"), browsers.open("Shop")], [true, false]);
+  assert.deepEqual([browsers.open("a"), browsers.open("Shop")], ["default", null]);
   assert.equal(browsers.list().profiles[0].profile, "a");
   browsers.take("1", "a");
   browsers.release("1", saved("copy"));
   assert.deepEqual(browsers.take("2", "b"), { snapshot: null });
   assert.deepEqual(browsers.take("3", "a"), { snapshot: "copy" });
+});
+
+test("a profile keeps the network that was last chosen for it", (t) => {
+  const state = setup(t, "old");
+  const { browsers } = state;
+  browsers.create("work", "Work", "one");
+  assert.equal(browsers.open("work"), "one");
+  assert.equal(browsers.open("work", "two"), "two");
+  const later = state.reopen();
+  assert.equal(later.open("work"), "two");
+  assert.equal(later.open("work", "default"), "default");
+  assert.equal(later.open("work"), "default");
+  // A choice for an unknown profile leaves nothing behind.
+  assert.equal(later.open("other", "one"), null);
+  assert.equal(state.db.read("SELECT * FROM profile_networks").length, 2);
+  // An earlier version kept no network.
+  state.db.open().sql.exec("DELETE FROM profile_networks");
+  const migrated = state.reopen();
+  assert.equal(migrated.open("old"), "default");
+  assert.deepEqual(
+    migrated.list().profiles.map(({ network }) => network),
+    ["default", "default"],
+  );
 });
 
 test("a profile that no task ever used goes after three days", (t) => {
@@ -114,7 +138,7 @@ test("a profile that no task ever used goes after three days", (t) => {
   browsers.create("next", "Next");
   assert.deepEqual(listed(), ["never", "next", "used", "waits"]);
   // A task has opened with it and can still use it.
-  assert.equal(browsers.open("waits"), true);
+  assert.equal(browsers.open("waits"), "default");
   state.at += 1;
   browsers.create("last", "Last");
   assert.deepEqual(listed(), ["last", "next", "used", "waits"]);
@@ -137,19 +161,24 @@ test("a profile goes once its copy is too old", (t) => {
   browsers.take("long", "holds");
   state.at += 29 * day - 1;
   assert.deepEqual(listed(), ["asked", "crashed", "holds", "opened", "saved"]);
-  assert.equal(browsers.open("asked"), true);
+  assert.equal(browsers.open("asked"), "default");
   state.at += 1;
   // Each call deletes first, not only the lists.
-  assert.equal(browsers.open("opened"), false);
+  assert.equal(browsers.open("opened"), null);
   // One browser still runs, and a task has just asked for another profile.
   assert.deepEqual(
     browsers.overview().profiles.map(({ id }) => id),
     ["asked", "holds"],
   );
-  assert.equal(browsers.open("saved"), false);
+  assert.equal(browsers.open("saved"), null);
   assert.deepEqual(browsers.take("late", "saved"), { refused: "unknown_profile" });
   const left = ["missed_copies", "lost_profiles"].map((table) => db.read(`SELECT * FROM ${table}`));
   assert.deepEqual(left, [[], []]);
+  const chosen = db.read("SELECT profile FROM profile_networks ORDER BY profile");
+  assert.deepEqual(
+    chosen.map(({ profile }) => profile),
+    ["asked", "holds"],
+  );
   // The asking task finds the profile, but not its logins.
   assert.deepEqual(browsers.take("next", "asked"), { snapshot: null, lost: true });
   browsers.release("next", saved("newer"));

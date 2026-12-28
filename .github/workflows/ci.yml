@@ -148,9 +148,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           FILES_HOST: ${{ secrets.FILES_HOST }}
-          BLOCKED_HOSTS: ${{ secrets.BLOCKED_HOSTS }}
-          # Temporary, see runtime/gateway-probe.mjs.
-          PROBE_TARGETS: ${{ secrets.PROBE_TARGETS }}
         shell: bash
         run: mise exec -- node .github/scripts/deploy.mjs runtime
       - name: Deploy the public Worker

@@ -23,8 +23,6 @@ const settings = {
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
   FILES_HOST: "files.example.test",
-  BLOCKED_HOSTS: "own.example.com",
-  PROBE_TARGETS: "default=192.0.2.1:22",
   ...ids,
 };
 
@@ -63,44 +61,23 @@ async function built(directory, handler = assert.fail) {
   };
 }
 
-// Stands for the DNS service. The last name points into a private network.
-const names = {
-  "shop.example.com": "1.2.3.1",
-  "live.example.com": "1.2.3.2",
-  "upload.example.com": "1.2.3.3",
-  "home.example.com": "10.0.0.1",
-};
-function dns(request) {
-  const { origin, searchParams } = new URL(request.url);
-  assert.equal(origin, "https://cloudflare-dns.com");
-  assert.equal(request.headers.get("accept"), "application/dns-json");
-  const data = names[searchParams.get("name")];
-  assert(data, `Chrome asked for ${searchParams.get("name")}`);
-  return Response.json({
-    Status: 0,
-    Answer: [
-      { type: 5, data: "alias." },
-      { type: 1, data },
-    ],
-  });
-}
-
-// Stands for the account's virtual network.
-const network = {
+// Stand for the account's virtual networks. The build for this test names the
+// second one, see mise.toml.
+const sites = await readFile(new URL("sites.fixture.mjs", import.meta.url), "utf8");
+const networks = Object.entries({
+  default: "cf1:network",
+  second: "cf1:vnet:20000000-0000-4000-8000-000000000002",
+}).map(([value, name]) => ({
   config: {
-    name: "cf1:network",
+    name,
     compatibilityDate: "2026-12-17",
+    env: { NAME: { type: "text", value } },
     manifest: {
       mainModule: "index.js",
-      modules: {
-        "index.js": {
-          type: "esm",
-          contents: await readFile(new URL("sites.fixture.mjs", import.meta.url), "utf8"),
-        },
-      },
+      modules: { "index.js": { type: "esm", contents: sites } },
     },
   },
-};
+}));
 
 const choice = "50000000-0000-4000-8000-000000000005";
 // A small extension in place of managed Pateat, with the manifest that a release
@@ -179,7 +156,7 @@ async function connected(t, { pateat = null } = {}) {
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
   const [front, back] = await Promise.all([
     built("mcp", () => Response.json(keys)),
-    built("runtime", (request) => signingKeys(request) ?? dns(request)),
+    built("runtime", (request) => signingKeys(request) ?? assert.fail(request.url)),
   ]);
   const { Task } = back.config.exports;
   const guest = JSON.parse(
@@ -231,7 +208,7 @@ async function connected(t, { pateat = null } = {}) {
       cf: false,
       containerEngine: `unix://${socket}`,
       resourcePersistencePath: join(directory, "storage"),
-      workers: [front, back, network, signer, ...vaults],
+      workers: [front, back, ...networks, signer, ...vaults],
     });
   }
   await serve(images);
@@ -422,17 +399,14 @@ return JSON.stringify(attached);`,
   assert.deepEqual(answers, new Set([404, 429]));
 });
 
-test("Chrome reaches public sites through the network Worker", limit, async (t) => {
-  const { use } = await connected(t);
+test("Chrome reaches sites by name through the network of its task", limit, async (t) => {
+  const { use, update } = await connected(t);
   const { task, next: operation } = await use("open_session", {});
   const { result, next } = await use("execute", {
     task,
     operation,
-    script: `await network.start();
-const pages = await page.evaluate(() => {
+    script: `const pages = await page.evaluate(() => {
   const read = (address) => fetch(address).then((site) => site.text());
-  // Another site's page cannot see the status. The recording below can.
-  const ask = (address) => fetch(address, { mode: "no-cors" }).then((site) => site.text());
   const live = new Promise((resolve, reject) => {
     const socket = new WebSocket("ws://live.example.com/");
     socket.onmessage = ({ data }) => resolve(data);
@@ -442,31 +416,29 @@ const pages = await page.evaluate(() => {
   const echo = fetch("http://upload.example.com/", { method: "POST", body: large })
     .then((site) => site.text()).then((text) => text === large);
   return Promise.all([
-    echo, read("http://shop.example.com/"), live,
-    ask("http://www.own.example.com/"), ask("http://192.0.2.1/"),
-    ask("http://home.example.com/"),
+    echo, read("http://shop.example.com/"), live, read("http://192.0.2.1:8080/"),
   ]);
 });
-const { exchanges } = await network.stop();
-const statuses = exchanges.map(({ request, response }) => [request.url, response?.status]);
-return JSON.stringify({ pages, statuses });`,
+return JSON.stringify(pages);`,
   });
-  const { pages, statuses } = JSON.parse(result.text);
-  assert.deepEqual(pages.slice(0, 3), [true, "<h1>1.2.3.1:80</h1>", "1.2.3.2:80"]);
-  const refused = ["http://www.own.example.com/", "http://192.0.2.1/", "http://home.example.com/"];
-  assert.deepEqual(
-    statuses.filter(([url]) => refused.includes(url)).toSorted(),
-    refused.map((url) => [url, 403]).toSorted(),
-  );
+  assert.deepEqual(JSON.parse(result.text), [
+    true,
+    "<h1>default shop.example.com:80</h1>",
+    "default live.example.com:80",
+    "<h1>default 192.0.2.1:8080</h1>",
+  ]);
   // Without the policy Chrome asks first. The reply also describes the new page.
-  const opened = await use("execute", {
-    task,
-    operation: next,
-    script: `await page.goto("http://shop.example.com/");
-return page.locator("h1").textContent();`,
-  });
-  assert.match(opened.result.text, /1\.2\.3\.1:80/u);
+  const script = `await page.goto("http://shop.example.com/");
+return page.locator("h1").textContent();`;
+  const opened = await use("execute", { task, operation: next, script });
+  assert.match(opened.result.text, /default shop\.example\.com:80/u);
   await use("close_session", { task });
+  const other = await use("open_session", { network: "second" });
+  // New objects start another browser for the same task.
+  await update();
+  const moved = await use("execute", { task: other.task, operation: other.next, script });
+  assert.match(moved.result.text, /second shop\.example\.com:80/u);
+  await use("close_session", { task: other.task });
 });
 
 // Resolves with a message that fits. The error keeps the line that waited and the
