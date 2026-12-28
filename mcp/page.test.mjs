@@ -215,7 +215,10 @@ test("the owner gives the browser back and can stop it at once", () => {
   page.say({ ...idle, note: "returned" });
   assert.deepEqual([page.status(), page.view.shown.stop], ["Given back", true]);
   assert.deepEqual([page.view.warned, page.view.lost], [null, null]);
-  assert.match(page.view.shown.note, /^Tell the AI to continue\. .* 3 min\.$/u);
+  assert.deepEqual(
+    [page.view.shown.note, page.view.shown.stops],
+    ["Tell the AI to continue.", null],
+  );
   page.stage.stop();
   assert.deepEqual(page.tasks()[0].sent, ['{"open":true}', '{"return":true}', '{"stop":true}']);
   page.say({ ...idle, browser: "saving", startable: false, note: "returned" });
@@ -224,6 +227,19 @@ test("the owner gives the browser back and can stop it at once", () => {
   assert.deepEqual([page.status(), page.view.screen], ["Browser stopped", false]);
   page.say({ ...idle, note: "late" });
   assert.match(page.view.shown.note, /^No input/u);
+});
+
+test("the page says when a browser that waits stops", () => {
+  const page = openTask();
+  const until = new Date(2026, 11, 28, 9, 5).getTime();
+  const stops = "The browser stops at 09:05. Logins are kept.";
+  const asks = { request: { message: "Solve it" } };
+  for (const state of [{}, asks, { note: "returned" }, { note: "failed" }]) {
+    page.say({ ...idle, ...state, until });
+    assert.equal(page.view.shown.stops, stops);
+    page.say({ ...idle, ...state, until: null });
+    assert.equal(page.view.shown.stops, null);
+  }
 });
 
 const picture = (width) => ({
@@ -653,6 +669,9 @@ test("the first page lists every profile and every other task", () => {
     ["Not in use", "Last used Dec 21", "Not kept", null],
   );
   assert.equal(fresh.detail(now), "Not used yet");
+  const until = new Date(2026, 11, 28, 21, 5).getTime();
+  const [waits] = rows({ profiles, tasks: [{ ...own, state: "idle", since: now, until }] });
+  assert.equal(waits.detail(now), "For 0 s, stops at 21:05");
   // Its profile is gone, but its owner can still end it.
   const [gone] = rows({ profiles, tasks: [{ ...waiting, profile: "gone" }] });
   assert.deepEqual([gone.name, gone.kept, gone.id], ["Unnamed", false, waiting.task]);

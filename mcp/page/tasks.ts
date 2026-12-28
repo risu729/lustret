@@ -21,7 +21,8 @@ export interface Task {
   // Whether it has a browser now.
   running: boolean;
   since: number | null;
-  // When that ends by itself, or until when a stopped browser can start again.
+  // When that ends by itself, for a waiting browser with its stop, or until when a
+  // stopped one can start again.
   until: number | null;
 }
 // What the runtime tells of a task whose browser the owner can start again.
@@ -58,6 +59,9 @@ export function lasted(time: number) {
   if (time < 2 * day) return `${Math.floor(time / hour)} h`;
   return `${Math.floor(time / day)} days`;
 }
+
+export const clock = (at: number) =>
+  new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 // What tells two rows or pages of the same name apart.
 export const short = (id: string) => id.slice(0, 8);

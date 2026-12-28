@@ -1,4 +1,6 @@
 // What the page of a task shows in each state that the runtime can tell.
+import { clock } from "./tasks.ts";
+
 export interface Refusal {
   refused: string;
   freeAt?: number;
@@ -26,6 +28,8 @@ export interface State {
   browser?: "starting" | "running" | "saving" | "stopped";
   working?: boolean;
   since?: number | null;
+  // When the browser stops if nobody uses it before.
+  until?: number | null;
   request?: { message: string } | null;
   startable?: boolean;
   control?: "you" | "other" | "away" | null;
@@ -57,6 +61,7 @@ export interface Panel {
   timed?: boolean;
   hint?: string;
   note?: string | null;
+  stops?: string | null;
   start?: "plain" | "main";
   ready?: boolean;
   finish?: boolean;
@@ -65,18 +70,15 @@ export interface Panel {
 }
 
 const ends: Record<string, string> = {
-  returned: "Tell the AI to continue. The browser stops after 3 min.",
-  late: "No input, so it went back to the AI. The browser stops after 3 min.",
-  lost: "The screen was lost, so it went back to the AI. The browser stops after 3 min.",
+  returned: "Tell the AI to continue.",
+  late: "No input, so it went back to the AI.",
+  lost: "The screen was lost, so it went back to the AI.",
 };
 const failed = "The screen did not load. Try again.";
 
-const time = (at: number) =>
-  new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-
 function refusal({ refused, freeAt }: Refusal, name: string | null): [string, string] {
   if (refused === "profile_in_use") {
-    const free = freeAt ? ` Free at about ${time(freeAt)}.` : "";
+    const free = freeAt ? ` Free at about ${clock(freeAt)}.` : "";
     return ["Browser in use", `Another task uses "${name}".${free}`];
   }
   if (refused === "too_many_browsers")
@@ -121,6 +123,7 @@ export const unused = (name: string) => card("Not in use", shows(name));
 // name is that of the profile, if the task has one that is kept.
 export function describe(state: State, name: string | null): Card | Panel {
   const { over, browser, working, request, startable = false, control, hands, note, lost } = state;
+  const { until } = state;
   if (over) return name ? unused(name) : card("Ended", "You can close this page.");
   if (browser === "saving") return card("Saving the browser", "Logins are kept.");
   if (browser === "starting")
@@ -158,22 +161,33 @@ export function describe(state: State, name: string | null): Card | Panel {
     };
   const end = typeof note === "string" ? (ends[note] ?? null) : null;
   const ended = note === "failed" ? failed : end;
+  const stops = until ? `The browser stops at ${clock(until)}. Logins are kept.` : null;
   if (request)
     return {
       status: "AI needs you",
       who: "you",
       note: ended,
+      stops,
       stop: end !== null,
       ...start,
       start: "main",
     };
   if (end)
-    return { status: "Given back", who: "ai", timed: startable, note: end, stop: true, ...start };
+    return {
+      status: "Given back",
+      who: "ai",
+      timed: startable,
+      note: end,
+      stops,
+      stop: true,
+      ...start,
+    };
   return {
     status: "Waiting for AI",
     who: "ai",
     timed: true,
     note: ended,
+    stops,
     hint: "View only. Press Take over to use it.",
     ...start,
   };

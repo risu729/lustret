@@ -134,6 +134,8 @@ test("the panel has what the owner can do in each state", async () => {
     panel({ status: "Waiting for AI", who: "ai" }, { message: "", signIns }),
     /aria-label="Sign-in".*a\.example: sign-in failed \(timeout\).*b\.example/su,
   );
+  const waits = { status: "Waiting for AI", who: "ai", stops: "The browser stops at 09:05." };
+  assert.match(panel(waits, { message: "" }), /The browser stops at 09:05\./u);
   const given = { status: "Given back", who: "ai", note: "Soon.", stop: true, start: "plain" };
   assert.deepEqual(controls(panel({ ...given, ready: true }, { message: "" })), [
     "Move",

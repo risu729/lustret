@@ -84,7 +84,7 @@ export function PanelOver({
   acts: Acts;
 }) {
   const { message, lost, signIns, warned } = view;
-  const { status, who, note, start, ready = false, finish = false, stop = false } = shown;
+  const { status, who, note, stops, start, ready = false, finish = false, stop = false } = shown;
   const panel = useRef<HTMLElement>(null);
   const grip = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLButtonElement>(null);
@@ -153,7 +153,7 @@ export function PanelOver({
           </Button>
         )}
       </div>
-      {(asks || lost !== null || signIns.length > 0 || note) && (
+      {(asks || lost !== null || signIns.length > 0 || note || stops) && (
         <div className="flex max-h-[50vh] flex-col gap-1.5 overflow-auto border-t px-3 pt-2 pb-2.5">
           {asks && (
             <>
@@ -191,6 +191,7 @@ export function PanelOver({
               )}
             </div>
           )}
+          {stops && <div className="text-xs text-muted-foreground">{stops}</div>}
         </div>
       )}
       {warned && (

@@ -665,6 +665,41 @@ test("a login that runs keeps the browser open until its end was seen", async (t
   assert.equal(await browser(), "stopped");
 });
 
+test("the owner's pages know when a browser that waits stops", async (t) => {
+  const person = () => outcome({ personNeeded: true, message: "Solve it", tabs: [page(7)] });
+  const held = gate();
+  const runs = [person, () => held.promise];
+  const state = setup(t, { run: () => runs.shift()() });
+  const screen = visit(state);
+  // The page and the list say the same.
+  async function ends() {
+    await turn();
+    assert.equal(state.pool.overview().tasks[0].until, screen.now().until);
+    return screen.now().until;
+  }
+  const { next } = await state.execute(state.first);
+  const began = state.at;
+  assert.equal(await ends(), began + 10 * minute);
+  // A login of Pateat puts it off for as long as it runs.
+  state.task.answerPateat(told(7, { state: "running" }));
+  assert.equal(await ends(), null);
+  await state.until(began + 9 * minute);
+  state.task.answerPateat({ op: "notice", tab: 7, notice: null });
+  assert.equal(await ends(), began + 12 * minute);
+  const script = state.execute(next, { keepOpenMinutes: 30 });
+  await eventually(() => runs.length === 0);
+  assert.equal(await ends(), null);
+  held.resolve(outcome());
+  await script;
+  const last = state.at;
+  assert.equal(await ends(), last + 30 * minute);
+  await state.until(last + 30 * minute - 1);
+  assert.equal(screen.now().browser, "running");
+  await state.until(last + 30 * minute);
+  await turn();
+  assert.deepEqual([screen.now().browser, screen.now().until], ["stopped", null]);
+});
+
 test("the owner's page shows which sign-ins did not go through", async (t) => {
   const state = setup(t, { run: () => outcome({ tabs: [page(7), page(8), page(9)] }) });
   await state.execute(state.first);
@@ -1714,6 +1749,7 @@ test("the owner looks at the browser while a script runs", async (t) => {
     browser: "stopped",
     working: false,
     since: null,
+    until: null,
     request: null,
     startable: true,
     control: null,
