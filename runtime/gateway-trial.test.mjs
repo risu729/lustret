@@ -51,10 +51,34 @@ test("only bytes from the site count as an answer", async () => {
 test("a round tries every target on every network and logs no address", async () => {
   const lines = [];
   const targets = ask("gateway-trial.example.com:80");
-  await runTrial(targets, { trial: refuses, default: refuses }, (...line) => lines.push(line), 20);
+  await runTrial(targets, { trial: refuses, default: refuses }, (...line) => lines.push(line), {
+    limit: 20,
+  });
   assert.equal(lines.length, 12);
   assert.equal(new Set(lines.map(([, { round }]) => round)).size, 1);
   assert.doesNotMatch(JSON.stringify(lines), /8\.8|9\.9|2620|quad9|google/u);
+});
+
+test("one round runs at a time, and never to a private address", async () => {
+  const lines = [];
+  const run = (answers) =>
+    runTrial(
+      ask("shop.example.net.gateway-trial.example.com:80"),
+      { trial: refuses },
+      (line) => lines.push(line),
+      {
+        limit: 20,
+        find: async () => answers,
+      },
+    );
+  await run(["10.0.0.1", "8.8.8.8"]);
+  await run([]);
+  assert.equal(lines.length, 0);
+  await Promise.all([run(["8.8.8.8"]), run(["8.8.8.8"])]);
+  assert.equal(lines.length, 1);
+  await assert.rejects(run(null));
+  await run(["8.8.8.8"]);
+  assert.equal(lines.length, 2);
 });
 
 test("a guest asks for a round, or for one public name", () => {

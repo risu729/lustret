@@ -7,7 +7,7 @@
 // for example one with a hostname route. The page fails. The results are lines in
 // Workers Logs.
 import { Buffer } from "node:buffer";
-import { destination } from "./network.mjs";
+import { destination, lookup, publicAddress } from "./network.mjs";
 
 const trigger = /^(?:(.+)\.)?gateway-trial\.example\.com:80$/u;
 
@@ -66,15 +66,35 @@ export function requested(to, blocked) {
   return address ? [["asked", "name", address]] : [];
 }
 
-export async function runTrial(chosen, routes, log, limit) {
-  const round = crypto.randomUUID();
+let running = false;
+
+// A page knows this public code, so it could ask for rounds without end, or for a
+// name that points into a private network.
+export async function runTrial(chosen, routes, log, { limit, find = lookup } = {}) {
+  if (running) return;
+  running = true;
+  try {
+    for (const [policy, , address] of chosen)
+      if (policy === "asked") {
+        // oxlint-disable-next-line no-await-in-loop -- There is only one.
+        const found = await find(address.replace(/:443$/u, ""), AbortSignal.timeout(4000));
+        if (!found.length || !found.every(publicAddress)) return;
+      }
+    await round(chosen, routes, log, limit);
+  } finally {
+    running = false;
+  }
+}
+
+async function round(chosen, routes, log, limit) {
+  const id = crypto.randomUUID();
   // A Worker has few connections at once and 30 seconds after its answer.
   for (const [policy, by, address] of chosen)
     // oxlint-disable-next-line no-await-in-loop -- See above.
     await Promise.all(
       Object.entries(routes).map(async ([network, route]) => {
         const result = await probe(route, address, limit);
-        log("gateway trial", { round, network, policy, by, ...result });
+        log("gateway trial", { round: id, network, policy, by, ...result });
       }),
     );
 }
