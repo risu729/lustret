@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { probe, requested, runTrial } from "./gateway-trial.mjs";
 
 function site({ opened = Promise.resolve(), answer }) {
@@ -42,7 +43,7 @@ test("only bytes from the site count as an answer", async () => {
     [site({ opened: new Promise(() => {}) }), false, "silent"],
   ]) {
     // oxlint-disable-next-line no-await-in-loop -- The cases share the clock.
-    const { ms, ...result } = await probe(route, "192.0.2.1:443", 20);
+    const { ms, ...result } = await probe(route, "192.0.2.1:443", { limit: 20 });
     assert.deepEqual(result, { opened, end });
     assert.equal(typeof ms, "number");
   }
@@ -56,7 +57,35 @@ test("a round tries every target on every network and logs no address", async ()
   });
   assert.equal(lines.length, 20);
   assert.equal(new Set(lines.map(([, { round }]) => round)).size, 1);
-  assert.doesNotMatch(JSON.stringify(lines), /8\.8|9\.9|2620|2001|149|quad9|google/u);
+  // The random ID of the round can contain any of these digits.
+  const rest = JSON.stringify(lines).replaceAll(lines[0][1].round, "");
+  assert.doesNotMatch(rest, /8\.8|9\.9|2620|2001|149|quad9|google/u);
+});
+
+test("a round waits for its connections to close", async () => {
+  const ends = [];
+  const slow = {
+    connect: () => ({ ...refuses.connect(), close: () => delay(5) }),
+  };
+  await runTrial(
+    ask("gateway-trial.example.com:80"),
+    { trial: slow, default: slow },
+    (_, { end }) => ends.push(end),
+  );
+  assert.deepEqual(ends, Array(20).fill("failed"));
+});
+
+test("connections that never close leave the rest of a round untried", async () => {
+  const ends = [];
+  const { connect } = site({ opened: new Promise(() => {}) });
+  const stuck = { connect: () => ({ ...connect(), close: () => new Promise(() => {}) }) };
+  await runTrial(
+    ask("gateway-trial.example.com:80"),
+    { trial: stuck, default: stuck },
+    (_, { end }) => ends.push(end),
+    { limit: 20 },
+  );
+  assert.deepEqual(ends, [...Array(6).fill("silent"), ...Array(14).fill("not tried")]);
 });
 
 test("one round runs at a time, and never to a private address", async () => {

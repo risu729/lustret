@@ -7,6 +7,7 @@
 // for example one with a hostname route. The page fails. The results are lines in
 // Workers Logs.
 import { Buffer } from "node:buffer";
+import { setTimeout as delay } from "node:timers/promises";
 import { destination, lookup, publicAddress } from "./network.mjs";
 
 const trigger = /^(?:(.+)\.)?gateway-trial\.example\.com:80$/u;
@@ -19,8 +20,8 @@ const services = {
   open: ["dns.quad9.net", "9.9.9.9", "149.112.112.112", "[2620:fe::fe]", "[2620:fe::9]"],
 };
 const kinds = ["name", "ipv4 1", "ipv4 2", "ipv6 1", "ipv6 2"];
-const targets = Object.entries(services).flatMap(([policy, hosts]) =>
-  hosts.map((host, index) => [policy, kinds[index], `${host}:443`]),
+const targets = kinds.flatMap((by, index) =>
+  Object.entries(services).map(([policy, hosts]) => [policy, by, `${hosts[index]}:443`]),
 );
 
 // A TLS 1.2 ClientHello without a server name, made once with OpenSSL. Any server
@@ -32,8 +33,8 @@ const hello = Buffer.from(
 );
 
 // How far one new connection gets. Only "handshake", the start of a TLS handshake
-// from the site, is a success.
-export async function probe(route, address, limit = 4000) {
+// from the site, is a success. Its close() stays in held until it ends.
+export async function probe(route, address, { limit = 4000, held = new Set() } = {}) {
   const startedAt = Date.now();
   let opened = false;
   let connection;
@@ -55,7 +56,13 @@ export async function probe(route, address, limit = 4000) {
   };
   const end = await Promise.race([talk(), late.promise]);
   clearTimeout(timer);
-  connection?.close().catch(() => {});
+  if (connection) {
+    const closing = connection
+      .close()
+      .catch(() => {})
+      .then(() => held.delete(closing));
+    held.add(closing);
+  }
   return { opened, end, ms: Date.now() - startedAt };
 }
 
@@ -94,13 +101,21 @@ async function round(chosen, routes, log, limit) {
   const attempts = chosen.flatMap((target) =>
     Object.entries(routes).map(([network, route]) => ({ target, network, route })),
   );
-  // A Worker may open six connections at once and has 30 seconds after its answer.
-  while (attempts.length)
+  // A Worker may open six connections at once and has 30 seconds after its answer. One
+  // that never opened can keep its place after close(), and another would then wait and
+  // look silent.
+  const held = new Set();
+  while (attempts.length) {
+    // oxlint-disable-next-line no-await-in-loop -- See above.
+    await Promise.race([Promise.all(held), delay(500)]);
+    const places = Math.min(4, 6 - held.size);
+    const next = attempts.splice(0, places || attempts.length);
     // oxlint-disable-next-line no-await-in-loop -- See above.
     await Promise.all(
-      attempts.splice(0, 4).map(async ({ target: [policy, by, address], network, route }) => {
-        const result = await probe(route, address, limit);
+      next.map(async ({ target: [policy, by, address], network, route }) => {
+        const result = places ? await probe(route, address, { limit, held }) : { end: "not tried" };
         log("gateway trial", { round: id, network, policy, by, ...result });
       }),
     );
+  }
 }
