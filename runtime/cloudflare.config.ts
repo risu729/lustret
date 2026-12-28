@@ -5,7 +5,7 @@ import * as entrypoint from "./worker.mjs" with { type: "cf-worker" };
 // A release names the image of the last one here if that is still good. Another
 // image would have to reach each location first, and every saved profile would
 // have to move into it. See .github/scripts/kept-image.sh.
-const { BROWSER_IMAGE: kept, TRIAL_NETWORK: trial } = process.env;
+const { BROWSER_IMAGE: kept } = process.env;
 
 const guest = defineContainer({
   name: "lustret-guest",
@@ -34,8 +34,6 @@ export default defineConfig({
       // The way to the sites, and also to the owner's private hosts. The relay
       // refuses those.
       NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" }),
-      // Temporary, see gateway-trial.mjs. A build without the ID has no such binding.
-      ...(trial && { TRIAL: bindings.vpcNetwork({ networkId: `cf1:vnet:${trial}` }) }),
       // The code uses ctx.exports. With this binding the deployment reads the ID
       // of the class from the new version, which its token may read. Otherwise
       // it asks for the list of all classes in the account.
