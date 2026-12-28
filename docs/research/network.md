@@ -76,6 +76,23 @@ exit visible to an origin are four different observations.
   and outside every boundary. A gap in an exclusion list can send an unrelated
   range toward the network's default route.
 
+## Blocking private destinations in Gateway (trial, no result yet)
+
+If Lustret passed the name of a site to the binding, Gateway would resolve it
+and the account's hostname routes would apply. Gateway would then have to block
+private addresses, for example with a network policy that names Lustret's own
+virtual network. The documentation says that Gateway's network policies apply to
+`cf1:network`, but not whether the Virtual Network selector matches Workers VPC.
+
+On 2026-12-28 at 10:41 UTC (19:41 JST) the owner approved a trial in the running
+private Worker, with a temporary network, policy and binding that are deleted
+afterwards. The policy blocks the addresses of `dns.google` on that network. The
+[probe](../../runtime/gateway-trial.mjs) connects by name, IPv4 and IPv6, before
+and after the policy exists, through that network and through the default one,
+and does the same for Quad9. Gateway
+[opens a connection before it applies a policy](https://developers.cloudflare.com/cloudflare-one/traffic-controls/order-of-enforcement/#filter-tcp-syn-packets-with-cloudflare-network-firewall),
+so only bytes that come back count as success.
+
 ## What Chrome sends around its proxy
 
 On 2026-12-24 UTC a [local trial](fixtures/transports/) ran headless Chrome

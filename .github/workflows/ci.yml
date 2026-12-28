@@ -127,6 +127,8 @@ jobs:
         if: ${{ steps.change.outputs.required != 'false' }}
         env:
           BROWSER_IMAGE: ${{ steps.image.outputs.kept }}
+          # Temporary, see runtime/gateway-trial.mjs.
+          TRIAL_NETWORK: ${{ secrets.TRIAL_NETWORK }}
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: mise run build
