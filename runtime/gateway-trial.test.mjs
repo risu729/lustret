@@ -19,7 +19,7 @@ const speaks = site({
   answer: (writable) => {
     writable
       .getWriter()
-      .write(new Uint8Array([21, 3, 3]))
+      .write(new Uint8Array([22, 3, 3]))
       .catch(assert.fail);
   },
 });
@@ -35,7 +35,7 @@ const ask = (to) => requested(to, blocked);
 
 test("only bytes from the site count as an answer", async () => {
   for (const [route, opened, end] of [
-    [speaks, true, "answered"],
+    [speaks, true, "handshake"],
     [closes, true, "closed"],
     [refuses, false, "failed"],
     [site({}), true, "silent"],
@@ -54,9 +54,9 @@ test("a round tries every target on every network and logs no address", async ()
   await runTrial(targets, { trial: refuses, default: refuses }, (...line) => lines.push(line), {
     limit: 20,
   });
-  assert.equal(lines.length, 12);
+  assert.equal(lines.length, 20);
   assert.equal(new Set(lines.map(([, { round }]) => round)).size, 1);
-  assert.doesNotMatch(JSON.stringify(lines), /8\.8|9\.9|2620|quad9|google/u);
+  assert.doesNotMatch(JSON.stringify(lines), /8\.8|9\.9|2620|2001|149|quad9|google/u);
 });
 
 test("one round runs at a time, and never to a private address", async () => {

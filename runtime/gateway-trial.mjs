@@ -11,26 +11,28 @@ import { destination, lookup, publicAddress } from "./network.mjs";
 
 const trigger = /^(?:(.+)\.)?gateway-trial\.example\.com:80$/u;
 
-// The policy blocks the addresses of dns.google on the trial network only. Quad9
-// stays open there.
-const targets = [
-  ["blocked", "name", "dns.google:443"],
-  ["blocked", "ipv4", "8.8.8.8:443"],
-  ["blocked", "ipv6", "[2001:4860:4860::8888]:443"],
-  ["open", "name", "dns.quad9.net:443"],
-  ["open", "ipv4", "9.9.9.9:443"],
-  ["open", "ipv6", "[2620:fe::fe]:443"],
-];
+// The policy blocks every address of dns.google on the trial network only. Quad9
+// stays open there. The addresses go to the binding as they are: the checks for a
+// usual connection would refuse them.
+const services = {
+  blocked: ["dns.google", "8.8.8.8", "8.8.4.4", "[2001:4860:4860::8888]", "[2001:4860:4860::8844]"],
+  open: ["dns.quad9.net", "9.9.9.9", "149.112.112.112", "[2620:fe::fe]", "[2620:fe::9]"],
+};
+const kinds = ["name", "ipv4 1", "ipv4 2", "ipv6 1", "ipv6 2"];
+const targets = Object.entries(services).flatMap(([policy, hosts]) =>
+  hosts.map((host, index) => [policy, kinds[index], `${host}:443`]),
+);
 
 // A TLS 1.2 ClientHello without a server name, made once with OpenSSL. Any server
-// answers it, at least with an alert. Gateway opens the connection to a site before
+// answers it with its part of the handshake. Gateway opens the connection to a site before
 // it applies a policy, so an open connection alone proves nothing.
 const hello = Buffer.from(
   "FgMBAIwBAACIAwNIQqolqWkJiO0X7RAqQi7F1ta5hc8Yt3d5gcJwuSgB+wAACMAswDDAK8AvAQAAV/8BAAEAAAsABAMAAQIACgAMAAoAHQAXAB4AGAAZACMAAAAWAAAAFwAAAA0AKgAoBAMFAwYDCAcICAgJCAoICwgECAUIBgQBBQEGAQMDAwEDAgQCBQIGAg==",
   "base64",
 );
 
-// How far one new connection gets: "answered" is the only success.
+// How far one new connection gets. Only "handshake", the start of a TLS handshake
+// from the site, is a success.
 export async function probe(route, address, limit = 4000) {
   const startedAt = Date.now();
   let opened = false;
@@ -45,7 +47,8 @@ export async function probe(route, address, limit = 4000) {
       const writer = connection.writable.getWriter();
       await writer.write(hello);
       const { value } = await connection.readable.getReader().read();
-      return value?.length ? "answered" : "closed";
+      if (!value?.length) return "closed";
+      return value[0] === 22 ? "handshake" : "other bytes";
     } catch {
       return "failed";
     }
@@ -88,11 +91,14 @@ export async function runTrial(chosen, routes, log, { limit, find = lookup } = {
 
 async function round(chosen, routes, log, limit) {
   const id = crypto.randomUUID();
-  // A Worker has few connections at once and 30 seconds after its answer.
-  for (const [policy, by, address] of chosen)
+  const attempts = chosen.flatMap((target) =>
+    Object.entries(routes).map(([network, route]) => ({ target, network, route })),
+  );
+  // A Worker may open six connections at once and has 30 seconds after its answer.
+  while (attempts.length)
     // oxlint-disable-next-line no-await-in-loop -- See above.
     await Promise.all(
-      Object.entries(routes).map(async ([network, route]) => {
+      attempts.splice(0, 4).map(async ({ target: [policy, by, address], network, route }) => {
         const result = await probe(route, address, limit);
         log("gateway trial", { round: id, network, policy, by, ...result });
       }),
