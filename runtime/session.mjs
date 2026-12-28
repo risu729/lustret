@@ -844,6 +844,13 @@ export function session({
     if (run.closing || run.savingAt !== null) return "saving";
     return run.browser ? "running" : "starting";
   }
+  // When the browser stops if nobody uses it before. Nobody knows that yet while an
+  // operation or a login of Pateat runs.
+  function endsAt() {
+    const used = run?.operation || control() || named.signsIn();
+    const waits = browserState() === "running" && !used;
+    return waits ? run.idleAt : null;
+  }
   // What goes on in this task, or null if it is over.
   function view() {
     let state;
@@ -870,7 +877,7 @@ export function session({
     const running = run !== null;
     let state = running ? "idle" : null;
     let since = run?.since ?? null;
-    let until = null;
+    let until = endsAt();
     if (seen?.owner && !seen.owner.state().ready) state = "starting";
     else if (seen?.owner) {
       state = "owner";
@@ -903,6 +910,7 @@ export function session({
       // A script of the agent runs.
       working,
       since: run?.since ?? null,
+      until: endsAt(),
       request: asks ? { message: asked().message } : null,
       // The owner acts only between two scripts.
       startable: !owner && !operation && state.next !== null,

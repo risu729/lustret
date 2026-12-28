@@ -345,7 +345,9 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   );
   const [{ since, until, ...shown }] = tasks;
   assert.deepEqual(shown, { task, profile, state: "asking", running: true });
-  assert.deepEqual([Date.now() - since < 60_000, until], [true, null]);
+  assert(Date.now() - since < 60_000);
+  // A browser that waits for a person stops after ten minutes.
+  assert.equal(Math.round((until - since) / 60_000), 10);
   page.say({ statistics: -540 });
   const { statistics } = await page.next();
   assert.deepEqual([statistics.tasks, statistics.asked, statistics.uses[0][0]], [1, 1, profile]);

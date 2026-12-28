@@ -8,6 +8,7 @@ import {
   type TaskState,
   type Tasks,
   choose,
+  clock,
   day,
   hour,
   lasted,
@@ -55,7 +56,8 @@ function detail(task: Task, now: number) {
   if (task.state === "away") {
     return left > 0 ? `Back to the AI in ${lasted(left)}` : "Back to the AI soon";
   }
-  return task.since ? (states[task.state][3]?.(lasted(now - task.since)) ?? "") : "";
+  const text = task.since ? (states[task.state][3]?.(lasted(now - task.since)) ?? "") : "";
+  return task.running && task.until ? `${text}, stops at ${clock(task.until)}` : text;
 }
 const used = (profile: Profile | null) =>
   profile?.lastUsed ? `Last used ${dated(profile.lastUsed)}` : "Not used yet";

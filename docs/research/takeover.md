@@ -227,6 +227,13 @@ The owner's page shows the browser whenever it runs, also while a script of the
 agent does. Watching keeps no browser running: without use it still stops after
 three minutes, or ten after a request.
 
+The agent can ask for up to 30 minutes with `keepOpenMinutes`, and the page did
+not show that. On 2026-12-28 the owner saw a browser that waited for a person
+run for half an hour and could not tell why. Since then the list and the panel
+say when a browser that waits will stop, such as "stops at 21:05". They say
+nothing while a script, the owner or a login of Pateat uses it, because nobody
+knows the time then.
+
 The owner sees the whole window, but browse opens tabs in the background. So the
 [script client](../../runtime/script.mjs) puts the tab of a script in front
 before it runs and looks once a second which tab it uses. A tab that the script
@@ -241,8 +248,9 @@ person, or the last one that has stopped and can go on. The page of one task
 goes on to the next task of its profile once its own has ended. The
 [object of all browsers](../../runtime/browsers.mjs) keeps the
 [list](#the-list-of-profiles) of all tasks. Each task tells it only its profile,
-whether its browser runs, and since when a script, the owner or nobody acts or a
-person is needed. Every open page gets each change over a WebSocket that
+whether its browser runs, since when a script, the owner or nobody acts or a
+person is needed, and when that ends by itself. Every open page gets each change
+over a WebSocket that
 [hibernates](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
 between changes. So a request appears at once also on a page that shows no task,
 and the title of the page says so while another tab is in front.
