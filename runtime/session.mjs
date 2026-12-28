@@ -847,7 +847,8 @@ export function session({
   // When the browser stops if nobody uses it before. Nobody knows that yet while an
   // operation or a login of Pateat runs.
   function endsAt() {
-    const waits = browserState() === "running" && !run.operation && !named.signsIn();
+    const used = run?.operation || control() || named.signsIn();
+    const waits = browserState() === "running" && !used;
     return waits ? run.idleAt : null;
   }
   // What goes on in this task, or null if it is over.

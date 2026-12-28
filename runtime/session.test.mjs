@@ -2442,6 +2442,28 @@ test("the list of tasks follows each change of a task", async (t) => {
   assert.deepEqual(await listed(), []);
 });
 
+test("the list names no stop while the owner acts or the browser is saved", async (t) => {
+  const state = setup(t);
+  const { pool } = state;
+  const { tell } = pool;
+  const heard = [];
+  pool.tell = (task, news) => {
+    heard.push([news.state, news.until]);
+    tell(task, news);
+  };
+  await state.execute(state.first);
+  const screen = visit(state);
+  await screen.start();
+  screen.ask({ return: true });
+  await screen.reach(({ note }) => note === "returned");
+  await state.until(state.at + 3 * minute);
+  await turn();
+  for (const name of ["starting", "owner", "saving"]) {
+    const ends = heard.filter(([now]) => now === name).map(([, until]) => until);
+    assert.deepEqual([...new Set(ends)], [null], name);
+  }
+});
+
 test("the list learns of an end that it has missed", async (t) => {
   const state = setup(t, { run: asking });
   await state.execute(state.first);
