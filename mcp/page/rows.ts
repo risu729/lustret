@@ -36,21 +36,34 @@ const states: Record<TaskState, Says> = {
   working: ["Script running", "ai", "Watch", since],
   idle: ["Waiting for AI", "ai", "Watch", since],
   saving: ["Stopping", "nobody", "Open", () => "Logins are being saved"],
+  stopped: ["Stopped", "nobody", "Open"],
 };
-const order: TaskState[] = ["asking", "away", "starting", "owner", "working", "idle", "saving"];
+const order: TaskState[] = [
+  "asking",
+  "away",
+  "starting",
+  "owner",
+  "working",
+  "idle",
+  "saving",
+  "stopped",
+];
 
 function detail(task: Task, now: number) {
+  const left = (task.until ?? now) - now;
+  if (task.state === "stopped")
+    return left > 0 ? `You can go on for ${lasted(left)}` : "It can no longer go on";
   if (task.state === "away") {
-    const left = (task.until ?? now) - now;
     return left > 0 ? `Back to the AI in ${lasted(left)}` : "Back to the AI soon";
   }
   return task.since ? (states[task.state][3]?.(lasted(now - task.since)) ?? "") : "";
 }
 const used = (profile: Profile | null) =>
   profile?.lastUsed ? `Last used ${dated(profile.lastUsed)}` : "Not used yet";
-function login(profile: Profile | null, running: boolean) {
-  if (profile && running) return "In use";
-  const until = profile?.keptUntil ?? 0;
+function login(profile: Profile | null, task: Task | null) {
+  if (profile && task?.running) return "In use";
+  // The logins of a task without a profile end with it.
+  const until = (profile ? profile.keptUntil : task?.state === "stopped" && task.until) || 0;
   return until > Date.now() ? dated(until) : "Not kept";
 }
 
@@ -81,7 +94,7 @@ export function rows({ profiles, tasks }: Pick<Tasks, "profiles" | "tasks">) {
         who,
         active: task?.state === "working",
         detail: (now: number) => (task ? detail(task, now) : used(profile)),
-        login: login(profile, running),
+        login: login(profile, task),
         action,
         urgent: task?.state === "asking" || task?.state === "away",
         // The task whose browser the owner can stop, once no script runs in it.

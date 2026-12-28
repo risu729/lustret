@@ -5,7 +5,15 @@ const minute = 60 * second;
 export const hour = 60 * minute;
 export const day = 24 * hour;
 
-export type TaskState = "starting" | "asking" | "away" | "owner" | "working" | "idle" | "saving";
+export type TaskState =
+  | "starting"
+  | "asking"
+  | "away"
+  | "owner"
+  | "working"
+  | "idle"
+  | "saving"
+  | "stopped";
 export interface Task {
   task: string;
   profile: string | null;
@@ -13,8 +21,11 @@ export interface Task {
   // Whether it has a browser now.
   running: boolean;
   since: number | null;
+  // When that ends by itself, or until when a stopped browser can start again.
   until: number | null;
 }
+// What the runtime tells of a task whose browser the owner can start again.
+export type Stopped = Pick<Task, "task" | "profile" | "until">;
 export interface Profile {
   id: string;
   // What the AI has called it. Several can have the same name.
@@ -55,7 +66,8 @@ export const named = (profiles: Profile[], id: string) =>
   profiles.find((profile) => profile.id === id)?.name ?? short(id);
 
 // The task whose browser a page of this profile shows: the one that runs, the one
-// that the page shows already, or the last one that waits for its owner.
+// that the page shows already, the last one that waits for its owner, or the last
+// one that has stopped.
 export function choose(tasks: Task[], profile: string | null, now: string | null = null) {
   const own = tasks.filter((one) => one.profile === profile);
   const running = own.find((one) => one.running);

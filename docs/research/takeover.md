@@ -159,10 +159,11 @@ person. The owner decided this on 2026-12-25. A running script has to end first.
    alone changes nothing. A request of the agent appears at once on every open
    page of the task. A takeover is an operation of its own and uses the next
    operation ID, so no script can run beside it.
-3. A stopped browser starts again from its saved profile. Its tabs are gone, and
-   the owner can open the kept address again. What was filled in is lost, and so
-   are logins that last only until the browser closes. If another task has the
-   profile, the page says when it may be free.
+3. A stopped browser starts again from its saved profile, for 24 hours after its
+   last operation and also [without a request](#going-on-after-a-stop). Its tabs
+   are gone, and the owner can open the kept address again. What was filled in
+   is lost, and so are logins that last only until the browser closes. If
+   another task has the profile, the page says when it may be free.
 4. All network captures and recordings of earlier scripts end first. They could
    read what the owner sends.
 5. Meanwhile `execute`, `clear_site_data` and `cancel` are refused with
@@ -201,6 +202,23 @@ with a connection from any site. It ends with the login. The page has run in
 Chromium at the size of a desktop and a phone, but not on a real phone or in
 Safari.
 
+### Going on after a stop
+
+Until 2026-12-28 the list lost a task as soon as its browser had stopped, unless
+the agent had asked for a person with `handoff()`. The page of its profile then
+had no button either. On that day the owner came back to two browsers that had
+stopped after ten minutes and found no way to go on, although both could still
+start. Only the link with the ID of the task would have worked.
+
+Now the list and the page of the profile keep such a task as "Stopped" until it
+ends, 24 hours after its last operation, and "Take over" starts its browser.
+When a browser stops, the task also keeps the address of the site that a script
+used last, as in step 1 without the query and the fragment. The page names its
+host, and the owner can open it again after the start. The next script of the
+agent deletes that address. The page that the agent named in a request comes
+first. Browse does not tell which tab is in front, so after a takeover it can be
+another one than the owner saw last. The list still names no site.
+
 ### Watching the browser
 
 The owner's page shows the browser whenever it runs, also while a script of the
@@ -215,14 +233,14 @@ the other one stays in front until the script ends, because browse runs nothing
 else in that first tab before then. We checked this with a picture of the screen
 in the [local trial](fixtures/session/README.md) on 2026-12-25.
 
-The page of a named profile, `/profile/` and its ID, stays open across tasks.
-It shows the task that runs with this profile, or the last one that asked for a
-person. The page of one task goes on to the next task of its profile once its
-own has ended. The [object of all browsers](../../runtime/browsers.mjs) keeps
-the [list](#the-list-of-profiles) of all tasks. Each task tells it only its
-profile, whether its browser runs, and since when a script, the owner or nobody
-acts or a person is needed. Every open page gets each change
-over a WebSocket that
+The page of a named profile, `/profile/` and its ID, stays open across tasks. It
+shows the task that runs with this profile, the last one that asked for a
+person, or the last one that has stopped and can go on. The page of one task
+goes on to the next task of its profile once its own has ended. The
+[object of all browsers](../../runtime/browsers.mjs) keeps the
+[list](#the-list-of-profiles) of all tasks. Each task tells it only its profile,
+whether its browser runs, and since when a script, the owner or nobody acts or a
+person is needed. Every open page gets each change over a WebSocket that
 [hibernates](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
 between changes. So a request appears at once also on a page that shows no task,
 and the title of the page says so while another tab is in front.

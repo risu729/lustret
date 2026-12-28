@@ -246,6 +246,7 @@ test("the overview has every task that the owner can see something of", (t) => {
     browsers: 5,
     profiles: [{ id: "work", name: "For work", lastUsed: 100, keptUntil: null }],
     tasks: [two, { task: "one", profile: "work", state: "working", running: true, ...times }],
+    stopped: [],
   });
   browsers.release("1", saved("copy"));
   assert.equal(browsers.overview().profiles[0].keptUntil, 200 + 29 * day);
@@ -325,6 +326,25 @@ test("the use of each browser and of the owner's time is kept for 30 days", (t) 
     left.map(({ kind, began }) => [kind, began / minute]),
     [["asked", 1], ...[2, 6, 9].map((began) => ["owner", began])],
   );
+});
+
+test("the overview has the tasks whose browser can start again, until they end", (t) => {
+  const state = setup(t, "work");
+  const { browsers } = state;
+  const stopped = { version: 1, profile: "work", state: null, running: false, since: null };
+  browsers.tell("one", { ...stopped, until: 1000 });
+  state.at += 1;
+  browsers.tell("two", { ...stopped, profile: null, until: 2000 });
+  // Nothing goes on in this one, and nothing can.
+  browsers.tell("three", { ...stopped, until: null });
+  const one = { task: "one", profile: "work", until: 1000 };
+  const two = { task: "two", profile: null, until: 2000 };
+  const list = () => browsers.overview().stopped;
+  assert.deepEqual([browsers.overview().tasks, list()], [[], [two, one]]);
+  state.at = 1000;
+  assert.deepEqual(list(), [two]);
+  browsers.tell("two", { ...stopped, version: 2, until: null });
+  assert.deepEqual(list(), []);
 });
 
 test("an earlier version can run in between", (t) => {

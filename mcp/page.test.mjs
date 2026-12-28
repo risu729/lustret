@@ -314,6 +314,10 @@ test("a browser that did not start says why", () => {
   assert.equal(page.view.shown.button, "Retry");
   page.stage.start();
   assert.deepEqual(page.tasks()[0].sent, ['{"start":true}']);
+  // One that has stopped by itself says where it was.
+  page.say({ ...stopped, lost: "https://a.example/cart" });
+  assert.match(page.view.shown.text, /^Last page: a\.example\. Logins come back/u);
+  assert.deepEqual([page.status(), page.view.shown.button], ["Browser stopped", "Take over"]);
   // Once a browser runs, that is what counts.
   page.say({ ...working, note: { refused: "profile_in_use" } });
   assert.equal(page.status(), "Script running");
@@ -387,6 +391,22 @@ test("the page of a profile follows whichever task uses it", () => {
   page.tasks()[4].close("idle");
   page.list({ ...own, task: "2" });
   assert.equal(page.tasks().length, 6);
+});
+
+test("the page of a profile offers to go on after its browser has stopped", () => {
+  const page = openProfile();
+  const list = (tasks, ...stopped) =>
+    page.lists().at(-1).say({ browsers: 5, profiles: [], tasks, stopped });
+  const until = Date.now() + 60_000;
+  list([], { task: "9", profile: "other", until }, { task: "1", profile: "shop", until });
+  assert.equal(page.tasks()[0].url, "wss://lustret.example/task/1/live");
+  page.say({ ...idle, browser: "stopped", screen: null });
+  assert.deepEqual([page.status(), page.view.shown.button], ["Browser stopped", "Take over"]);
+  page.stage.start();
+  assert.deepEqual(page.tasks()[0].sent, ['{"start":true}']);
+  // One that runs comes first.
+  list([{ ...own, task: "2" }], { task: "1", profile: "shop", until });
+  assert.equal(page.tasks()[1].url, "wss://lustret.example/task/2/live");
 });
 
 test("the screen loads before the task has told its state", () => {
@@ -642,6 +662,27 @@ test("the first page lists every profile and every other task", () => {
     [asks.state, asks.detail(now), asks.stops],
     ["AI needs you", "2 days ago", null],
   );
+});
+
+test("the list keeps a browser that has stopped while it can start again", () => {
+  const now = Date.now();
+  const profiles = [{ id: "shop", name: "My shop", lastUsed: now, keptUntil: now + 20 * day }];
+  const page = browser("/");
+  const stopped = [
+    { task: "7", profile: null, until: Date.parse("2099-12-21T12:00:00Z") },
+    { task: "8", profile: "shop", until: now + 90 * minute },
+  ];
+  page.lists()[0].say({ browsers: 5, profiles, tasks: [{ ...own, profile: null }], stopped });
+  const [script, shop, unnamed] = rows(page.live.get().all);
+  assert.equal(script.state, "Script running");
+  assert.deepEqual(
+    [shop.state, shop.detail(now), shop.action, shop.stops, shop.kept, shop.id],
+    ["Stopped", "You can go on for 1 h", "Open", null, true, "shop"],
+  );
+  assert.equal(shop.detail(now + day), "It can no longer go on");
+  // Its logins end with it.
+  assert.deepEqual([unnamed.id, unnamed.kept, unnamed.login], ["7", false, "Dec 21"]);
+  assert.equal(page.window.document.title, "Lustret");
 });
 
 test("the list shows the statistics of 30 days", () => {

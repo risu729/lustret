@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runScript } from "./script.mjs";
+import { lastPage, runScript } from "./script.mjs";
 
 const front = "await page.bringToFront()";
 const unavailable = /Unavailable browser client/u;
@@ -63,6 +63,7 @@ function setup(answer, { raw = (line) => [line] } = {}) {
     stop,
     end: () => output.close(),
     run: (input) => runScript({ container, lease: lease.signal, input, stop: stop.signal }),
+    lastPage: () => lastPage({ container, lease: lease.signal }),
   };
 }
 
@@ -274,6 +275,20 @@ test("the owner sees the tab that the script uses", async () => {
   });
   assert.equal((await fixture.run({ script: "1", tab: 7 })).stopped, true);
   assert.deepEqual(shown, [7, 8, 9]);
+});
+
+const site = (second, url) => ({ ...at(second, second, false), url });
+const find = (...list) => setup(browse(assert.fail, list)).lastPage();
+test("the last page is the site that was used last, without its query", async () => {
+  const tabs = [
+    site(1, "https://a.example/"),
+    site(3, "https://user:key@b.example/cart?card=1#x"),
+    site(2, "https://c.example/"),
+    site(4, "chrome://newtab/"),
+  ];
+  assert.equal(await find(...tabs), "https://b.example/cart");
+  assert.equal(await find(tabs[3]), null);
+  assert.equal(await find(), null);
 });
 
 test("a stop before the script sends nothing", async () => {

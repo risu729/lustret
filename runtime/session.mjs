@@ -31,7 +31,7 @@ const callLimit = minute / 2;
 // How long status waits for an operation to end. The public Worker answers after
 // 45 seconds, with or without a reply.
 const statusLimit = (2 * minute) / 3;
-// For a question whose answer only helps the agent to choose when to try again.
+// For a question whose answer only helps the agent or the owner to go on.
 const askLimit = minute / 12;
 const listLimit = 100;
 // Between two tries to tell the list of all tasks.
@@ -83,7 +83,8 @@ async function limited(call, limit = callLimit) {
 // owner can see of this one.
 // browser.screen is what the owner sees. guest.start gets changed, which it calls
 // when the screen comes or goes. browser.open and browser.quiet serve the owner's
-// takeover.
+// takeover. browser.lastPage resolves to the address that the owner can open again
+// after a stop.
 // files lists the complete files of the task and deletes them all. setAlarm
 // replaces the one alarm of the object, which calls alarm.
 // log writes a line to Workers Logs. See mcp/log.mjs for what it may get.
@@ -112,6 +113,10 @@ export function session({
   sql.exec(`CREATE TABLE IF NOT EXISTS request (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), message TEXT, address TEXT,
     at INTEGER NOT NULL
+  )`);
+  // The page that was open when the browser stopped, until a script runs again.
+  sql.exec(`CREATE TABLE IF NOT EXISTS last_page (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), address TEXT NOT NULL
   )`);
   // An earlier version kept that in another table without the time.
   if (sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'takeover'").toArray().length)
@@ -343,7 +348,7 @@ export function session({
       tabs: new Map(),
       savingAt: null,
       closing: null,
-      // Whether this browser has had the page in which the agent asked.
+      // Whether this browser has had the page that the owner could open again.
       hadPage: false,
       // How the last takeover ended, until something else acts.
       handed: null,
@@ -450,6 +455,8 @@ export function session({
     if (stopping.signal.aborted)
       return finish(coordinator.interrupted(scope, id, profile.revision), null);
     if (!owned.emptied || !script) use();
+    // The agent goes on somewhere else.
+    if (script) sql.exec("DELETE FROM last_page");
     const { revision } = coordinator.dispatch(scope, id, profile.revision).profile;
     const gone = Promise.withResolvers();
     const leave = () => gone.reject(new Error("Lost browser"));
@@ -628,10 +635,21 @@ export function session({
     return reply ?? outcome;
   }
 
+  // Only a help for the owner, so the save goes on without it.
+  async function keepPage({ browser }) {
+    const address = await limited(() => browser.lastPage(), askLimit).catch(() => null);
+    // An owner who has not opened the page again can still do that later.
+    if (address) sql.exec("INSERT OR REPLACE INTO last_page VALUES (1, ?)", address);
+  }
   async function stopIdle(owned, scope) {
+    // No operation can start any more when this is called.
+    async function close() {
+      if (!owned.closing) await keepPage(owned);
+      await owned.browser.close();
+    }
     try {
       const { revision } = coordinator.status(scope).profile;
-      const { browser, lease } = owned;
+      const { lease } = owned;
       // One turn without a wait writes both records, or neither.
       function saved(...args) {
         const state = coordinator.saved(...args);
@@ -645,7 +663,7 @@ export function session({
         scope,
         revision,
         lease: lease.signal,
-        browser,
+        browser: { close },
         guest: { snapshot: () => guest.snapshot(), stop },
       });
       if (owned.closing) coordinator.end(scope);
@@ -805,6 +823,11 @@ export function session({
     const [row] = sql.exec("SELECT message, address, at FROM request").toArray();
     return row ?? { message: "", address: null, at: null };
   }
+  // The page that a stopped browser has lost.
+  function lostPage(asks) {
+    const [row] = sql.exec("SELECT address FROM last_page").toArray();
+    return (asks ? asked().address : null) ?? row?.address ?? null;
+  }
 
   // The takeover that a page can join. pending is one that still waits for its
   // browser.
@@ -857,7 +880,9 @@ export function session({
     else if (seen?.asks) {
       state = "asking";
       since = asked().at;
-    }
+    } else if (!running && seen?.state.profile.phase === "idle")
+      // Nothing goes on, but until then the owner can start the browser again.
+      until = seen.state.profile.expiresAt;
     return { task, profile, state: seen && state, running, since, until };
   }
   // Everything that a page of the owner shows. note says how the last takeover
@@ -867,9 +892,11 @@ export function session({
     const seen = view();
     if (!seen) return { over: true, note: pages.get(page).note };
     const { state, owner, operation, working, asks } = seen;
+    const browser = browserState();
+    const lost = browser === "stopped" ? lostPage(asks) : null;
     return {
       profile: read().profile,
-      browser: browserState(),
+      browser,
       // A script of the agent runs.
       working,
       since: run?.since ?? null,
@@ -880,6 +907,7 @@ export function session({
       ...(owner?.holds(page) && { hands: owner.state() }),
       screen: run?.browser?.screen.number() ?? null,
       note: pages.get(page).note ?? run?.handed ?? null,
+      ...(lost && { lost }),
       ...signIns(),
     };
   }
@@ -924,7 +952,7 @@ export function session({
       changed: announce,
       finished: handBack,
       asked: asks,
-      address: asks && !run?.hadPage ? asked().address : null,
+      address: run?.hadPage ? null : lostPage(asks),
     });
     pending = owner;
     if (run) run.handed = null;
