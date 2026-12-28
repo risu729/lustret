@@ -37,7 +37,6 @@ not reached are not among them.
 | `file request failed` | `method`, `error` | The bucket did not answer the mount |
 | `screen not started`, `takeover refused` | `error`, `reason` | The owner cannot see the browser or act in it |
 | `site not reached` | `reason` | A connection of Chrome that failed |
-| `gateway trial` | `round`, `network`, `policy`, `by`, `opened`, `end`, `ms` | One connection of the temporary [Gateway trial](../runtime/gateway-trial.mjs) |
 | `vault not opened`, `vault request failed`, `service request failed` | `reason` | Managed Pateat got no answer |
 | `login refused` | `reason` | The Access assertion was not valid or could not be checked. Other refused logins only have their status in Cloudflare's line |
 | `request failed` | `error` | The public Worker answered 500 |

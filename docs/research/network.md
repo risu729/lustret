@@ -76,22 +76,37 @@ exit visible to an origin are four different observations.
   and outside every boundary. A gap in an exclusion list can send an unrelated
   range toward the network's default route.
 
-## Blocking private destinations in Gateway (trial, no result yet)
+## Blocking destinations in Gateway for one virtual network
 
 If Lustret passed the name of a site to the binding, Gateway would resolve it
 and the account's hostname routes would apply. Gateway would then have to block
-private addresses, for example with a network policy that names Lustret's own
-virtual network. The documentation says that Gateway's network policies apply to
-`cf1:network`, but not whether the Virtual Network selector matches Workers VPC.
+private addresses. The documentation says that Gateway's network policies apply
+to `cf1:network`, but not whether the Virtual Network selector matches Workers
+VPC. It does, as a trial in the running private Worker showed on 2026-12-28 UTC.
 
-On 2026-12-28 at 10:41 UTC (19:41 JST) the owner approved a trial in the running
-private Worker, with a temporary network, policy and binding that are deleted
-afterwards. The policy blocks the addresses of `dns.google` on that network. The
-[probe](../../runtime/gateway-trial.mjs) connects by name, IPv4 and IPv6, before
-and after the policy exists, through that network and through the default one,
-and does the same for Quad9. Gateway
-[opens a connection before it applies a policy](https://developers.cloudflare.com/cloudflare-one/traffic-controls/order-of-enforcement/#filter-tcp-syn-packets-with-cloudflare-network-firewall),
-so only bytes that come back count as success.
+The Worker had a second binding, `cf1:vnet:<ID>`, to a temporary virtual network
+without routes. A temporary policy blocked the four addresses of `dns.google` on
+that network only. A
+[probe](https://github.com/risu729/lustret/blob/51cdde90100c468fd41e266d4ae1c827b0159142/runtime/gateway-trial.mjs)
+connected to port 443 of `dns.google` and of Quad9, each by name, by two IPv4
+and by two IPv6 addresses, and waited for a TLS handshake:
+
+| Through | To | Before the policy, 13:26 | Two minutes after it, 13:33 |
+| --- | --- | --- | --- |
+| The temporary network | `dns.google` | 5 of 5 | 0 of 5 |
+| The temporary network | Quad9 | 5 of 5 | 5 of 5 |
+| The default network | Both | 10 of 10 | 10 of 10 |
+
+- A policy on destination addresses also stops a connection by name.
+- `connect()` succeeds for a blocked destination too, and the stream then ends
+  without a byte after 8 to 26 ms. Gateway
+  [opens a connection before it applies a policy](https://developers.cloudflare.com/cloudflare-one/traffic-controls/order-of-enforcement/#filter-tcp-syn-packets-with-cloudflare-network-firewall).
+  An open connection therefore does not show that a site was reached.
+- A name with a hostname route left through its tunnel from the temporary
+  network as well, according to Gateway's log.
+
+Private addresses were not tried. The network, the policy and the binding were
+temporary, and Lustret still connects to addresses that the Worker has checked.
 
 ## What Chrome sends around its proxy
 

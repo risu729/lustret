@@ -13,7 +13,6 @@ import {
 } from "./caller.mjs";
 import { containerGuest, lendProfile, stopContainer } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
-import { requested, runTrial } from "./gateway-trial.mjs";
 import { prepareManaged } from "./managed-package.mjs";
 import { loanLimit } from "./move.mjs";
 import { connectSite } from "./network.mjs";
@@ -426,15 +425,12 @@ export class Files extends ContainerEntrypoint {
 // Where the proxy in each Container asks for a connection to a site.
 export class Network extends ContainerEntrypoint {
   [respond](request) {
-    const { NETWORK: route, TRIAL: trial, BLOCKED_HOSTS: blocked } = this.env;
-    const log = logger({ task: this.ctx.props.task });
-    const waitUntil = (work) => this.ctx.waitUntil(work);
-    const chosen = trial && requested(new URL(request.url).searchParams.get("to"), blocked);
-    if (chosen) {
-      waitUntil(runTrial(chosen, { trial, default: route }, log));
-      return new Response(null, { status: 502 });
-    }
-    return connectSite(request, { route, blocked, waitUntil, log });
+    return connectSite(request, {
+      route: this.env.NETWORK,
+      blocked: this.env.BLOCKED_HOSTS,
+      waitUntil: (work) => this.ctx.waitUntil(work),
+      log: logger({ task: this.ctx.props.task }),
+    });
   }
 }
 
