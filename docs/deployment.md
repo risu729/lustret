@@ -77,6 +77,8 @@ settings again.
 | `ACCESS_ISSUER`, `ACCESS_AUDIENCE` | What the Access assertion must name | public |
 | `OWNER_SUBJECT` | The only user | public |
 | `BLOCKED_HOSTS` | The owner's hosts, which Chrome may not open | private |
+| `NETWORKS` | More virtual networks, such as `first=<ID> second=<ID>`. Can be empty | private, at build time |
+| `PROBE_TARGETS` | Temporary, for the [Gateway probe](../runtime/gateway-probe.mjs) | private |
 
 The release also sends the account ID to the private Worker, with the IDs of
 both Workers, which it reads from Cloudflare. A Worker that is deleted and

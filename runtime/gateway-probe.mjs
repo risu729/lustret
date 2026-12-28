@@ -8,10 +8,11 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { routeOf } from "./networks.mjs";
 
-export const trigger = "gateway-probe.example.com:80";
+const trigger = "gateway-probe.example.com:80";
 
-// A web server answers this. An SSH server speaks first. Gateway opens a connection
-// before it applies a policy, so an open connection alone proves nothing.
+// A web server answers this. An SSH server speaks first. A server that says nothing
+// looks like a blocked one, and so does one that is down. So only a row in Gateway's
+// log that names the policy shows that it blocked a connection.
 const request = new TextEncoder().encode(
   "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n",
 );
@@ -51,45 +52,57 @@ export async function probe(route, address, { limit = 4000, held = new Set() } =
 // PROBE_TARGETS lists a network and an address there, such as default=192.0.2.1:22,
 // separated by spaces. The log names each by its place in the list. Nothing else gets
 // a connection. The list needs a public site for each network, which has to answer.
+const pair = /^([a-z][a-z0-9]{0,31})=(\S+:\d{1,5})$/u;
 const targetsOf = ({ PROBE_TARGETS: list }) =>
   list
     .split(/\s+/u)
     .filter(Boolean)
     .map((text, index) => {
-      const at = text.indexOf("=");
-      return { network: text.slice(0, at), target: index + 1, address: text.slice(at + 1) };
+      const [, network, address] = pair.exec(text) ?? [];
+      return { network, target: index + 1, address };
     });
 
 let running = false;
 
-// A page knows this public code, so it could ask for rounds without end.
-export async function runProbe(env, log, limit) {
+// A page knows this public code, so it could ask for rounds without end. A Worker has
+// 30 seconds after its answer. What has not started after most of them is not tried.
+export async function runProbe(env, log, { limit, deadline = 24_000 } = {}) {
   if (running) return;
   running = true;
   try {
     const round = crypto.randomUUID();
+    const until = Date.now() + deadline;
     const targets = targetsOf(env);
-    // A Worker may open six connections at once and has 30 seconds after its answer. One
-    // that never opened can keep its place after close(), and another would then wait and
-    // look silent.
+    // A Worker may open six connections at once. One that never opened can keep its place
+    // after close(), and another would then wait and look silent.
     const held = new Set();
     while (targets.length) {
       // oxlint-disable-next-line no-await-in-loop -- See above.
       await Promise.race([Promise.all(held), delay(500)]);
-      const places = Math.min(4, 6 - held.size);
+      const places = Date.now() < until ? Math.min(4, 6 - held.size) : 0;
       const next = targets.splice(0, places || targets.length);
       // oxlint-disable-next-line no-await-in-loop -- See above.
       await Promise.all(
         next.map(async ({ network, target, address }) => {
-          const route = routeOf(env, network);
+          const route = network && routeOf(env, network);
           let result = { end: "not tried" };
-          if (!route) result = { end: "no route" };
+          // An entry in another form could have an address in place of the name.
+          if (!network) result = { end: "malformed" };
+          else if (!route) result = { end: "no route" };
           else if (places) result = await probe(route, address, { limit, held });
-          log("gateway probe", { round, network, target, ...result });
+          log("gateway probe", { round, ...(network && { network }), target, ...result });
         }),
       );
     }
   } finally {
     running = false;
   }
+}
+
+// The answer to the request of the guest's proxy that starts a round, or null for a
+// usual one.
+export function startProbe(asked, { env, waitUntil, log }) {
+  if (new URL(asked.url).searchParams.get("to") !== trigger) return null;
+  waitUntil(runProbe(env, log));
+  return new Response(null, { status: 502 });
 }
