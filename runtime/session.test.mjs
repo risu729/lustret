@@ -135,6 +135,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
         return [page(1)];
       },
       open: async (url) => void log.push(["open", url]),
+      lastPage: async () => (await faults.lastPage?.()) ?? null,
       screen,
       async close() {
         log.push("close");
@@ -2237,6 +2238,90 @@ test("a stopped browser starts again for the owner", async (t) => {
   await turn();
   assert.equal(again.now().hands.lost, null);
   assert.equal(state.names().filter((name) => name === "open").length, 1);
+});
+
+test("the owner finds a browser that stopped by itself and its last page", async (t) => {
+  const site = "https://shop.example/cart";
+  let last = site;
+  const state = setup(t, { lastPage: () => last });
+  const { task } = state.pool.tasks
+    .keys()
+    .map((id) => ({ task: id }))
+    .next().value;
+  const list = () => {
+    const { tasks, stopped } = state.pool.overview();
+    return [tasks.map((one) => one.state), stopped];
+  };
+  const { next } = await state.execute(state.first);
+  await turn();
+  assert.deepEqual(list(), [["idle"], []]);
+  const until = state.at + day;
+  await state.until(state.at + 4 * minute);
+  await turn();
+  assert.deepEqual(list(), [[], [{ task, profile: null, until }]]);
+  const screen = visit(state);
+  assert.deepEqual(
+    [screen.now().browser, screen.now().startable, screen.now().lost],
+    ["stopped", true, site],
+  );
+  assert.equal((await screen.start()).hands.lost, site);
+  assert.deepEqual(list(), [["owner"], []]);
+
+  // An owner who opened nothing finds the same page after the next stop.
+  last = null;
+  screen.ask({ return: true });
+  await screen.reach((message) => message.startable);
+  screen.ask({ stop: true });
+  await screen.reach((message) => message.browser === "stopped");
+  assert.equal(screen.now().lost, site);
+  assert.equal((await screen.start()).hands.lost, site);
+  screen.ask({ open: true });
+  assert.deepEqual(state.log.at(-1), ["open", site]);
+  screen.ask({ return: true });
+  await screen.reach((message) => message.startable);
+
+  // A script goes on somewhere else, so nothing is left to open again.
+  assert.deepEqual(await state.execute(next), { refused: "stale_operation" });
+  await state.execute((await state.call("status")).next);
+  await state.until(state.at + 4 * minute);
+  assert.equal(screen.now().browser, "stopped");
+  assert.equal("lost" in screen.now(), false);
+  await state.call("close_session");
+  await turn();
+  assert.deepEqual(list(), [[], []]);
+});
+
+test("no last page stays after the site data is cleared or the task is closed", async (t) => {
+  let last = "https://shop.example/cart";
+  let asked = 0;
+  const lastPage = () => {
+    asked += 1;
+    return last;
+  };
+  const wiped = { cleared: true, tabs: [] };
+  const state = setup(t, { profile: "shop", lastPage, clear: () => wiped });
+  const { next } = await state.execute(state.first);
+  await state.until(state.at + 4 * minute);
+  const screen = visit(state);
+  assert.equal(screen.now().lost, last);
+  last = null;
+  const site = { site: "shop.example", confirm: "shop.example" };
+  const cleared = await state.call("clear_site_data", { operation: next, ...site });
+  await state.until(state.at + 4 * minute);
+  assert.deepEqual([screen.now().browser, "lost" in screen.now()], ["stopped", false]);
+  await state.execute(cleared.next);
+  assert.equal(asked, 2);
+  await state.call("close_session");
+  assert.equal(asked, 2);
+});
+
+test("a browser that does not tell its last page is saved all the same", async (t) => {
+  const state = setup(t, { lastPage: failed });
+  await state.execute(state.first);
+  await state.until(state.at + 4 * minute);
+  assert(state.lines.some(([message]) => message === "browser saved"));
+  const screen = visit(state);
+  assert.deepEqual([screen.now().startable, "lost" in screen.now()], [true, false]);
 });
 
 test("a profile in use is a refusal that the owner's page can explain", async (t) => {

@@ -200,11 +200,12 @@ async function show(client, tab) {
   await Promise.race([shown, later(showLimit)]).catch(ignore);
 }
 
+const byUse = (a, b) => Date.parse(b.lastUsed) - Date.parse(a.lastUsed);
 // The tab that the script used last. Browse marks every tab of a running script,
 // but also the ones in captured, where an earlier script still captures something.
 function usedTab(tabs, captured) {
   const used = tabs.filter(({ busy, tab }) => busy && !captured.has(tab));
-  return used.toSorted((a, b) => Date.parse(b.lastUsed) - Date.parse(a.lastUsed))[0]?.tab;
+  return used.toSorted(byUse)[0]?.tab;
 }
 
 // Follow a running script until it ends. A script that calls handoff() or
@@ -257,6 +258,14 @@ async function withClient({ container, lease }, action) {
 export const openTabs = (guest) => withClient(guest, listTabs);
 export const openPage = (guest, url) =>
   withClient(guest, async (client) => show(client, await openTab(client, { url })));
+// The address of the site that was used last, or null without one. Browse does not
+// tell which tab is in front.
+export const lastPage = (guest) =>
+  withClient(guest, async (client) => {
+    const tabs = await readTabs(client);
+    const found = tabs.toSorted(byUse).map(({ url }) => addressOf(url));
+    return found.find(Boolean) ?? null;
+  });
 // Also end what earlier scripts left running.
 export const quietTabs = (guest) =>
   withClient(guest, async (client) => {

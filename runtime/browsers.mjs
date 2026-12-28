@@ -59,7 +59,8 @@ export function ownerBrowsers(storage, clock = Date.now) {
   )`);
   // The profiles that have lost logins, until an agent has been told.
   sql.exec("CREATE TABLE IF NOT EXISTS lost_profiles (name TEXT PRIMARY KEY)");
-  // What the owner can see of each task. state is empty once that is nothing.
+  // What the owner can see of each task. state is empty once nothing goes on. The
+  // owner can still start its browser again if shown_times has an end then.
   sql.exec(`CREATE TABLE IF NOT EXISTS shown_tasks (
     task TEXT PRIMARY KEY, version INTEGER NOT NULL, at INTEGER NOT NULL,
     profile TEXT, state TEXT, running INTEGER NOT NULL
@@ -280,6 +281,14 @@ export function ownerBrowsers(storage, clock = Date.now) {
           listed,
         )
         .toArray();
+      const stopped = sql
+        .exec(
+          `SELECT task, profile, until FROM shown_tasks JOIN shown_times USING (task, version)
+           WHERE state IS NULL AND until > ? ORDER BY at DESC, task LIMIT ?`,
+          clock(),
+          listed,
+        )
+        .toArray();
       const profiles = sql.exec(`SELECT * FROM kept_profiles ${recent}`, listed).toArray();
       return {
         browsers,
@@ -291,6 +300,9 @@ export function ownerBrowsers(storage, clock = Date.now) {
           keptUntil: snapshot === null ? null : at + kept,
         })),
         tasks: tasks.map(({ running, ...task }) => Object.assign(task, { running: running === 1 })),
+        // On their own, because a page from before this version stops at a state that
+        // it does not know.
+        stopped: stopped.map(({ task, profile, until }) => ({ task, profile, until })),
       };
     },
     // Also for the owner's page, in milliseconds. offset is how many minutes

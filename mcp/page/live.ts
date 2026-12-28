@@ -1,6 +1,6 @@
 // The list of all tasks. One connection to it stays open while the owner goes from
 // one page to another, so that the next page knows at once what runs.
-import { type Statistics, type Tasks, address, asking, pause } from "./tasks.ts";
+import { type Statistics, type Stopped, type Tasks, address, asking, pause } from "./tasks.ts";
 
 export interface Known {
   // What the runtime last told, and null before that.
@@ -15,6 +15,15 @@ export interface Known {
 }
 type Message = { stop: string } | { statistics: number };
 export type Live = ReturnType<typeof watch>;
+
+// A runtime from before does not tell what has stopped.
+const listOf = ({ stopped = [], ...all }: Tasks & { stopped?: Stopped[] }): Tasks => ({
+  ...all,
+  tasks: [
+    ...all.tasks,
+    ...stopped.map((one) => ({ ...one, state: "stopped" as const, running: false, since: null })),
+  ],
+});
 
 export function watch(window: Window & typeof globalThis) {
   const { document, WebSocket } = window;
@@ -76,7 +85,7 @@ export function watch(window: Window & typeof globalThis) {
         change({ statistics });
         return;
       }
-      tell(all, { losses: 0, returns: known.returns + (known.losses > 0 ? 1 : 0) });
+      tell(listOf(all), { losses: 0, returns: known.returns + (known.losses > 0 ? 1 : 0) });
     });
     next.addEventListener("close", ({ reason }) => end(reason));
   }
@@ -85,7 +94,7 @@ export function watch(window: Window & typeof globalThis) {
   async function first() {
     const answer = await window.fetch("/live");
     const all = answer.ok ? await answer.json() : null;
-    if (all && known.all === null) tell(all);
+    if (all && known.all === null) tell(listOf(all));
   }
   // The next try can be a minute away.
   function hurry() {

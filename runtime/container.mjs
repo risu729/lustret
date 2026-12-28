@@ -4,7 +4,7 @@ import { mountFiles } from "./mount.mjs";
 import { moveProfile, profileLoan } from "./move.mjs";
 import { Refusal } from "./refusal.mjs";
 import { keepScreen } from "./screen.mjs";
-import { openPage, openTabs, quietTabs, runScript } from "./script.mjs";
+import { lastPage, openPage, openTabs, quietTabs, runScript } from "./script.mjs";
 
 // Every program starts through exec. This one only keeps the container up.
 const entrypoint = ["/usr/bin/sleep", "infinity"];
@@ -138,6 +138,7 @@ export function containerGuest({
           return outcome;
         },
         open: (url) => openPage({ container, lease: signal }, url),
+        lastPage: () => lastPage({ container, lease: signal }),
         quiet: () => quietTabs({ container, lease: signal }),
         report: () => files.report(),
         async close() {

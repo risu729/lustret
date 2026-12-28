@@ -32,6 +32,8 @@ export interface State {
   hands?: Hands;
   // Which start of Selkies shows the browser.
   screen?: number | null;
+  // The page that a stopped browser had open. The owner can open it again.
+  lost?: string;
   note?: string | Refusal | null;
   signIns?: SignIn[];
 }
@@ -112,12 +114,13 @@ export const card = (
   text: string,
   { button = null, urgent = false, ready = true }: Partial<Card> = {},
 ): Card => ({ title, text, button, urgent, ready });
+const comesBack = "Logins come back, open pages do not.";
 const shows = (name: string) => `The next use of "${name}" shows here.`;
 export const unused = (name: string) => card("Not in use", shows(name));
 
 // name is that of the profile, if the task has one that is kept.
 export function describe(state: State, name: string | null): Card | Panel {
-  const { over, browser, working, request, startable = false, control, hands, note } = state;
+  const { over, browser, working, request, startable = false, control, hands, note, lost } = state;
   if (over) return name ? unused(name) : card("Ended", "You can close this page.");
   if (browser === "saving") return card("Saving the browser", "Logins are kept.");
   if (browser === "starting")
@@ -127,13 +130,14 @@ export function describe(state: State, name: string | null): Card | Panel {
     if (note && typeof note === "object")
       return card(...refusal(note, name), { button: "Retry", ready: startable });
     if (request)
-      return card("AI needs you", "The browser stopped. Logins come back, open pages do not.", {
+      return card("AI needs you", `The browser stopped. ${comesBack}`, {
         button,
         urgent: true,
         ready: startable,
       });
     const next = name ? shows(name) : "The next script shows here.";
-    return card("Browser stopped", next, { button, ready: startable });
+    const text = lost ? `Last page: ${new URL(lost).host}. ${comesBack}` : next;
+    return card("Browser stopped", text, { button, ready: startable });
   }
   if (control === "you") {
     if (!hands?.ready) return { status: "Getting ready", who: "you" };
