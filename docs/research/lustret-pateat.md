@@ -287,7 +287,7 @@ A tab has `signIn` only while it changes what the agent does next:
 | --- | --- |
 | `running` | Pateat signs in. It goes once that ends. With a `reason`, such as `captcha-shown`, it waits for a person, except at `challenge` ([below](#a-challenge-can-pass-by-itself)). |
 | `failed` | The sign-in ended without success. `reason` has Pateat's code, such as `retry-limit`. |
-| `not_started` | Pateat saw a login form and cannot start. `reason` says why. |
+| `not_started` | Pateat saw a login form and cannot start. `reason` says why. `origin-busy` means that another tab signs in to the same site or waits for a person there. |
 | `choose_account`, `unknown_account`, `rejected`, `stopped`, `paused` | As [above](#choosing-an-account). |
 
 A tab without a login form, a tab that is signed in and a sign-in that worked
