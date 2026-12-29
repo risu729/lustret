@@ -134,7 +134,8 @@ and after the policy that now blocks private addresses on every virtual network:
   seconds of the probe. The same target changed between these.
 - Older policies already blocked a part of the targets before 05:06.
 - No other private IPv6 address was tried, neither unique local nor link-local.
-  The same policy lists those ranges.
+  The policy covers those ranges, but no host in them would answer. Gateway logs
+  only connections that open, so such a test would show nothing.
 
 ## What Chrome sends around its proxy
 
