@@ -109,8 +109,32 @@ and by two IPv6 addresses, and waited for a TLS handshake:
   decision `allowedOnNoPolicyMatch`. The account's DNS policies therefore apply
   to a connection by name. No name of a blocking policy was tried.
 
-Private addresses were not tried. The network, the policy and the binding were
-temporary.
+That trial did not try private addresses. The network, the policy and the
+binding were temporary.
+
+### Private addresses
+
+On 2026-12-29 UTC a second
+[probe](https://github.com/risu729/lustret/blob/96c134dfef5846c60e7520806dbbfcf3a51b54ec/runtime/gateway-probe.mjs)
+in the private Worker connected to a public site and to private targets, before
+and after the policy that now blocks private addresses on every virtual network:
+
+| Network | Target | Before the policy, 04:57 | After it, 05:10 | Gateway's log after it |
+| --- | --- | --- | --- | --- |
+| Each of the three | Public site | Answered | Answered | Allowed |
+| Default | Private host | Failed | Failed | Blocked by the policy |
+| Two others | IPv4 loopback | One answered | None answered | Blocked by the policy |
+| Two others | The same as an IPv4-mapped IPv6 address | Failed | Failed | Blocked by the policy |
+| Two others | Public name that resolves to the loopback | One answered | None answered | Blocked by the policy |
+
+- The log had one row for each of the seven private connections, all with the ID
+  of the policy. Only that proves a block.
+- The Worker cannot tell a block from another failure. A blocked connection
+  ended with an error, ended without a byte, or stayed silent for the four
+  seconds of the probe. The same target changed between these.
+- Older policies already blocked a part of the targets before 05:06.
+- No other private IPv6 address was tried, neither unique local nor link-local.
+  The same policy lists those ranges.
 
 ## What Chrome sends around its proxy
 
