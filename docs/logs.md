@@ -37,6 +37,7 @@ not reached are not among them.
 | `file request failed` | `method`, `error` | The bucket did not answer the mount |
 | `screen not started`, `takeover refused` | `error`, `reason` | The owner cannot see the browser or act in it |
 | `site not reached` | `reason` | A connection of Chrome that failed |
+| `gateway probe` | `round`, `network`, `target`, `opened`, `end`, `ms` | One connection of the temporary [Gateway probe](../runtime/gateway-probe.mjs) |
 | `vault not opened`, `vault request failed`, `service request failed` | `reason` | Managed Pateat got no answer |
 | `login refused` | `reason` | The Access assertion was not valid or could not be checked. Other refused logins only have their status in Cloudflare's line |
 | `request failed` | `error` | The public Worker answered 500 |
@@ -52,11 +53,12 @@ address by `REDACTED`. `$metadata.requestId` joins it to Lustret's lines.
 ## What is in them
 
 Lustret's own lines hold only what it made up itself: kinds, IDs, times and
-numbers. [The logger](../mcp/log.mjs) keeps the message of a plain `Error`, a
-fixed text of Lustret or Cloudflare, and only the name of any other kind, since
-a `SyntaxError` quotes its input. Scripts, results, page titles, account names
-and what the vault answers never go into a line. A site that was not reached is
-not named either.
+numbers. The temporary Gateway probe also writes the names of networks.
+[The logger](../mcp/log.mjs) keeps the message of a plain `Error`, a fixed text
+of Lustret or Cloudflare, and only the name of any other kind, since a
+`SyntaxError` quotes its input. Scripts, results, page titles, account names and
+what the vault answers never go into a line. A site that was not reached is not
+named either.
 
 Cloudflare's lines have the address and headers of a request. It
 [hides](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#fetch-request-data)

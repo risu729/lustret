@@ -13,6 +13,7 @@ const settings = {
   runtime: [
     "FILES_HOST",
     "BLOCKED_HOSTS",
+    "PROBE_TARGETS",
     "CLOUDFLARE_ACCOUNT_ID",
     "MCP_WORKER_ID",
     "RUNTIME_WORKER_ID",

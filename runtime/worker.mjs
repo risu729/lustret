@@ -13,6 +13,7 @@ import {
 } from "./caller.mjs";
 import { containerGuest, lendProfile, stopContainer } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
+import { startProbe } from "./gateway-probe.mjs";
 import { prepareManaged } from "./managed-package.mjs";
 import { loanLimit } from "./move.mjs";
 import { connectSite } from "./network.mjs";
@@ -425,11 +426,15 @@ export class Files extends ContainerEntrypoint {
 // Where the proxy in each Container asks for a connection to a site.
 export class Network extends ContainerEntrypoint {
   [respond](request) {
+    const log = logger({ task: this.ctx.props.task });
+    const waitUntil = (work) => this.ctx.waitUntil(work);
+    const probing = startProbe(request, { env: this.env, waitUntil, log });
+    if (probing) return probing;
     return connectSite(request, {
       route: this.env.NETWORK,
       blocked: this.env.BLOCKED_HOSTS,
-      waitUntil: (work) => this.ctx.waitUntil(work),
-      log: logger({ task: this.ctx.props.task }),
+      waitUntil,
+      log,
     });
   }
 }

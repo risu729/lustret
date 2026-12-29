@@ -35,6 +35,7 @@ const profileName = v.pipe(
   v.maxLength(64),
   v.regex(new RegExp(String.raw`^[^\s${marks}](?:[^${marks}]*[^\s${marks}])?$`)),
 );
+const networkName = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9]{0,31}$/));
 const tab = bounded(64);
 export const accounts = list(uuid, limits.accounts);
 // A bare host name. The runtime finds the registrable domain.
@@ -220,12 +221,20 @@ const receipt = {
 // Validate the private reply as strictly as the request. A new runtime
 // property cannot silently become a tool result.
 export const outputs = {
-  open_session: v.strictObject({ task: uuid, next: uuid, profile: v.optional(uuid) }),
+  open_session: v.strictObject({
+    task: uuid,
+    next: uuid,
+    // The private Worker is released first. It will soon name the networks.
+    network: v.optional(networkName),
+    profile: v.optional(uuid),
+  }),
   list_profiles: v.strictObject({
+    networks: v.optional(list(networkName)),
     profiles: list(
       v.strictObject({
         profile: uuid,
         name: profileName,
+        network: v.optional(networkName),
         // Null before its first use.
         lastUsed: v.nullable(time),
         busy: v.boolean(),
