@@ -1,4 +1,4 @@
-// The networks of the account besides the default one. A release
+// The networks of the account through which a task can reach sites. A release
 // names them, so neither their names nor their IDs are in the repository.
 export const standard = "default";
 const prefix = "NETWORK_";

@@ -1,6 +1,6 @@
-// A stand-in for the virtual network. It answers every connection as one small
-// site. A page and a WebSocket return the address that was asked for. An upload
-// comes back as it was.
+// A stand-in for a virtual network. It answers every connection as one small
+// site. A page and a WebSocket return the name of the network and the address that
+// was asked for. An upload comes back as it was.
 const lines = (...text) => `${text.join("\r\n")}\r\n\r\n`;
 const bytes = (text) => new TextEncoder().encode(text);
 
@@ -26,8 +26,9 @@ async function reply(head, body, address) {
 }
 
 export default {
-  async connect(socket) {
+  async connect(socket, { NAME: name }) {
     const { localAddress } = await socket.opened;
+    const place = `${name} ${localAddress}`;
     const writer = socket.writable.getWriter();
     let received = "";
     for await (const text of socket.readable.pipeThrough(new TextDecoderStream())) {
@@ -36,7 +37,7 @@ export default {
       const body = received.slice(head.length + 4);
       const length = Number(/^content-length: (\d+)/imu.exec(head)?.[1] ?? 0);
       if (received.length < head.length + 4 + length) continue;
-      await writer.write(await reply(head, body, localAddress));
+      await writer.write(await reply(head, body, place));
       received = "";
     }
   },

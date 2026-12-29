@@ -13,10 +13,10 @@ import {
 } from "./caller.mjs";
 import { containerGuest, lendProfile, stopContainer } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
-import { startProbe } from "./gateway-probe.mjs";
 import { prepareManaged } from "./managed-package.mjs";
 import { loanLimit } from "./move.mjs";
 import { connectSite } from "./network.mjs";
+import { networksOf, routeOf, standard } from "./networks.mjs";
 import { answerService, isService } from "./service.mjs";
 import { session } from "./session.mjs";
 import { storage } from "./storage.mjs";
@@ -100,11 +100,11 @@ export class Browsers extends OwnObject {
       this.#browsers.release(run, state);
       this.#push();
     },
-    create: (profile, name) => {
-      this.#browsers.create(profile, name);
+    create: (...args) => {
+      this.#browsers.create(...args);
       this.#push();
     },
-    open: (profile) => this.#browsers.open(profile),
+    open: (...args) => this.#browsers.open(...args),
     tell: (task, state) => {
       this.#browsers.tell(task, state);
       this.#push();
@@ -245,8 +245,10 @@ export class Task extends OwnObject {
         const { Files, Network } = exports;
         this.#key = crypto.randomUUID();
         const props = { task, key: this.#key };
+        const network = this.ctx.storage.kv.get("network") ?? standard;
+        const site = Network({ props: { ...props, network } });
         await Promise.all([
-          started.interceptOutboundHttp("network.lustret.internal", Network({ props })),
+          started.interceptOutboundHttp("network.lustret.internal", site),
           started.interceptOutboundHttp("files.lustret.internal", Files({ props })),
         ]);
       },
@@ -274,8 +276,10 @@ export class Task extends OwnObject {
     };
   }
   [operations] = {
-    open: (profile) => {
+    open: (profile, network) => {
       const opened = this.#session.open({ owner, task: this.ctx.id.name, authorization, profile });
+      // Each browser of this task uses it, whatever a later task chooses.
+      this.ctx.storage.kv.put("network", network);
       this.#session.startEarly();
       return opened;
     },
@@ -426,15 +430,11 @@ export class Files extends ContainerEntrypoint {
 // Where the proxy in each Container asks for a connection to a site.
 export class Network extends ContainerEntrypoint {
   [respond](request) {
-    const log = logger({ task: this.ctx.props.task });
-    const waitUntil = (work) => this.ctx.waitUntil(work);
-    const probing = startProbe(request, { env: this.env, waitUntil, log });
-    if (probing) return probing;
+    const { task, network } = this.ctx.props;
     return connectSite(request, {
-      route: this.env.NETWORK,
-      blocked: this.env.BLOCKED_HOSTS,
-      waitUntil,
-      log,
+      route: routeOf(this.env, network),
+      waitUntil: (work) => this.ctx.waitUntil(work),
+      log: logger({ task }),
     });
   }
 }
@@ -469,18 +469,29 @@ export class Runtime extends WorkerEntrypoint {
     const { Browsers: shared, Task: tasks } = this.ctx.exports;
     if (name === "open_session") {
       const known = shared.getByName(owner);
-      const { newProfile } = args;
+      const networks = networksOf(this.env);
+      const { newProfile, network: chosen = null } = args;
       let { profile = null } = args;
+      let network = chosen ?? standard;
+      if (!networks.includes(network)) return { refused: "unknown_network" };
       if (newProfile !== undefined) {
         if (profile !== null) return { refused: "two_profiles" };
         profile = crypto.randomUUID();
-        await ask(this.env, known, "create", profile, newProfile);
-      } else if (profile !== null && !(await ask(this.env, known, "open", profile)))
-        return { refused: "unknown_profile" };
-      const opened = await ask(this.env, tasks.getByName(crypto.randomUUID()), "open", profile);
-      return { ...opened, ...(profile !== null && { profile }) };
+        await ask(this.env, known, "create", profile, newProfile, network);
+      } else if (profile !== null) {
+        network = await ask(this.env, known, "open", profile, chosen);
+        if (network === null) return { refused: "unknown_profile" };
+        // Another exit than the usual one could cost the logins, so never replace it.
+        if (!networks.includes(network)) return { refused: "unknown_network" };
+      }
+      const task = tasks.getByName(crypto.randomUUID());
+      const opened = await ask(this.env, task, "open", profile, network);
+      return { ...opened, network, ...(profile !== null && { profile }) };
     }
-    if (name === "list_profiles") return ask(this.env, shared.getByName(owner), "list");
+    if (name === "list_profiles") {
+      const listed = await ask(this.env, shared.getByName(owner), "list");
+      return { networks: networksOf(this.env), ...listed };
+    }
     const { task, ...rest } = args;
     return ask(this.env, tasks.getByName(task), "call", name, rest);
   }

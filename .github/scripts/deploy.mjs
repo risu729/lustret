@@ -10,14 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const settings = {
-  runtime: [
-    "FILES_HOST",
-    "BLOCKED_HOSTS",
-    "PROBE_TARGETS",
-    "CLOUDFLARE_ACCOUNT_ID",
-    "MCP_WORKER_ID",
-    "RUNTIME_WORKER_ID",
-  ],
+  runtime: ["FILES_HOST", "CLOUDFLARE_ACCOUNT_ID", "MCP_WORKER_ID", "RUNTIME_WORKER_ID"],
   mcp: ["MCP_HOST", "FILES_HOST", "ACCESS_ISSUER", "ACCESS_AUDIENCE", "OWNER_SUBJECT"],
 };
 

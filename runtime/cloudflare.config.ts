@@ -32,14 +32,12 @@ export default defineConfig({
     // Nothing here is for the public: the Worker has no address of its own.
     assets: { htmlHandling: "none", notFoundHandling: "none", runWorkerFirst: true },
     env: {
-      // The way to the sites, and also to the owner's private hosts. The relay
-      // refuses those.
+      // The ways to the sites, and also to the owner's private hosts. A policy in
+      // Gateway refuses those. See docs/deployment.md.
       NETWORK: bindings.vpcNetwork({ networkId: "cf1:network" }),
-      // Only the temporary gateway-probe.mjs uses these and its targets.
       ...networkBindings(networks, (id: string) =>
         bindings.vpcNetwork({ networkId: `cf1:vnet:${id}` }),
       ),
-      PROBE_TARGETS: bindings.secret(),
       // The code uses ctx.exports. With this binding the deployment reads the ID
       // of the class from the new version, which its token may read. Otherwise
       // it asks for the list of all classes in the account.
@@ -48,8 +46,6 @@ export default defineConfig({
       FILES: bindings.r2({ name: "lustret-files" }),
       // The public host of the links to files, as in the public Worker.
       FILES_HOST: bindings.secret(),
-      // The owner's own hosts, separated by spaces. The relay refuses them.
-      BLOCKED_HOSTS: bindings.secret(),
       // The Workers that may call this one and its objects, and the account that
       // their tokens name. A release reads the IDs from Cloudflare.
       CLOUDFLARE_ACCOUNT_ID: bindings.secret(),

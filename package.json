@@ -9,7 +9,6 @@
     "@valibot/to-json-schema": "1.8.1",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
-    "ipaddr.js": "2.5.0",
     "jose": "6.3.1",
     "lucide-react": "1.96.0",
     "react": "19.3.1",

@@ -233,7 +233,8 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
   state.reopen();
   shared.tasks.set(id, state);
   const opened = state.task.open({ ...scope, task: id, profile });
-  v.parse(outputs.open_session, opened);
+  // The private Worker adds the network.
+  v.parse(outputs.open_session, { ...opened, network: "default" });
   state.first = opened.next;
   return state;
 }
@@ -2497,6 +2498,7 @@ test("the first operation uses the browser that has started before it", async (t
   assert.deepEqual(state.pool.list().profiles[0], {
     profile: "shop",
     name: "Shop",
+    network: "default",
     lastUsed: null,
     busy: false,
   });

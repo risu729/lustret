@@ -29,8 +29,9 @@ const binding = (given) => ({
   props: given,
 });
 
-// log gets every line that the Worker writes.
-function serve(directory, log = () => {}) {
+// log gets every line that the Worker writes. second is whether there is another
+// network than the default one.
+function serve(directory, log = () => {}, second = true) {
   return new Miniflare({
     cf: false,
     handleStructuredLogs: ({ message }) => log(message),
@@ -63,6 +64,8 @@ function serve(directory, log = () => {}) {
             OTHER: binding({ ...props, consumer: "other" }),
             WIDER: binding({ ...props, scope: "other" }),
             UNKNOWN: binding({}),
+            // Nothing connects through it here.
+            ...(second && { NETWORK_second: { type: "text", value: "synthetic" } }),
           },
         },
         dev: {
@@ -97,7 +100,10 @@ const create = (server) => call(server, "open_session", { newProfile: "My shop" 
 test("tasks share the kept profiles of one owner", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
-  assert.deepEqual(await call(server, "list_profiles"), { profiles: [] });
+  assert.deepEqual(await call(server, "list_profiles"), {
+    networks: ["default", "second"],
+    profiles: [],
+  });
   const one = await create(server);
   const { profile } = one;
   const two = await call(server, "open_session", { profile });
@@ -120,8 +126,8 @@ test("tasks share the kept profiles of one owner", { timeout: 60_000 }, async (t
   assert.deepEqual(
     listed.map(({ lastUsed, ...rest }) => [rest, lastUsed !== null]),
     [
-      [{ profile: other, name: "My shop", busy: false }, false],
-      [{ profile, name: "My shop", busy: true }, true],
+      [{ profile: other, name: "My shop", network: "default", busy: false }, false],
+      [{ profile, name: "My shop", network: "default", busy: true }, true],
     ],
   );
   assert.deepEqual(await call(server, "close_session", { task: one.task }), { closed: true });
@@ -143,6 +149,33 @@ test("tasks share the kept profiles of one owner", { timeout: 60_000 }, async (t
     assert.deepEqual(await call(server, "open_session", args), { refused: why });
   assert.equal((await call(server, "list_profiles")).profiles.length, 2);
   assert.equal((await call(server, "open_session")).profile, undefined);
+});
+
+test("a task takes a network and its profile keeps it", { timeout: 60_000 }, async (t) => {
+  const directory = await storage(t);
+  const server = serve(directory);
+  const open = (args) => call(server, "open_session", args);
+  assert.equal((await open({})).network, "default");
+  assert.equal((await open({ network: "second" })).network, "second");
+  const { profile, network } = await open({ newProfile: "My shop", network: "second" });
+  assert.equal(network, "second");
+  assert.equal((await open({ profile })).network, "second");
+  assert.equal((await open({ profile, network: "default" })).network, "default");
+  assert.equal((await open({ profile })).network, "default");
+  // A refused choice changes nothing.
+  assert.deepEqual(await open({ profile, network: "third" }), { refused: "unknown_network" });
+  assert.equal((await open({ profile })).network, "default");
+  await open({ profile, network: "second" });
+  await server.dispose();
+
+  // A later release without that network does not quietly use another one.
+  const later = serve(directory, undefined, false);
+  t.after(() => later.dispose());
+  const { networks, profiles } = await call(later, "list_profiles");
+  assert.deepEqual([networks, profiles[0].network], [["default"], "second"]);
+  assert.deepEqual(await call(later, "open_session", { profile }), { refused: "unknown_network" });
+  const chosen = await call(later, "open_session", { profile, network: "default" });
+  assert.equal(chosen.network, "default");
 });
 
 test("the log follows a task and quotes nothing", { timeout: 60_000 }, async (t) => {
@@ -417,7 +450,8 @@ test("a token must name the public Worker", { timeout: 60_000 }, async (t) => {
       .catch(() => ({ status: 500 }));
     return [reply, file.status];
   };
-  assert.deepEqual(await as(await issue(audience, ids.MCP_WORKER_ID)), ['{"profiles":[]}', 404]);
+  const listed = JSON.stringify({ networks: ["default", "second"], profiles: [] });
+  assert.deepEqual(await as(await issue(audience, ids.MCP_WORKER_ID)), [listed, 404]);
   const answers = await Promise.all(
     Object.entries(refused).map(async ([name, [, make]]) => [name, await as(await make())]),
   );

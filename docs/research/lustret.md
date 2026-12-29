@@ -151,7 +151,10 @@ incomplete. Choices made there, all open to change:
   one failure came from the check itself. With the new texts the task was closed
   in 16 conversations instead of 7. No other model or client was tried, and
   small corrections after a review came later.
-- `open_session` takes no network until there is a second one to choose.
+- `open_session` takes the name of a [network](../deployment.md#sites). A saved
+  profile keeps the last choice, because a site can end a login that moves to
+  another address. An unknown name is refused, also if a later release no longer
+  has the network of a profile.
 - `create_upload` and `create_download` return
   [links that need no login](lustret-files.md#links-for-the-client).
 - `clear_site_data` deletes nothing on the first call and does not use the
@@ -343,8 +346,8 @@ Chrome's sandbox needs, so the test
 device and the right to mount. The Containers reach no real site. The
 check does not compare the contents of the saved profile, and it does not prove
 that the image runs in a Cloudflare Container. A
-[test on Cloudflare](lustret-files.md#refusing-private-destinations) covered the
-way to real sites.
+[test on Cloudflare](lustret-files.md#the-earlier-check-in-the-worker) covered
+the way to real sites, before Lustret connected to them by name.
 
 ## Isolation and recovery
 

@@ -117,7 +117,8 @@ run = """
 rm -rf release
 node ../managed/fetch.mjs release
 unset GITHUB_TOKEN
-vite build --mode production
+# A second network for built.mjs.
+NETWORKS="second=20000000-0000-4000-8000-000000000002" vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 # A failed test can leave a container of its task, which would hold up the end.
 node --test --test-force-exit built.mjs
