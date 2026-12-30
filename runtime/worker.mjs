@@ -64,7 +64,11 @@ function vaultOf({ VAULT: vault, VAULT_TOKEN: tokens }) {
   const operation =
     (name) =>
     async (...args) => {
-      using granted = await vault.open(await tokens.getToken());
+      // The call travels right behind the token, which saves a round trip. Recludat
+      // runs it only once it has accepted the token.
+      using granted = vault.open(await tokens.getToken());
+      // A refusal fails the call. Do not report it once more as unhandled.
+      granted.catch(() => {});
       return await granted[name](...args);
     };
   return { session: operation("session"), request: operation("request"), end: operation("end") };
