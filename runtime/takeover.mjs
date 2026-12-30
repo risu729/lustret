@@ -33,6 +33,8 @@ export function takeover({ clock, changed, finished, asked, address }) {
     hand = { id: crypto.randomUUID(), link: new AbortController() };
   };
   let open = null;
+  // The tab of that page.
+  let opened;
   // The screen that ends with this takeover.
   let screen = null;
   let acted = false;
@@ -164,7 +166,9 @@ export function takeover({ clock, changed, finished, asked, address }) {
         startedAt = clock();
         usedAt = startedAt;
         leftAt = startedAt;
-        open = () => browser.open(address).catch(ignore);
+        open = async () => {
+          opened = await browser.open(address).catch(ignore);
+        };
         changed();
       }
       await over.promise;
@@ -178,7 +182,9 @@ export function takeover({ clock, changed, finished, asked, address }) {
       await browser.screen.renew();
       // The site still asks for a person if nobody did anything.
       const unused = result !== "returned" && !acted;
-      return { failed: false, personNeeded: asked && unused, tabs: await browser.quiet() };
+      const tabs = await browser.quiet();
+      // The agent goes on in the page that the owner opened again.
+      return { failed: false, personNeeded: asked && unused, tabs, used: opened && [opened] };
     },
   };
 }

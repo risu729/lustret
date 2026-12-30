@@ -256,8 +256,13 @@ async function withClient({ container, lease }, action) {
 }
 
 export const openTabs = (guest) => withClient(guest, listTabs);
+// Resolves to the number of its tab.
 export const openPage = (guest, url) =>
-  withClient(guest, async (client) => show(client, await openTab(client, { url })));
+  withClient(guest, async (client) => {
+    const tab = await openTab(client, { url });
+    await show(client, tab);
+    return tab;
+  });
 // The address of the site that was used last, or null without one. Browse does not
 // tell which tab is in front.
 export const lastPage = (guest) =>
@@ -274,13 +279,19 @@ export const quietTabs = (guest) =>
   });
 
 // Run one script in the browser of this container, exactly once. A lost client
-// rejects. The script may then still have run.
-export async function runScript({ container, lease, input: { script, tab }, stop }) {
+// rejects. The script may then still have run. tab is the agent's choice. Without
+// one the script goes on in the first tab of last that is still open. used of the
+// outcome is that list for the next script.
+export async function runScript({ container, lease, input: { script, tab, last = [] }, stop }) {
   return withClient({ container, lease }, async (client) => {
+    async function lastTab() {
+      if (last.length === 0) return undefined;
+      const open = new Set((await readTabs(client)).map((one) => one.tab));
+      return last.find((one) => open.has(one));
+    }
     // Without a tab the first page.goto would open one in the background.
-    const target = tab ?? (await openTab(client));
-    // The next script without a tab goes on here.
-    const outcome = (rest) => ({ ...rest, tab: target });
+    const target = tab ?? (await lastTab()) ?? (await openTab(client));
+    const outcome = (rest) => ({ used: [target], ...rest });
     const before = await readTabs(client);
     const earlier = new Set(before.map(requestOf));
     const captured = new Set(before.filter(({ busy }) => busy).map((one) => one.tab));
@@ -308,7 +319,9 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     const tabs = await idleTabs(client);
     if (!result) return outcome({ stopped: true, tabs });
     await show(client, result.asked.tab);
-    return outcome(askedOutcome(result.asked, tabs));
+    // The person acts where the script asked. Such a tab can close itself.
+    const used = [...new Set([result.asked.tab, target])];
+    return outcome({ ...askedOutcome(result.asked, tabs), used });
   });
 }
 
