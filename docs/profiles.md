@@ -20,7 +20,8 @@ rarely a reason to keep one.
 - **Reuse.** Find it with `list_profiles` and pass its ID as `profile`. Pass
   `newProfile` only if none fits. Otherwise each run leaves another profile
   behind.
-- **Recurring jobs.** Give each job a profile of its own and write its name into
+- **Recurring jobs.** Give each job that has to stay signed in a profile of its
+  own and write its name into
   the instructions of the job. Runs of one job must not overlap. A profile is
   deleted after 29 days without use, so a job that runs less often signs in
   again each time and can use a fresh one.
@@ -35,6 +36,10 @@ rarely a reason to keep one.
 
 A saved profile keeps the network that was chosen last. A site can end a login
 that suddenly comes from another address. To use another network for one task
-only, prefer a fresh profile. If the saved one was used, pass its earlier
-network in the next task. `list_profiles` shows the network that each profile
-has now, so note the earlier one before the change.
+only, prefer a fresh profile. If it has to be the saved one:
+
+1. Note its network from `list_profiles` before the change. Afterwards that
+   shows only the new one.
+2. At the end of the work call `open_session` with the profile and the earlier
+   network, then `close_session`. This stores the choice even without a script,
+   so the next task or scheduled job needs no `network`.

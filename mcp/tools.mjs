@@ -83,7 +83,7 @@ export const inputs = {
     network: v.optional(
       about(
         networkName,
-        "The network through which this task reaches websites, a name from networks in list_profiles. Choose another one only if the user asks for it or a site refuses the present one. A saved profile keeps the choice for later tasks, and a site can end a login that comes from another network. So after a change for one task pass the earlier network again in the next one. Omit it to use the one that the profile has, or else default. Some sites always use a network of their own.",
+        "The network through which this task reaches websites, a name from networks in list_profiles. Choose another one only if the user asks for it or a site refuses the present one. A saved profile keeps the choice for later tasks, and a site can end a login that comes from another network. So before a change for one task note its network from list_profiles, and at the end open a session with the profile and that network again. Omit it to use the one that the profile has, or else default. Some sites always use a network of their own.",
       ),
     ),
   }),
