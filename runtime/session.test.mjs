@@ -519,6 +519,55 @@ test("tab handles belong to one browser", async (t) => {
   assert.notEqual(three.tabs[0].tab, eight.tab);
 });
 
+test("a script without a tab goes on in the tab of the last one while that is open", async (t) => {
+  const ran = [];
+  const next = [];
+  const state = setup(t, {
+    run({ script, tab }) {
+      ran.push([script, tab]);
+      return outcome(next.shift());
+    },
+    clear: () => ({ cleared: true, tabs: [page(1), page(2), page(3)] }),
+  });
+  let operation = state.first;
+  // What the script gets, and what is open after it.
+  async function execute(script, tabs, own, extra = {}) {
+    next.push({ tab: own, tabs: tabs.map((id) => page(id)), ...extra.reply });
+    const reply = await state.execute(operation, { script, ...extra.args });
+    operation = reply.next;
+    return reply;
+  }
+  await execute("first", [1], 1);
+  // The site opened another tab. The script's own one stays the choice.
+  const { tabs } = await execute("again", [1, 2], 1);
+  await execute("another", [1, 2, 3], 3, { args: { tab: "new" } });
+  await execute("on", [1, 2, 3], 3);
+  const cleared = await state.call("clear_site_data", {
+    operation,
+    site: "a.example",
+    confirm: "a.example",
+  });
+  operation = cleared.next;
+  await execute("cleared", [1, 2, 3], 3);
+  await execute("back", [1, 2, 3], 1, { args: { tab: tabs[0].tab } });
+  await execute("closes itself", [2], 1);
+  await execute("anew", [2, 4], 4);
+  assert.deepEqual(ran, [
+    ["first", null],
+    ["again", 1],
+    ["another", null],
+    ["on", 3],
+    ["cleared", 3],
+    ["back", 1],
+    ["closes itself", 1],
+    ["anew", null],
+  ]);
+  // The next browser can use the same number for another tab.
+  await state.until(state.at + 4 * minute);
+  await execute("restarted", [4], 4);
+  assert.deepEqual(ran.at(-1), ["restarted", null]);
+});
+
 const [job, home] = [crypto.randomUUID(), crypto.randomUUID()];
 const choice = {
   site: "login.example",

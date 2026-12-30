@@ -89,6 +89,7 @@ test("one client sends one script and lists the tabs", async () => {
     truncated: false,
     screenshots: [{ mimeType: "image/png", data: "AAAA" }],
     tabs: [{ id: 7, title: "Synthetic", busy: false }],
+    tab: 7,
   });
   assert.deepEqual(fixture.calls, [
     ["tabs", { action: "new", keepVisible: true, keepOpen: true }],
@@ -103,7 +104,7 @@ test("one client sends one script and lists the tabs", async () => {
 test("an open tab is used again and an error is an ordinary outcome", async () => {
   const fixture = setup(browse(() => ({ content: [text("Tab 9 is gone")], isError: true })));
   const outcome = await fixture.run({ script: "1", tab: 9 });
-  assert.deepEqual([outcome.failed, outcome.text], [true, "Tab 9 is gone"]);
+  assert.deepEqual([outcome.failed, outcome.text, outcome.tab], [true, "Tab 9 is gone", 9]);
   assert.deepEqual(
     fixture.calls.map(([name]) => name),
     ["tabs", "execute", "execute", "tabs", "closed"],
@@ -185,8 +186,8 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
   });
   const ended = fixture.run({ script: "1", tab: 7 });
   setTimeout(() => fixture.stop.abort(), 10);
-  const { stopped, tabs } = await ended;
-  assert.deepEqual([stopped, tabs[0].busy, polls], [true, false, 4]);
+  const { stopped, tabs, tab: own } = await ended;
+  assert.deepEqual([stopped, tabs[0].busy, own, polls], [true, false, 7, 4]);
   assert.deepEqual(fixture.calls[3], [
     "notifications/cancelled",
     { ...fixture.calls[3][1], requestId: 3 },
@@ -242,6 +243,7 @@ test("a script that asks for a person ends there", async () => {
       { id: 1, title: "Synthetic", busy: false },
       { id: 7, title: "Pay", busy: false },
     ],
+    tab: 7,
   });
   assert.equal(polls, 5);
   // The tab that asked comes to the front once more, for the owner's screen.

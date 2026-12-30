@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { newTab } from "../mcp/tools.mjs";
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
 import { joinDesk, movesFiles, passes, unhurried, watches } from "./desk.mjs";
@@ -75,7 +76,8 @@ async function limited(call, limit = callLimit) {
 // resolve with stopped set, only if the script has ended and this browser can
 // still be used. It rejects when that is uncertain. browser.clear closes the
 // tabs of one site, deletes its data and resolves to whether Chrome confirmed
-// that as cleared. It cannot be stopped. Every one of them lists the open tabs.
+// that as cleared. It cannot be stopped. Every one of them lists the open tabs,
+// and a script also names its own.
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
 // running. browser.report looks for files that were completed after a script.
 // browsers.usage asks another task how it uses its profile, browsers.giveWay asks
@@ -297,6 +299,13 @@ export function session({
       tabs.slice(0, listLimit).map((tab) => [known.get(tab.id) ?? crypto.randomUUID(), tab]),
     );
   }
+  // The number of the tab for a script, or null to open one. Without a choice it goes
+  // on in the tab of the last script, where its refs still count.
+  function chosen(tab) {
+    if (tab !== undefined) return run.tabs.get(tab)?.id ?? null;
+    const open = [...run.tabs.values()].some(({ id }) => id === run.page);
+    return open ? run.page : null;
+  }
   const openTabs = () =>
     [...(run?.tabs ?? [])].map(([tab, { id, title }]) => {
       const signIn = named.signIn(id);
@@ -346,6 +355,8 @@ export function session({
     return {
       lease: new AbortController(),
       tabs: new Map(),
+      // The number of the tab in which the last script ran.
+      page: null,
       savingAt: null,
       closing: null,
       // Whether the task ends with this browser.
@@ -481,6 +492,7 @@ export function session({
     });
     lease.throwIfAborted();
     label(outcome.tabs);
+    owned.page = outcome.tab ?? owned.page;
     if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
     const { failed, personNeeded, message, address = null } = outcome;
     const { text, truncated, screenshots } = outcome;
@@ -545,7 +557,7 @@ export function session({
 
   // input is everything that decides what the operation does to a site. accounts
   // are the vault items to use from now on, if the agent names them. send
-  // gets the browser, a signal to stop and the number of the chosen tab. limit is
+  // gets the browser, a signal to stop and the number of the tab. limit is
   // how long it may go on after that signal.
   // owner is the takeover, if the owner acts instead of a script.
   async function admit({
@@ -568,7 +580,7 @@ export function session({
       // Everything else is a replay or a refusal and needs no browser.
       let taken = null;
       const wanted = coordinator.status(scope).next === operation;
-      if (wanted) admitIf(tab === undefined || run?.tabs.has(tab), "no_tab");
+      if (wanted) admitIf([undefined, newTab].includes(tab) || run?.tabs.has(tab), "no_tab");
       if (wanted && !run && !early) {
         await vacate().catch(() => {
           throw new Refusal("profile_unavailable");
@@ -621,7 +633,7 @@ export function session({
         stopLimit: limit,
         owner,
       };
-      const target = run.tabs.get(tab)?.id ?? null;
+      const target = chosen(tab);
       const work = own(
         run,
         scope,

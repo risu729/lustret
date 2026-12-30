@@ -37,6 +37,8 @@ const profileName = v.pipe(
 );
 const networkName = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9]{0,31}$/));
 const tab = bounded(64);
+// What an agent passes instead of a handle to get another tab.
+export const newTab = "new";
 export const accounts = list(uuid, limits.accounts);
 // A bare host name. The runtime finds the registrable domain.
 const site = v.pipe(v.string(), v.maxLength(253), v.regex(/^[^\s/:@?#\\]+$/));
@@ -45,7 +47,7 @@ const fileName = v.pipe(v.string(), v.maxLength(255), v.regex(/^[^/\\\u0000-\u00
 
 // What a script needs most. The rest of execute is in its description.
 const scriptGuide = [
-  "The body of an async JavaScript function that acts on page, the tab, with an API like Playwright's: goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector and evaluate, which can last 30 seconds at most.",
+  "The body of an async JavaScript function that acts on page, the tab of your last script unless you pass another, with an API like Playwright's: goto, click, fill, press, getByRole, locator, frameLocator, waitForSelector and evaluate, which can last 30 seconds at most.",
   "Read a page: await snapshot() returns an outline of the page with refs, and ref('e12') is the locator of one. Return a value to get it. Console output comes back too. Return only what you need: a returned text over 100,000 characters and console output over 20,000 are cut, and the text then says [truncated N characters].",
   "Take a screenshot: return await page.screenshot({ type: 'jpeg', quality: 70 }). An image over 3 MB, which a PNG of photos can exceed, is left out and truncated is true.",
   "Files: a download of the page appears in files of a reply once it is complete. So does what the script saves below /files/out, such as page.screenshot({ path: '/files/out/a.png' }). To give a file to a site, get a link from create_upload, upload the file, and call setInputFiles with its path.",
@@ -90,7 +92,12 @@ export const inputs = {
     task,
     operation: nextOperation,
     script: about(bounded(limits.script), scriptGuide),
-    tab: v.optional(about(tab, "An open tab from the latest reply. Omit it to open a new tab.")),
+    tab: v.optional(
+      about(
+        tab,
+        "Omit it to go on in the tab of your last script. Pass an open tab from the latest reply to act there, or new to open another one. Without a last tab, or if it has closed, a new one opens.",
+      ),
+    ),
     repeats,
     accounts: v.optional(
       about(

@@ -279,12 +279,14 @@ export async function runScript({ container, lease, input: { script, tab }, stop
   return withClient({ container, lease }, async (client) => {
     // Without a tab the first page.goto would open one in the background.
     const target = tab ?? (await openTab(client));
+    // The next script without a tab goes on here.
+    const outcome = (rest) => ({ ...rest, tab: target });
     const before = await readTabs(client);
     const earlier = new Set(before.map(requestOf));
     const captured = new Set(before.filter(({ busy }) => busy).map((one) => one.tab));
     await show(client, target);
     // Nothing was sent to a site yet. Await nothing from here to the listener.
-    if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
+    if (stop.aborted) return outcome({ stopped: true, tabs: await listTabs(client) });
     const running = client.call("execute", { tab: target, code: script, timeoutMs: scriptLimit });
     const stopped = Promise.withResolvers();
     const request = () => stopped.resolve(null);
@@ -302,11 +304,11 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     if (!done) await client.cancel(running.id);
     // What it still does in a tab would show there as a running script.
     await following;
-    if (done) return { ...render(result), tabs: await listTabs(client) };
+    if (done) return outcome({ ...render(result), tabs: await listTabs(client) });
     const tabs = await idleTabs(client);
-    if (!result) return { stopped: true, tabs };
+    if (!result) return outcome({ stopped: true, tabs });
     await show(client, result.asked.tab);
-    return askedOutcome(result.asked, tabs);
+    return outcome(askedOutcome(result.asked, tabs));
   });
 }
 

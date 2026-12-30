@@ -118,7 +118,7 @@ separately.
 | --- | --- |
 | `open_session` | Accept the ID of a profile, or the name of a new one. Return an opaque task reference, the profile's ID and the initial operation ID without waiting for Chrome, which starts in the background. Losing this reply cannot submit a site action. |
 | `list_profiles` | Return the ID and name of the owner's named profiles with the last use and whether a task uses each one. Do not start a guest or return tasks, tabs or site data. |
-| `execute` | Accept a task, operation ID, script and optional tab. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use, unless the early browser holds it. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
+| `execute` | Accept a task, operation ID, script and optional tab, by default that of the last script. A deliberate repeat also names the unknown operation. Acquire the chosen profile on first use, unless the early browser holds it. An optional argument requests a bounded extension of the idle limit. Another names the vault items that Pateat uses from then on. Return bounded results, tab handles with a sign-in that waits, screenshots, artifacts and the next operation ID. |
 | `status` | Recover progress, unknown outcomes, open tabs, sign-ins that wait, files and the next usable ID without extending the lease or starting a guest. Wait up to 40 seconds for the end of an operation that still runs, but not for a takeover. |
 | `cancel` | Identify the target operation separately. Report what stopped and what remains unknown. |
 | `close_session` | Close the task. Explicit close ends access to an unnamed profile. |
@@ -262,7 +262,12 @@ until the agent acts again.
   task. A site reset cannot stop and may go on for 90 seconds after a `cancel`.
   All limits here are proposals to bound the cost.
 - One [browse client](../../runtime/script.mjs) runs per script. A script
-  without a tab gets a new one. A script that calls
+  without a tab goes on in the one of the last script, where the refs of its
+  snapshot still count. It gets a new tab if that one has closed, after a
+  restart of the browser and with `tab: "new"`. Until 2026-12-30 each script
+  without a tab got a new one, and agents that split a login over several calls
+  [lost their page](https://github.com/risu729/lustret/issues/208). A script
+  that calls
   [`handoff()`](runtime.md#running-a-whole-task) ends there within about a
   second, and `personNeeded` is true. The reply has its message but no console
   output. Nothing else sets it until managed Pateat can report it. The
