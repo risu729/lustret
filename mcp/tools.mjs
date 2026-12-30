@@ -95,7 +95,7 @@ export const inputs = {
     tab: v.optional(
       about(
         tab,
-        "Omit it to go on in the tab of your last script. Pass an open tab from the latest reply to act there, or new to open another one. Without a last tab, or if it has closed, a new one opens.",
+        "Omit it to go on in the tab of your last script, or after handoff in the tab that asked for the person or that the user opened. Pass an open tab from the latest reply to act there, or new to open another one. Without a last tab, or if it has closed, a new one opens.",
       ),
     ),
     repeats,

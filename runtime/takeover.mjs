@@ -33,8 +33,7 @@ export function takeover({ clock, changed, finished, asked, address }) {
     hand = { id: crypto.randomUUID(), link: new AbortController() };
   };
   let open = null;
-  // The tab of that page.
-  let opened;
+  let opened = false;
   // The screen that ends with this takeover.
   let screen = null;
   let acted = false;
@@ -160,14 +159,15 @@ export function takeover({ clock, changed, finished, asked, address }) {
       preparedAt = clock();
       ({ screen } = browser);
       // A capture of an earlier script would read what the owner sends.
-      await browser.quiet();
+      const before = new Set((await browser.quiet()).map(({ id }) => id));
       if (!result && !(await browser.screen.ready())) fail();
       if (!result) {
         startedAt = clock();
         usedAt = startedAt;
         leftAt = startedAt;
-        open = async () => {
-          opened = await browser.open(address).catch(ignore);
+        open = () => {
+          opened = true;
+          return browser.open(address).catch(ignore);
         };
         changed();
       }
@@ -183,8 +183,11 @@ export function takeover({ clock, changed, finished, asked, address }) {
       // The site still asks for a person if nobody did anything.
       const unused = result !== "returned" && !acted;
       const tabs = await browser.quiet();
-      // The agent goes on in the page that the owner opened again.
-      return { failed: false, personNeeded: asked && unused, tabs, used: opened && [opened] };
+      const outcome = { failed: false, personNeeded: asked && unused, tabs };
+      // The agent goes on in the page that the owner opened again. Its tab is there
+      // before the page has loaded, and stays if that fails.
+      const added = opened ? tabs.filter(({ id }) => !before.has(id)) : [];
+      return added.length ? { ...outcome, used: added.map(({ id }) => id) } : outcome;
     },
   };
 }

@@ -256,13 +256,8 @@ async function withClient({ container, lease }, action) {
 }
 
 export const openTabs = (guest) => withClient(guest, listTabs);
-// Resolves to the number of its tab.
 export const openPage = (guest, url) =>
-  withClient(guest, async (client) => {
-    const tab = await openTab(client, { url });
-    await show(client, tab);
-    return tab;
-  });
+  withClient(guest, async (client) => show(client, await openTab(client, { url })));
 // The address of the site that was used last, or null without one. Browse does not
 // tell which tab is in front.
 export const lastPage = (guest) =>

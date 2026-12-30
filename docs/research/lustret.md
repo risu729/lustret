@@ -263,14 +263,15 @@ until the agent acts again.
   All limits here are proposals to bound the cost.
 - One [browse client](../../runtime/script.mjs) runs per script. A script
   without a tab goes on in the one of the last script, where the refs of its
-  snapshot still count. It gets a new tab if that one has closed, after a
-  restart of the browser and with `tab: "new"`. Until 2026-12-30 each script
-  without a tab got a new one, and agents that split a login over several calls
+  snapshot still count. After a handoff that is the tab that asked for the
+  person, or the page that the owner opened again. It gets a new tab if that one
+  has closed, after a restart of the browser and with `tab: "new"`. Until
+  2026-12-30 each script without a tab got a new one, and agents that split a
+  login over several calls
   [lost their page](https://github.com/risu729/lustret/issues/208). A script
-  that calls
-  [`handoff()`](runtime.md#running-a-whole-task) ends there within about a
-  second, and `personNeeded` is true. The reply has its message but no console
-  output. Nothing else sets it until managed Pateat can report it. The
+  that calls [`handoff()`](runtime.md#running-a-whole-task) ends there within
+  about a second, and `personNeeded` is true. The reply has its message but no
+  console output. Nothing else sets it until managed Pateat can report it. The
   [owner can then act](takeover.md) in its browser.
 
 The [click timeouts](runtime.md#clicks-that-never-ended) seen with `execute`

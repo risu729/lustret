@@ -79,6 +79,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
   if (profile !== null && !shared.open(profile)) shared.create(profile, "Shop");
   function browser(lease, changed) {
     const exit = Promise.withResolvers();
+    const tabs = [page(1)];
     lease.addEventListener("abort", () => exit.resolve(), { once: true });
     const lost = Promise.withResolvers();
     lost.promise.catch(() => {});
@@ -132,11 +133,12 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
       async quiet() {
         log.push("quiet");
         await faults.quiet?.();
-        return [page(1)];
+        return tabs;
       },
       async open(url) {
         log.push(["open", url]);
-        return 5;
+        tabs.push(page(5));
+        await faults.open?.();
       },
       lastPage: async () => (await faults.lastPage?.()) ?? null,
       screen,
@@ -2297,7 +2299,8 @@ test("an owner who stays has an hour", async (t) => {
 });
 
 test("a stopped browser starts again for the owner", async (t) => {
-  const state = setup(t, { run: asking });
+  // The page never finishes loading.
+  const state = setup(t, { run: asking, open: never });
   await state.execute(state.first);
   // Ten minutes instead of three, so that the owner can come.
   await state.until(state.at + 9 * minute);
@@ -2323,6 +2326,11 @@ test("a stopped browser starts again for the owner", async (t) => {
   await turn();
   assert.equal(again.now().hands.lost, null);
   assert.equal(state.names().filter((name) => name === "open").length, 1);
+  // The agent goes on in that page.
+  again.ask({ return: true });
+  await again.reach((message) => message.startable);
+  await state.execute((await state.call("status")).next);
+  assert.deepEqual(state.log.findLast(([name]) => name === "run")[1].last, [5]);
 });
 
 test("the owner finds a browser that stopped by itself and its last page", async (t) => {
