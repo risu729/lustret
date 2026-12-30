@@ -217,6 +217,27 @@ of the owner's own for that task, or the Container's direct Internet access,
 which must not reach private hosts. Each needs the owner's decision. Do not open
 one task after another to get a better address.
 
+## Where a task runs
+
+A Durable Object stays near where its first request came from, and
+[its Container](https://developers.cloudflare.com/containers/concepts/placement/)
+starts close by if there is room and the image is there. An agent calls Lustret
+from servers in North America. In the 24 hours before December 30, 13:38 UTC,
+Cloudflare's metrics had every sample of Lustret's Containers there, and every
+request to a task. Most sites that the owner uses are in Japan, so each request
+to them crossed the Pacific. Measured that day in tasks with an exit in Japan, a
+connection took about 1.0 s and the first byte about 1.35 s, and Pateat's
+timings had 19 to 24 s of waiting for pages in one login.
+
+`open_session` therefore creates each task with the
+[location hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint)
+`apac-ne`. It is no guarantee, neither for the object nor for the Container. The
+scheduling policy that Lustret uses takes no region for Containers. On the
+`default` exit a site can see another country than before. The calls to the list
+of profiles and to Recludat's `VaultState`, both in Newark that day, now cross
+the Pacific instead. If a Container still starts in America, so does the check
+of each of its connections.
+
 ## Public WSS versus intercepted WS
 
 In each configuration, alternate two routes to the same handler, authorization

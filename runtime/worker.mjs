@@ -39,6 +39,8 @@ const lending = "lend/";
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const takeoverPath = new RegExp(`^/task/(${uuid})/(live|look|act)(?:/(${uuid}))?(/.*)?$`, "u");
 const lookLimit = 10 * 60_000;
+// Near the owner and most of the owner's sites.
+const home = "apac-ne";
 // The connection of each page of the owner to the list of tasks.
 const listPath = "/live";
 
@@ -488,7 +490,10 @@ export class Runtime extends WorkerEntrypoint {
         // Another exit than the usual one could cost the logins, so never replace it.
         if (!networks.includes(network)) return { refused: "unknown_network" };
       }
-      const task = tasks.getByName(crypto.randomUUID());
+      // The first use of a task decides where it runs, and its browser starts nearby
+      // if it can. Without a hint that is where the agent's own servers are, far from
+      // the sites.
+      const task = tasks.getByName(crypto.randomUUID(), { locationHint: home });
       const opened = await ask(this.env, task, "open", profile, network);
       return { ...opened, network, ...(profile !== null && { profile }) };
     }
