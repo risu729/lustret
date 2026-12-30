@@ -274,17 +274,25 @@ export const quietTabs = (guest) =>
   });
 
 // Run one script in the browser of this container, exactly once. A lost client
-// rejects. The script may then still have run.
-export async function runScript({ container, lease, input: { script, tab }, stop }) {
+// rejects. The script may then still have run. tab is the agent's choice. Without
+// one the script goes on in the first tab of last that is still open. used of the
+// outcome is that list for the next script.
+export async function runScript({ container, lease, input: { script, tab, last = [] }, stop }) {
   return withClient({ container, lease }, async (client) => {
+    async function lastTab() {
+      if (last.length === 0) return undefined;
+      const open = new Set((await readTabs(client)).map((one) => one.tab));
+      return last.find((one) => open.has(one));
+    }
     // Without a tab the first page.goto would open one in the background.
-    const target = tab ?? (await openTab(client));
+    const target = tab ?? (await lastTab()) ?? (await openTab(client));
+    const outcome = (rest) => ({ used: [target], ...rest });
     const before = await readTabs(client);
     const earlier = new Set(before.map(requestOf));
     const captured = new Set(before.filter(({ busy }) => busy).map((one) => one.tab));
     await show(client, target);
     // Nothing was sent to a site yet. Await nothing from here to the listener.
-    if (stop.aborted) return { stopped: true, tabs: await listTabs(client) };
+    if (stop.aborted) return outcome({ stopped: true, tabs: await listTabs(client) });
     const running = client.call("execute", { tab: target, code: script, timeoutMs: scriptLimit });
     const stopped = Promise.withResolvers();
     const request = () => stopped.resolve(null);
@@ -302,11 +310,13 @@ export async function runScript({ container, lease, input: { script, tab }, stop
     if (!done) await client.cancel(running.id);
     // What it still does in a tab would show there as a running script.
     await following;
-    if (done) return { ...render(result), tabs: await listTabs(client) };
+    if (done) return outcome({ ...render(result), tabs: await listTabs(client) });
     const tabs = await idleTabs(client);
-    if (!result) return { stopped: true, tabs };
+    if (!result) return outcome({ stopped: true, tabs });
     await show(client, result.asked.tab);
-    return askedOutcome(result.asked, tabs);
+    // The person acts where the script asked. Such a tab can close itself.
+    const used = [...new Set([result.asked.tab, target])];
+    return outcome({ ...askedOutcome(result.asked, tabs), used });
   });
 }
 

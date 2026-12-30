@@ -79,6 +79,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
   if (profile !== null && !shared.open(profile)) shared.create(profile, "Shop");
   function browser(lease, changed) {
     const exit = Promise.withResolvers();
+    const tabs = [page(1)];
     lease.addEventListener("abort", () => exit.resolve(), { once: true });
     const lost = Promise.withResolvers();
     lost.promise.catch(() => {});
@@ -132,9 +133,13 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
       async quiet() {
         log.push("quiet");
         await faults.quiet?.();
-        return [page(1)];
+        return tabs;
       },
-      open: async (url) => void log.push(["open", url]),
+      async open(url) {
+        log.push(["open", url]);
+        tabs.push(page(5));
+        await faults.open?.();
+      },
       lastPage: async () => (await faults.lastPage?.()) ?? null,
       screen,
       async close() {
@@ -290,8 +295,8 @@ test("opening starts nothing and the first script starts one browser", async (t)
   assert.equal(second.tabs[0].tab, reply.tabs[0].tab);
   assert.deepEqual(log, [
     ["start", { kind: "fresh" }],
-    ["run", { script: "one", tab: null }],
-    ["run", { script: "two", tab: 1 }],
+    ["run", { script: "one", tab: null, last: [] }],
+    ["run", { script: "two", tab: 1, last: [] }],
   ]);
   assert.equal((await call("status")).browser, "running");
 
@@ -517,6 +522,51 @@ test("tab handles belong to one browser", async (t) => {
   assert.deepEqual(await state.execute(two.next, { tab: eight.tab }), { refused: "no_tab" });
   const three = await state.execute(two.next);
   assert.notEqual(three.tabs[0].tab, eight.tab);
+});
+
+test("a script without a tab gets the tabs of the last one", async (t) => {
+  const ran = [];
+  const next = [];
+  const state = setup(t, {
+    run({ script, tab, last }) {
+      ran.push([script, tab, last]);
+      return outcome({ tabs: [page(1), page(2), page(3)], used: next.shift() });
+    },
+    clear: () => ({ cleared: true, tabs: [page(1), page(2), page(3)] }),
+  });
+  let operation = state.first;
+  async function execute(script, used, args) {
+    next.push(used);
+    const reply = await state.execute(operation, { script, ...args });
+    operation = reply.next;
+    return reply.tabs;
+  }
+  const [{ tab }] = await execute("first", [1]);
+  await execute("again", [1]);
+  await execute("another", [3], { tab: "new" });
+  await execute("asks for a person", [2, 3]);
+  const cleared = await state.call("clear_site_data", {
+    operation,
+    site: "a.example",
+    confirm: "a.example",
+  });
+  operation = cleared.next;
+  await execute("on", [2]);
+  await execute("back", [1], { tab });
+  await execute("there", [1]);
+  // The next browser can use the same number for another tab.
+  await state.until(state.at + 4 * minute);
+  await execute("restarted", [1]);
+  assert.deepEqual(ran, [
+    ["first", null, []],
+    ["again", null, [1]],
+    ["another", null, []],
+    ["asks for a person", null, [3]],
+    ["on", null, [2, 3]],
+    ["back", 1, []],
+    ["there", null, [1]],
+    ["restarted", null, []],
+  ]);
 });
 
 const [job, home] = [crypto.randomUUID(), crypto.randomUUID()];
@@ -2249,7 +2299,8 @@ test("an owner who stays has an hour", async (t) => {
 });
 
 test("a stopped browser starts again for the owner", async (t) => {
-  const state = setup(t, { run: asking });
+  // The page never finishes loading.
+  const state = setup(t, { run: asking, open: never });
   await state.execute(state.first);
   // Ten minutes instead of three, so that the owner can come.
   await state.until(state.at + 9 * minute);
@@ -2275,6 +2326,11 @@ test("a stopped browser starts again for the owner", async (t) => {
   await turn();
   assert.equal(again.now().hands.lost, null);
   assert.equal(state.names().filter((name) => name === "open").length, 1);
+  // The agent goes on in that page.
+  again.ask({ return: true });
+  await again.reach((message) => message.startable);
+  await state.execute((await state.call("status")).next);
+  assert.deepEqual(state.log.findLast(([name]) => name === "run")[1].last, [5]);
 });
 
 test("the owner finds a browser that stopped by itself and its last page", async (t) => {

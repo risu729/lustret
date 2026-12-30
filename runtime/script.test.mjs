@@ -89,6 +89,7 @@ test("one client sends one script and lists the tabs", async () => {
     truncated: false,
     screenshots: [{ mimeType: "image/png", data: "AAAA" }],
     tabs: [{ id: 7, title: "Synthetic", busy: false }],
+    used: [7],
   });
   assert.deepEqual(fixture.calls, [
     ["tabs", { action: "new", keepVisible: true, keepOpen: true }],
@@ -103,11 +104,50 @@ test("one client sends one script and lists the tabs", async () => {
 test("an open tab is used again and an error is an ordinary outcome", async () => {
   const fixture = setup(browse(() => ({ content: [text("Tab 9 is gone")], isError: true })));
   const outcome = await fixture.run({ script: "1", tab: 9 });
-  assert.deepEqual([outcome.failed, outcome.text], [true, "Tab 9 is gone"]);
+  assert.deepEqual([outcome.failed, outcome.text, outcome.used], [true, "Tab 9 is gone", [9]]);
   assert.deepEqual(
     fixture.calls.map(([name]) => name),
     ["tabs", "execute", "execute", "tabs", "closed"],
   );
+});
+
+// The tab in which a script without a choice runs.
+async function ranIn(open, last) {
+  const fixture = setup(
+    browse(
+      () => ({ content: [text("done")] }),
+      open.map((id) => tab(id)),
+    ),
+  );
+  const { used } = await fixture.run({ script: "1", tab: null, last });
+  const [, { tab: target }] = fixture.calls.find(([, args]) => args.code === "1");
+  assert.deepEqual(used, [target]);
+  return target;
+}
+
+test("without a choice a script goes on in the first tab that is still open", async () => {
+  assert.equal(await ranIn([3, 4], [4, 3]), 4);
+  assert.equal(await ranIn([3], [4, 3]), 3);
+  // browse opens 7.
+  assert.equal(await ranIn([3], [4]), 7);
+});
+
+test("after a handoff the next script goes on where the script asked", async () => {
+  let runs = false;
+  let opened = false;
+  const running = browse(() => {
+    opened = true;
+    runs = true;
+  });
+  const fixture = setup((name, args) => {
+    if (name === "notifications/cancelled") runs = false;
+    if (name !== "tabs") return running(name, args);
+    const asking = { ...request("Solve it", 8), busy: runs };
+    const tabs = [tab(7, runs), ...(opened ? [asking] : [])];
+    return { content: [], structuredContent: { tabs } };
+  });
+  const { personNeeded, used } = await fixture.run({ script: "1", tab: 7 });
+  assert.deepEqual([personNeeded, used], [true, [8, 7]]);
 });
 
 test("replies can arrive in any pieces", async () => {
@@ -185,8 +225,8 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
   });
   const ended = fixture.run({ script: "1", tab: 7 });
   setTimeout(() => fixture.stop.abort(), 10);
-  const { stopped, tabs } = await ended;
-  assert.deepEqual([stopped, tabs[0].busy, polls], [true, false, 4]);
+  const { stopped, tabs, used } = await ended;
+  assert.deepEqual([stopped, tabs[0].busy, used, polls], [true, false, [7], 4]);
   assert.deepEqual(fixture.calls[3], [
     "notifications/cancelled",
     { ...fixture.calls[3][1], requestId: 3 },
@@ -242,6 +282,7 @@ test("a script that asks for a person ends there", async () => {
       { id: 1, title: "Synthetic", busy: false },
       { id: 7, title: "Pay", busy: false },
     ],
+    used: [7],
   });
   assert.equal(polls, 5);
   // The tab that asked comes to the front once more, for the owner's screen.

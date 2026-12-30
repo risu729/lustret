@@ -282,13 +282,14 @@ test("Chrome in the image serves one profile to two tasks", limit, async (t) => 
   const { use, guests } = await connected(t);
   async function visit(heading, which) {
     const { task, next: operation, profile } = await use("open_session", which);
-    const { result, tabs, images } = await use("execute", {
+    const { result, tabs, images, next } = await use("execute", {
       task,
       operation,
       script: `await page.evaluate(() => {
   document.title = "Order";
-  document.body.innerHTML = "<h1>${heading}</h1>";
+  document.body.innerHTML = "<h1>${heading}</h1><button>Pay</button>";
 });
+await snapshot();
 const note = "/tmp/left/note.txt";
 let left = "nothing left";
 try {
@@ -301,6 +302,11 @@ return [await page.textContent("h1"), await page.screenshot(), left];`,
     assert.equal(images[0].mimeType, "image/png");
     assert.match(result.text, new RegExp(heading, "u"));
     assert.equal(tabs.at(-1).title, "Order");
+    // The next script goes on in the same tab, with the refs of the snapshot.
+    const script = "return await ref('e1').textContent();";
+    const second = await use("execute", { task, operation: next, script });
+    assert.match(second.result.text, /Pay/u);
+    assert.deepEqual(second.tabs, tabs);
     assert.equal((await use("list_profiles", {})).profiles[0].busy, true);
     assert.equal((await use("close_session", { task })).closed, true);
     assert.equal((await use("list_profiles", {})).profiles[0].busy, false);
