@@ -83,7 +83,7 @@ export const inputs = {
     network: v.optional(
       about(
         networkName,
-        "The network through which this task reaches websites, a name from networks in list_profiles. Choose another one only if the user asks for it or a site refuses the present one. A saved profile keeps the choice for later tasks. Omit it to use the one that the profile has, or else default. Some sites always use a network of their own.",
+        "The network through which this task reaches websites, a name from networks in list_profiles. Choose another one only if the user asks for it or a site refuses the present one. A saved profile keeps the choice for later tasks, and a site can end a login that comes from another network. So before a change for one task note its network from list_profiles, and at the end open a session with the profile and that network again. Omit it to use the one that the profile has, or else default. Some sites always use a network of their own.",
       ),
     ),
   }),
@@ -298,7 +298,7 @@ export const refusals = {
   nothing_to_repeat:
     "No operation with the same arguments has an unknown outcome. Omit repeats. One with other arguments may still be unknown, so check the page first.",
   profile_in_use:
-    "Another task is using this profile. Repeat this call later with the same operation ID, or open a session without the profile.",
+    "Another task is using this profile. If you need its logins, repeat this call later with the same operation ID. Otherwise open a session without the profile.",
   unknown_profile:
     "There is no profile with this ID. A profile is deleted after 29 days without use, or after three days if it never had a browser. list_profiles has the IDs. To make a new profile, open a session with its name in newProfile.",
   two_profiles:

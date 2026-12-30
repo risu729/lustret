@@ -29,7 +29,8 @@ owner's vault.
 
 The [design review](docs/research/lustret.md) distinguishes initial targets
 from proposals. See the [measurements and reproduction code](docs/research/)
-for the underlying trials.
+for the underlying trials. [Choosing a profile](docs/profiles.md) says when a
+task should keep its logins.
 
 ## Development
 
