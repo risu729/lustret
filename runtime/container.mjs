@@ -75,7 +75,8 @@ export function containerGuest({
             lender,
             snapshot: id,
             waitUntil,
-            failed: (error) => log("profile not moved", { error }),
+            failed: (error, times) => log("profile not moved", { ...times, error }),
+            moved: (more) => log("profile moved", more),
           }));
         if (emptied && !launch.optional) throw new Error("Unavailable logins");
         await connect({ container, signal });

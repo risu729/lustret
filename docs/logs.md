@@ -32,7 +32,8 @@ not reached are not among them.
 | `browser left by an earlier instance` | | The Durable Object restarted, for example because of a release |
 | `browser saved`, `browser not saved` | `ms`, `error` | The copy of the profile after the last use |
 | `browser not stopped` | `error` | Its end is not confirmed, or its slot not given back. The alarm tries again every minute |
-| `profile not moved` | `error` | One try to bring a profile into a [new image](research/profile-updates.md) |
+| `profile moved` | `size`, `lent`, `ready`, `copied`, `checked` | A profile came into a [new image](research/profile-updates.md). `size` is in MiB. The others are times in ms: until the archive of the old copy began, until the new Container could take it, for the copy and for the comparison |
+| `profile not moved` | `error`, `lent`, `ready`, `copied`, `checked` | One try failed. A time is missing if the try did not come that far. `Late profile` or `TimeoutError` means that the move took too long |
 | `mount lost`, `mount not renewed`, `files not listed`, `files unmounted by force` | `error` | A file can be missing |
 | `file request failed` | `method`, `error` | The bucket did not answer the mount |
 | `screen not started`, `takeover refused` | `error`, `reason` | The owner cannot see the browser or act in it |

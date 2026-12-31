@@ -62,6 +62,18 @@ async function filled(t, options) {
   return old;
 }
 
+// What Chrome fills again, and a directory of a site that only has such a name.
+async function cached({ profile }) {
+  await Promise.all(
+    ["Default/Cache/Cache_Data", "Default/Code Cache/js", "Default/IndexedDB/Default/Cache"].map(
+      async (name) => {
+        await mkdir(join(profile, name), { recursive: true });
+        await writeFile(join(profile, name, "data"), "synthetic");
+      },
+    ),
+  );
+}
+
 async function read({ profile }) {
   const names = await readdir(profile, { recursive: true });
   const found = names.toSorted().map(async (name) => {
@@ -90,13 +102,14 @@ function lending({ container }, faults = {}) {
   };
 }
 
-async function move(target, source, { signal = new AbortController().signal, limit } = {}) {
+async function move(target, source, options = {}) {
+  const { signal = new AbortController().signal, ...more } = options;
   const pending = [];
   const waitUntil = (work) => pending.push(work);
   const { container } = target;
   const lender = () => source;
   try {
-    return await moveProfile({ container, signal, lender, snapshot: "old", waitUntil, limit });
+    return await moveProfile({ container, signal, lender, snapshot: "old", waitUntil, ...more });
   } finally {
     await Promise.all(pending);
   }
@@ -115,6 +128,42 @@ test("a profile moves with its files, modes and links", async (t) => {
   assert.deepEqual(source.calls, ["lend", "end"]);
 });
 
+test("the caches of Chrome stay behind", async (t) => {
+  const old = await filled(t);
+  await cached(old);
+  const target = await guest(t);
+  const told = [];
+  assert.equal(await move(target, lending(old), { moved: (more) => told.push(more) }), true);
+  const names = (await readdir(target.profile, { recursive: true })).toSorted();
+  assert.deepEqual(names, [
+    "Default",
+    "Default/Cookies",
+    "Default/IndexedDB",
+    "Default/IndexedDB/Default",
+    "Default/IndexedDB/Default/Cache",
+    "Default/IndexedDB/Default/Cache/data",
+    "Default/Local Storage",
+    "Default/Local Storage/a\nb",
+    "link",
+  ]);
+  const [{ size, ...times }] = told;
+  assert(size >= 1 && size <= 3, `${size}`);
+  assert.deepEqual(Object.keys(times), ["lent", "ready", "copied", "checked"]);
+  assert(Object.values(times).every((ms) => Number.isSafeInteger(ms) && ms >= 0));
+});
+
+// The archive begins and never ends.
+const stuck = (step, process) =>
+  step === "tar" ? { ...process, stdout: new ReadableStream({}) } : process;
+test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
+  const target = await guest(t);
+  const told = [];
+  const failed = (error, times) => told.push([error.message, error.cause.name, Object.keys(times)]);
+  const source = lending(await filled(t, { change: stuck }));
+  assert.equal(await move(target, source, { limit: 500, failed }), false);
+  assert.deepEqual(told, [["Broken archive", "TimeoutError", ["lent", "ready", "copied"]]]);
+});
+
 test("a short failure is tried once more", async (t) => {
   const old = await filled(t);
   const target = await guest(t);
@@ -130,6 +179,18 @@ test("a short failure is tried once more", async (t) => {
   };
   assert.equal(await move(target, source), true);
   assert.deepEqual(inner.calls, ["end", "lend", "end"]);
+  assert.deepEqual(await read(target), await read(old));
+});
+
+test("a profile in place counts, also if its size is unknown", async (t) => {
+  const old = await filled(t);
+  const target = await guest(t);
+  const { exec } = target.container;
+  target.container.exec = (argv, options) =>
+    exec([...argv.slice(0, -1), argv.at(-1).replace("du -sm", "false")], options);
+  const told = [];
+  assert.equal(await move(target, lending(old), { moved: ({ size }) => told.push(size) }), true);
+  assert.deepEqual(told, [null]);
   assert.deepEqual(await read(target), await read(old));
 });
 

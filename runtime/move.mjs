@@ -14,9 +14,10 @@ async function finished(process) {
   if ((await process.exitCode) !== 0) throw new Error("Unavailable profile");
 }
 
-// The names, kinds, modes, sizes and links of all files, as one digest.
-async function list(container, part, signal) {
-  const process = await openProfile(container, part, signal);
+// What a step prints. list gives the names, kinds, modes, sizes and links of all
+// files that move, as one digest.
+async function output(container, step, signal) {
+  const process = await openProfile(container, step, signal);
   const [text] = await Promise.all([new Response(process.stdout).text(), finished(process)]);
   return text;
 }
@@ -40,14 +41,15 @@ export function profileLoan(container, options) {
     // looks complete. Only the exit code tells.
     async check() {
       await reading;
-      return list(container, "list", signal);
+      return output(container, "list", signal);
     },
   };
 }
 
 // Resolves to whether the whole profile is in place. If not, nothing of it is
 // left. Rejects if something might be. lender gives a new lending object for each try.
-// failed gets the error of a try.
+// failed gets the error of a try, and moved the size in MiB. Both get the times in ms
+// that the steps took, as far as the try came.
 export async function moveProfile({
   container,
   signal,
@@ -55,6 +57,7 @@ export async function moveProfile({
   snapshot,
   waitUntil,
   failed = ignore,
+  moved = ignore,
   limit = moveLimit,
 }) {
   const work = AbortSignal.any([signal, AbortSignal.timeout(limit)]);
@@ -63,33 +66,47 @@ export async function moveProfile({
   work.addEventListener("abort", () => late.reject(new Error("Late profile")), { once: true });
   const within = (wait) => Promise.race([wait, late.promise]);
 
-  async function copy(source) {
+  async function copy(source, times) {
+    let last = Date.now();
+    function passed(step) {
+      const now = Date.now();
+      times[step] = now - last;
+      last = now;
+    }
     const archive = await within(source.lend(snapshot));
+    passed("lent");
     // From here on, end only after tar. It must not write while its files are
     // deleted.
     const writing = await within(openProfile(container, "unpack", signal));
+    passed("ready");
     const sent = archive.pipeTo(writing.stdin, { signal: work }).catch((error) => {
       // A broken archive does not end tar.
       writing.kill(9);
       throw error;
     });
-    const ends = await Promise.allSettled([finished(writing), sent]);
+    // Late or broken archives also end tar, so their error says more than its own.
+    const ends = await Promise.allSettled([sent, finished(writing)]);
+    passed("copied");
     const broken = ends.find(({ status }) => status === "rejected");
     if (broken) throw new Error("Broken archive", { cause: broken.reason });
     const [theirs, ours] = await within(
-      Promise.all([source.checkLoan(), list(container, "list-new", work)]),
+      Promise.all([source.checkLoan(), output(container, "list-new", work)]),
     );
+    passed("checked");
     if (theirs !== ours) throw new Error("Incomplete profile");
-    await finished(await openProfile(container, "keep", signal));
+    const size = await output(container, "keep", signal);
+    return size === "" ? null : Number(size);
   }
 
   async function attempt(left) {
     const source = lender();
+    const times = {};
     try {
-      await copy(source);
+      const size = await copy(source, times);
+      moved({ size, ...times });
       return true;
     } catch (error) {
-      failed(error);
+      failed(error, times);
       signal.throwIfAborted();
       const patience = AbortSignal.timeout(discardLimit);
       const expired = Promise.withResolvers();
