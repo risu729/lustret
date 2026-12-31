@@ -214,3 +214,9 @@ In a trial with Playwright's Chromium, a profile that had opened six large sites
 had 30 MiB, of which `Cache` had 23 and `Code Cache` 3. What the profile in real
 use holds was not looked at. Since then these two stay behind, and the
 [log](../logs.md) has the size and the times of each move.
+
+On 2026-12-31 at 14:43 UTC a synthetic profile with 200 MB of site data moved
+into a new image without those two directories. Its archive had 306 MiB. The old
+copy was ready after 11.4 seconds, the copy took 13.2, and the browser had
+started after 28.4. Its data was there. The new Container had 4 GiB of memory.
+The profile in real use has not been opened with this image yet.

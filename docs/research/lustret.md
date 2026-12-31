@@ -743,10 +743,11 @@ On 2026-12-31 the owner then chose 4 GiB with the same two CPUs and 16 GB of
 disk, a
 [custom size](https://developers.cloudflare.com/containers/platform/limits/#custom-instance-types).
 At the rates above an hour costs about 0.036 USD less, 0.040 to 0.184 USD. Sites
-see 4 instead of 8 in `navigator.deviceMemory`. A large profile has not moved
-into a new image with 4 GiB yet. If Linux ends Chrome's main process for want of
-memory, the task ends and a named profile loses its logins. The end of a single
-tab probably leaves the browser running. Look at `killed` and at
+see 4 instead of 8 in `navigator.deviceMemory`. A
+[profile of 306 MiB moved](profile-updates.md#a-large-profile-came-too-late)
+into a new image with 4 GiB the same day. If Linux ends Chrome's main process
+for want of memory, the task ends and a named profile loses its logins. The end
+of a single tab probably leaves the browser running. Look at `killed` and at
 `browser ended by itself` in the log.
 
 Production with 4 GiB, minutes after the release, one run each:
@@ -787,6 +788,15 @@ runs, and a site can see that WebGL is missing. Three runs each took 35 to 44
 CPU seconds with the cache and 34 to 40 without, too close to tell apart.
 Cloudflare charges the size of the Container, so this leaves more room in 4 GiB
 but does not lower the cost.
+
+Production loaded the same five pages with 4 GiB, twice before and twice after
+that release. The most memory in use was 1280 and 1344 MiB before, and 1200 and
+1184 after, so the gain was only about 0.1 GiB. It is not known why it was
+smaller than in the trial. One more run after the release is left out, because
+YouTube asked for a CAPTCHA. A script that went back found the page loaded
+again. Right after the release the early start of one of three browsers that
+started together failed with `Lost container`. The next `execute` started it.
+The log of the six days before has no such line.
 
 [Browser research](./) ·
 [Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)
