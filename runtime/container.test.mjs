@@ -27,12 +27,19 @@ function filesystem({ report = () => "", unmount = () => 0, look = () => 1, moun
   const screens = [];
   const recorded = [];
   const mounted = {};
+  const memory = Promise.withResolvers();
   return {
     steps,
     screens,
     recorded,
     record: async (files) => recorded.push(files),
+    memory,
     exec(argv) {
+      // It measures until its Container ends.
+      if (argv.at(-1).includes("/proc/meminfo")) {
+        const stdout = new ReadableStream({ start: memory.resolve });
+        return { exitCode: new Promise(() => {}), stdout, stdin: new WritableStream() };
+      }
       if (argv.includes("/usr/local/bin/tigrisfs")) {
         assert(argv.includes("--clear-groups"));
         const name = named(argv);
@@ -202,6 +209,20 @@ test("a new container starts closed and gets its network first", async () => {
   assert.deepEqual(names(), ["start", "connect", "install", "supervisor"]);
   assert.deepEqual(calls[0][1], { image, ...fixed });
   assert.equal(await guest.snapshot(), copy);
+});
+
+test("the most memory of a Container is logged once it ends", async () => {
+  const { container, files, lines, start } = setup();
+  await start();
+  const output = await files.memory.promise;
+  output.enqueue(new TextEncoder().encode("1024 1536 8000 0\n"));
+  await turn();
+  await turn();
+  assert.deepEqual(lines, []);
+  await container.destroy();
+  await turn();
+  await turn();
+  assert.deepEqual(lines, ["memory used"]);
 });
 
 test("Chrome waits for Pateat and the files, and the screen for neither", async () => {
