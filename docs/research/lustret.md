@@ -766,16 +766,16 @@ off. Chrome for Testing 159.0.8154.112 ran with a window, the flags of the
 supervisor and a fresh profile, but without Pateat and the relay. One tab loaded
 Yahoo! JAPAN, CNN, `https://en.wikipedia.org/wiki/Tokyo`, Rakuten and a YouTube
 video in turn. The figures are the private and shared memory of all processes,
-without files, 3 seconds after the last page had loaded, and all of their CPU
-time. Up to three browsers ran at once, and the pages differ from run to run.
+without files, 3 seconds after the last page had loaded. Up to three browsers
+ran at once, and the pages differ from run to run.
 
-| Switched off | Runs | MiB | CPU seconds |
-| --- | ---: | ---: | ---: |
-| Nothing | 3 | 1534 to 1821 | 33 to 44 |
-| [Back/forward cache](https://web.dev/articles/bfcache) | 4 | 630 to 1038 | 21 to 35 |
-| Spare renderer process | 1 | 1691 | 46 |
-| Background services, component updates and component extensions | 1 | 1671 | 44 |
-| GPU process's software rendering, and so WebGL | 1 | 1385 | 39 |
+| Switched off | Runs | MiB |
+| --- | ---: | ---: |
+| Nothing | 6 | 1479 to 1821 |
+| [Back/forward cache](https://web.dev/articles/bfcache) | 5 | 902 to 1451 |
+| Spare renderer process | 1 | 1691 |
+| Background services, component updates and component extensions | 1 | 1671 |
+| GPU process's software rendering, and so WebGL | 1 | 1385 |
 
 With that cache Chrome keeps the pages that a tab has left, for up to ten
 minutes. In production a script came back to four of four such pages with their
@@ -783,9 +783,10 @@ variables, so Lustret had it too. The supervisor now starts Chrome with
 `--disable-back-forward-cache`. Going back then loads the page again. The cache
 does nothing for pages in separate tabs: five of them took 2068 MiB with it and
 2091 without. The others saved too little to tell from the difference between
-runs, and a site can see that WebGL is missing. Cloudflare charges the size of
-the Container, so this leaves more room in 4 GiB but lowers only the CPU part of
-the cost.
+runs, and a site can see that WebGL is missing. Three runs each took 35 to 44
+CPU seconds with the cache and 34 to 40 without, too close to tell apart.
+Cloudflare charges the size of the Container, so this leaves more room in 4 GiB
+but does not lower the cost.
 
 [Browser research](./) ·
 [Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)

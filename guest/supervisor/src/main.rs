@@ -57,8 +57,8 @@ fn program(path: &str) -> Command {
 /// A script cannot answer a prompt outside the page. This denies permissions,
 /// the image's policies switch off printing and the translation, and Selkies
 /// answers the file dialogs. Models that Chrome downloads for itself would arrive
-/// among the files of the task. For its back button Chrome would keep the pages that
-/// a tab has left running in memory for ten minutes.
+/// among the files of the task. For its back button Chrome would keep pages
+/// that a tab has left in memory for up to ten minutes.
 fn chrome(screen: &str) -> Command {
     let mut command = program(CHROME);
     command.args([
