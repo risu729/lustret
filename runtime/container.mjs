@@ -1,5 +1,6 @@
 import { startBrowser } from "./browser-run.mjs";
 import { openDesk } from "./desk.mjs";
+import { watchMemory } from "./memory.mjs";
 import { mountFiles } from "./mount.mjs";
 import { moveProfile, profileLoan } from "./move.mjs";
 import { Refusal } from "./refusal.mjs";
@@ -62,6 +63,7 @@ export function containerGuest({
       const end = () => gone.abort();
       container.monitor().then(end, end);
       const signal = AbortSignal.any([lease, gone.signal]);
+      const memory = watchMemory({ container, signal, waitUntil, log });
       const lost = Promise.withResolvers();
       lost.promise.catch(ignore);
       const lose = () => lost.reject(new Error("Lost container"));
@@ -147,6 +149,8 @@ export function containerGuest({
           // Nobody has its password any more.
           await screen.stop().catch(ignore);
           await browser.close();
+          // Nothing but the entrypoint runs while the copy is made.
+          await memory.stop();
         },
         async clear(domain) {
           const cleared = await browser.clear(domain);

@@ -704,5 +704,29 @@ and current limits before budgeting. Still measure actual active seconds,
 vCPU-seconds, bytes, storage lifetime and cleanup backlog. Placement hints do
 not guarantee where the guest runs or where data is stored.
 
+Cloudflare charges the memory and disk that a Container has, and only the CPU
+that it uses. Cloudflare's metrics of the 257 Containers from 2026-12-27 05:00
+to 2026-12-31 13:00 UTC, all of them standard-3 with 8 GiB, gave:
+
+| Most memory of a Container | GiB |
+| --- | ---: |
+| Half of them, at most | 1.33 |
+| Nine of ten, at most | 1.78 |
+| 98 of 100, at most | 2.53 |
+| The two highest | 3.01, 4.36 |
+
+By their times, both of the highest had a
+[large profile that moved](profile-updates.md#a-large-profile-came-too-late)
+into a new image. The metric has one value every 10 seconds, and seems to count
+the files that Linux keeps in memory, so it does not tell how much the programs
+need. They had 1.5 GB or less on their disk. By the logs, scripts ran for about
+31% of the time of these browsers. About 30% passed between two scripts and 36%
+after the last one, including the idle time and the save.
+
+Since then the guest reads its memory every second, and the
+[log](../logs.md#finding-what-went-wrong) has a line `memory used` for a
+Container that was started for a browser, unless a release ended that browser.
+The Container that lends an old profile has none. This needs no new image.
+
 [Browser research](./) ·
 [Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)
