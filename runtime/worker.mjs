@@ -29,9 +29,11 @@ const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
 const prefixOf = (task) => `tasks/${task}/`;
-// Two CPUs. Chrome draws without a GPU, and half a CPU made pages slow. See the load
-// and cost checks in docs/research/lustret.md.
-const instance = "standard-3";
+// Two CPUs, because Chrome draws without a GPU and half a CPU made pages slow. Memory
+// costs whatever a Container has, used or not. Its disk is as large as before, because
+// a copy from a larger one might not start. See the load and cost checks in
+// docs/research/lustret.md.
+const instance = { vcpu: 2, memoryMib: 4096, diskMb: 16_000 };
 // The object that lends an old profile once. No task has such a name.
 const lending = "lend/";
 // The connection of the owner's page of one task and Selkies' page there, with the

@@ -115,10 +115,11 @@ By
 [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/)
 on 2026-12-24, beyond the included usage, the Container costs about 0.04 US
 dollars an hour while it waits and at most about 0.075 with its CPU in full use.
-Since 2026-12-27 it is a [larger one](lustret.md#load-and-cost-checks) for 0.076
-to 0.220 dollars. A moving page sends about 1.1 GiB an hour, for 0.03 to 0.06
-dollars more. The waiting time therefore matters more than the way of showing
-the page. A waiting task also holds one of the owner's five browsers.
+Since 2026-12-27 it has [two CPUs](lustret.md#load-and-cost-checks), and with
+the 4 GiB of memory chosen on 2026-12-31 it costs 0.040 to 0.184 dollars. A
+moving page sends about 1.1 GiB an hour, for 0.03 to 0.06 dollars more. The
+waiting time therefore matters more than the way of showing the page. A waiting
+task also holds one of the owner's five browsers.
 
 ## Recommendation of 2026-12-24
 

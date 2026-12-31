@@ -725,8 +725,27 @@ after the last one, including the idle time and the save.
 
 Since then the guest reads its memory every second, and the
 [log](../logs.md#finding-what-went-wrong) has a line `memory used` for a
-Container that was started for a browser, unless a release ended that browser.
-The Container that lends an old profile has none. This needs no new image.
+Container that was started for a browser. It is missing if the measuring failed
+or the Durable Object restarted, for example for a release. The Container that
+lends an old profile has none. This needs no new image. The first browsers in
+production, still with 8 GiB, gave:
+
+| Open pages | MiB without cached files | MiB with them | Killed |
+| --- | ---: | ---: | ---: |
+| `https://example.com/`, restored profile | 784 | 1440 | 0 |
+| Ten tabs, among them a YouTube video, Google Maps, CNN and Amazon | 2880 | 3936 | 0 |
+
+So Cloudflare's metric counts the cached files. The profile of the first one was
+saved and restored with its data.
+
+On 2026-12-31 the owner then chose 4 GiB with the same two CPUs and 16 GB of
+disk, a
+[custom size](https://developers.cloudflare.com/containers/platform/limits/#custom-instance-types).
+At the rates above an hour costs about 0.036 USD less, 0.040 to 0.184 USD. Sites
+see 4 instead of 8 in `navigator.deviceMemory`. A large profile has not moved
+into a new image with 4 GiB yet. If Chrome runs out of memory, the task ends and
+a named profile loses its logins, so look at `killed` and at
+`browser ended by itself` in the log.
 
 [Browser research](./) ·
 [Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)
