@@ -87,9 +87,11 @@ do not build on it. Check again when Cloudflare documents it.
 A release [keeps the image](../deployment.md) if nothing in it would change, so
 most releases move no profile.
 
-The first use after an update moves the full profile directory once. A smaller
-list of files saves little work and can miss what a later Chrome adds. The code
-is in [move.mjs](../../runtime/move.mjs).
+The first use after an update moves the profile directory once, without
+`Default/Cache` and `Default/Code Cache`. Chrome fills those two again, and they
+seem to be [most of a profile](#a-large-profile-came-too-late).
+Everything else moves, because a list of what to keep could miss what a later
+Chrome adds. The code is in [move.mjs](../../runtime/move.mjs).
 
 1. The task holds the profile and has started its Container from the current
    image. Neither Container gets internet access during the copy.
@@ -98,8 +100,9 @@ is in [move.mjs](../../runtime/move.mjs).
    owner's five browsers.
 3. The copy is complete only if the stream did not break, both `tar` processes
    ended with 0 and both sides have the same names, kinds, modes, sizes and
-   links. A copy with Chrome's lock is refused, because Chrome did not close it.
-   Only then the directory gets the name that Chrome uses.
+   links, apart from the two caches. A copy with Chrome's lock is refused,
+   because Chrome did not close it. Only then the directory gets the name that
+   Chrome uses.
 4. The old copy stays recorded until the first script or the owner's takeover is
    sent to Chrome. If the task is lost before that, the next start tries again.
 5. A failed or late move leaves nothing behind. It is tried once more, with
@@ -172,17 +175,40 @@ back. The probe found no loss when going back, but only for these versions.
   `logins_unavailable` first, and the logins are lost only after
   [three tries and an hour](#what-the-runtime-does).
 - That second call took about 90 seconds to reach the script. The move is only a
-  part of it and may take 150 seconds. Neither the move nor the copy has been
-  timed there alone, so we do not know how large a profile can be. If a real
-  profile takes close to that long, time the move before changing anything else.
-- A profile in real use needed five starts to move. Its copy was made on
-  December 30 at 09:22 UTC, before tasks
-  [ran near Japan](network.md#where-a-task-runs), and later releases had
-  changed the image. From 22:52 UTC four starts failed after 139 to 151 seconds
-  with `logins_unavailable`. The fifth, on December 31 at 05:16 UTC, took 143
-  seconds and kept the logins. Had it failed too, the browser would have started
-  without them. We do not know what took the time.
+  part of it and may take 150 seconds. How large a profile can be follows from
+  the [speed of the copy](#a-large-profile-came-too-late).
 - Nobody has checked on Cloudflare whether a lost Container shows in the exit
   code or in the lists.
 
-All of this used synthetic data.
+The list above used synthetic data, apart from that speed.
+
+### A large profile came too late
+
+On 2026-12-30 between 22:52 and 23:05 UTC a named profile in real use failed to
+move four times, each time at the limit of 150 seconds. On 2026-12-31 at 05:16
+UTC it moved in 143 seconds with its logins
+([issue 236](https://github.com/risu729/lustret/issues/236)). Had it failed once
+more, the browser would have started without them. Another one had
+taken 128 seconds on 2026-12-29. Cloudflare's metrics of the Containers, one
+value every 10 seconds, show where the time went:
+
+| Move | Places, old and new | Until the copy began | Copy | Data in memory grew by |
+| --- | --- | ---: | ---: | ---: |
+| 12-29, moved | Ashburn, Atlanta | under 10 s | about 110 s | 6.5 MB/s |
+| 12-30, first try | Tokyo, Tokyo | about 60 s | cut at 90 s | 6.2 MB/s |
+| 12-30, second try | Tokyo, Tokyo | under 10 s | cut at about 145 s | 5.9 MB/s |
+| 12-31, moved | Tokyo, Osaka | under 10 s | about 135 s | 8.1 MB/s |
+
+The growth stands for the speed of the copy, because each side keeps the files
+that it reads or writes in memory. It was about the same in North America and in
+Japan, and both processors were nearly idle. So the move of the tasks to Japan
+was not the cause, except perhaps for the slow first start. What limits the
+speed is not known.
+
+The size was the cause. The disk of the old Container held 1391 MB, and an image
+with a new profile holds 767 MB.
+
+In a trial with Playwright's Chromium, a profile that had opened six large sites
+had 30 MiB, of which `Cache` had 23 and `Code Cache` 3. What the profile in real
+use holds was not looked at. Since then these two stay behind, and the
+[log](../logs.md) has the size and the times of each move.
