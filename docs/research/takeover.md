@@ -115,10 +115,11 @@ By
 [Cloudflare's prices](https://developers.cloudflare.com/containers/platform/pricing/)
 on 2026-12-24, beyond the included usage, the Container costs about 0.04 US
 dollars an hour while it waits and at most about 0.075 with its CPU in full use.
-Since 2026-12-27 it is a [larger one](lustret.md#load-and-cost-checks) for 0.076
-to 0.220 dollars. A moving page sends about 1.1 GiB an hour, for 0.03 to 0.06
-dollars more. The waiting time therefore matters more than the way of showing
-the page. A waiting task also holds one of the owner's five browsers.
+Since 2026-12-27 it has [two CPUs](lustret.md#load-and-cost-checks), and with
+the 4 GiB of memory chosen on 2026-12-31 it costs 0.040 to 0.184 dollars. A
+moving page sends about 1.1 GiB an hour, for 0.03 to 0.06 dollars more. The
+waiting time therefore matters more than the way of showing the page. A waiting
+task also holds one of the owner's five browsers.
 
 ## Recommendation of 2026-12-24
 
@@ -284,8 +285,9 @@ profile, how often agents asked for a person and the owner took over, and how
 long scripts ran on average. The object of all browsers counts this from the
 release that added it on, and deletes a record after 31 days. The records hold
 only times, numbers, the profile and the ID of the task. The page estimates the
-price with 0.08 US dollars an hour, which a browser [costs](#cost) while it
-waits.
+price with 0.055 US dollars an hour: what a browser [costs](#cost) while it
+waits, and the CPU that one used on average, about 740 vCPU-seconds an hour.
+From 2026-12-27 to 2026-12-31 it had more memory and cost 0.09.
 
 ## The whole screen with Selkies
 
