@@ -735,16 +735,18 @@ production, still with 8 GiB, gave:
 | `https://example.com/`, restored profile | 784 | 1440 | 0 |
 | Ten tabs, among them a YouTube video, Google Maps, CNN and Amazon | 2880 | 3936 | 0 |
 
-So Cloudflare's metric counts the cached files. The profile of the first one was
-saved and restored with its data.
+Cloudflare's metric had 3552 MiB for the ten tabs, more than the programs
+needed, so it counts cached files. The profile of the first one was saved and
+restored with its data.
 
 On 2026-12-31 the owner then chose 4 GiB with the same two CPUs and 16 GB of
 disk, a
 [custom size](https://developers.cloudflare.com/containers/platform/limits/#custom-instance-types).
 At the rates above an hour costs about 0.036 USD less, 0.040 to 0.184 USD. Sites
 see 4 instead of 8 in `navigator.deviceMemory`. A large profile has not moved
-into a new image with 4 GiB yet. If Chrome runs out of memory, the task ends and
-a named profile loses its logins, so look at `killed` and at
+into a new image with 4 GiB yet. If Linux ends Chrome's main process for want of
+memory, the task ends and a named profile loses its logins. The end of a single
+tab probably leaves the browser running. Look at `killed` and at
 `browser ended by itself` in the log.
 
 [Browser research](./) ·
