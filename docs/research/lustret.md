@@ -724,9 +724,9 @@ need. They had 1.5 GB or less on their disk. By the logs, scripts ran for about
 after the last one, including the idle time and the save.
 
 Since then the guest reads its memory every second, and the
-[log](../logs.md#finding-what-went-wrong) has a line `memory used` for each
-Container that ran a browser. The Container that lends an old profile has none.
-This needs no new image.
+[log](../logs.md#finding-what-went-wrong) has a line `memory used` for a
+Container that was started for a browser, unless a release ended that browser.
+The Container that lends an old profile has none. This needs no new image.
 
 [Browser research](./) ·
 [Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)

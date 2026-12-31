@@ -34,7 +34,7 @@ not reached are not among them.
 | `browser not stopped` | `error` | Its end is not confirmed, or its slot not given back. The alarm tries again every minute |
 | `profile moved` | `size`, `lent`, `ready`, `copied`, `checked` | A profile came into a [new image](research/profile-updates.md). `size` is in MiB. The others are times in ms: until the archive of the old copy began, until the new Container could take it, for the copy and for the comparison |
 | `profile not moved` | `error`, `lent`, `ready`, `copied`, `checked` | One try failed. A time is missing if the try did not come that far. `Late profile` or `TimeoutError` means that the move took too long |
-| `memory used` | `used`, `filled`, `total`, `killed` | A Container has ended. In MiB, the most that its programs needed, the same with the files that Linux keeps in memory while there is room, and all it had. `used` and `filled` are rounded down to 16. `killed` is how many processes Linux ended for want of memory, or null if it does not tell |
+| `memory used` | `used`, `filled`, `total`, `killed` | A browser has closed, or its Container ended. In MiB, the most that was in use without the files that Linux keeps in memory while there is room, the same with them, and all there was. The guest looks once a second, so shorter peaks are missing. `used` and `filled` are rounded down to 16. `killed` is how many processes Linux ended for want of memory, or null if it does not tell |
 | `mount lost`, `mount not renewed`, `files not listed`, `files unmounted by force` | `error` | A file can be missing |
 | `file request failed` | `method`, `error` | The bucket did not answer the mount |
 | `screen not started`, `takeover refused` | `error`, `reason` | The owner cannot see the browser or act in it |
