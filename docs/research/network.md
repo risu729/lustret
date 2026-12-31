@@ -243,7 +243,8 @@ both got a new name. The rows of `Browsers` are copied once by hand. The old
 objects stay with theirs, so a release from before that day would bring back an
 outdated list. Recludat
 [moves its `VaultState`](https://github.com/risu729/recludat/blob/main/docs/design.md#responsibilities),
-also in Newark until then, in the same way.
+also in Newark until then, in the same way. After the releases `Browsers` ran in
+Tokyo, `Transfers` and `VaultState` in Osaka.
 
 ## Public WSS versus intercepted WS
 

@@ -175,6 +175,13 @@ back. The probe found no loss when going back, but only for these versions.
   part of it and may take 150 seconds. Neither the move nor the copy has been
   timed there alone, so we do not know how large a profile can be. If a real
   profile takes close to that long, time the move before changing anything else.
+- A profile in real use needed five starts to move. Its copy was made on
+  December 30 at 09:22 UTC, before tasks
+  [ran near Japan](network.md#where-a-task-runs), and later releases had
+  changed the image. From 22:52 UTC four starts failed after 139 to 151 seconds
+  with `logins_unavailable`. The fifth, on December 31 at 05:16 UTC, took 143
+  seconds and kept the logins. Had it failed too, the browser would have started
+  without them. We do not know what took the time.
 - Nobody has checked on Cloudflare whether a lost Container shows in the exit
   code or in the lists.
 
