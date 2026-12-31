@@ -366,7 +366,7 @@ bytes, signature, signed ID, version and permissions. It does not check the
 tested commit, the publisher or the compatibility. Before the deployment uses
 the pin, decide which of these CI must check as well, because updates merge
 without a person, and let a change of the pin
-[deploy](../../.github/scripts/image-scope.sh). A change to the source or
+[deploy](../../.github/scripts/contents.sh). A change to the source or
 permissions requires separate review. A valid signature from a new key alone
 cannot identify the publisher. The
 [updater tests](delivery-controls.md#update-discovery) include an unchanged
