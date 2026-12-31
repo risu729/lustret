@@ -26,9 +26,10 @@ last complete release stops there. An update of a linter, for example, or of a
 build tool that writes the same files, deploys nothing. A release is complete
 when both Workers name the same commit and digest.
 
-The digest does not cover the other settings, the release script or updates
-from Debian. A run of the workflow by hand deploys them, unless a newer commit
-is already out. Otherwise they wait for the next release.
+The digest does not cover the other settings, the release script, `cf` itself or
+updates from Debian. A run of the workflow by hand deploys them, unless a newer
+commit is already out. Otherwise they wait for the next release. Do not repeat
+the run of a commit that was reverted: it can deploy that commit.
 
 A release [keeps the browser image](../.github/scripts/kept-image.sh) of the
 last one unless `guest/` has changed or Debian has updates for its packages. A

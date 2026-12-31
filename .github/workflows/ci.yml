@@ -37,16 +37,6 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |-
           bash .github/scripts/image-scope.sh "${BASE}" >> "${GITHUB_OUTPUT}"
-      - name: Temporary trial of the digest
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          NETWORKS: second=20000000-0000-4000-8000-000000000002
-        run: |-
-          first="$(mise exec -- bash .github/scripts/contents.sh)"
-          second="$(mise exec -- bash .github/scripts/contents.sh)"
-          echo "digest ${first} ${second}"
-          [[ ${first} == "${second}" ]]
       # The image takes minutes to build, so the other checks run beside it.
       - name: Check repository and test the browser in isolation
         shell: bash
@@ -119,7 +109,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |-
-          contents="$(mise exec -- bash .github/scripts/contents.sh)"
+          contents="$(bash .github/scripts/contents.sh)"
           echo "contents=${contents}" >> "${GITHUB_OUTPUT}"
       # Each release ends the open tasks. Compare with the last complete one,
       # because the one before may have failed.

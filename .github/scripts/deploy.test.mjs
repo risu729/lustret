@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { currentImage, deploy, released, workerIds } from "./deploy.mjs";
 
@@ -54,6 +65,21 @@ test("a missing or padded setting stops the release before cf runs", () => {
   assert.throws(() => deploy("other", env, assert.fail), /Unknown Worker/u);
 });
 
+test("cf leaves the commit and the digest on the version", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "lustret-cf-"));
+  const { PATH } = process.env;
+  t.after(() => {
+    process.env.PATH = PATH;
+    rmSync(directory, { recursive: true });
+  });
+  const log = join(directory, "arguments");
+  writeFileSync(join(directory, "cf"), `#!/bin/sh\necho "$@" >'${log}'\n`, { mode: 0o700 });
+  process.env.PATH = `${directory}:${PATH}`;
+  deploy("mcp", env);
+  const sentArguments = readFileSync(log, "utf8");
+  assert.ok(sentArguments.includes(` --message ${env.GITHUB_SHA} --tag ${env.CONTENTS} `));
+});
+
 test("the settings are removed after a failed release", () => {
   let path;
   const failure = new Error("failed");
@@ -94,8 +120,13 @@ function cloudflare(messages, containers, tags = { runtime: digest, mcp: digest 
 test("a complete release is the commit and the digest that both Workers name", async () => {
   const both = { runtime: commit, mcp: commit };
   assert.equal(await released(env, cloudflare(both)), `${commit} ${digest}`);
-  // Releases from before the digest have no tag.
-  for (const tags of [{}, { runtime: digest }, { runtime: "by hand", mcp: "by hand" }])
+  // Without a tag on both, or after only one Worker followed a new setting.
+  for (const tags of [
+    {},
+    { runtime: digest },
+    { runtime: "b".repeat(64), mcp: digest },
+    { runtime: "by hand", mcp: "by hand" },
+  ])
     // oxlint-disable-next-line no-await-in-loop -- One answer after another.
     assert.equal(await released(env, cloudflare(both, undefined, tags)), null);
 });
