@@ -285,8 +285,9 @@ profile, how often agents asked for a person and the owner took over, and how
 long scripts ran on average. The object of all browsers counts this from the
 release that added it on, and deletes a record after 31 days. The records hold
 only times, numbers, the profile and the ID of the task. The page estimates the
-price with 0.08 US dollars an hour, which a browser [costs](#cost) while it
-waits.
+price with 0.055 US dollars an hour: what a browser [costs](#cost) while it
+waits, and the CPU that one used on average, about 740 vCPU-seconds an hour.
+Until 2026-12-31 it had more memory and cost 0.09.
 
 ## The whole screen with Selkies
 
