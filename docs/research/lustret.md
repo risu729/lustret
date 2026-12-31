@@ -749,5 +749,17 @@ memory, the task ends and a named profile loses its logins. The end of a single
 tab probably leaves the browser running. Look at `killed` and at
 `browser ended by itself` in the log.
 
+Production with 4 GiB, minutes after the release, one run each:
+
+| Check | Result |
+| --- | --- |
+| The profile saved with 8 GiB | started in 2.6 seconds with its data; 656 MiB used |
+| `https://en.wikipedia.org/wiki/Tokyo` | 2.0 seconds |
+| `https://ja.wikipedia.org/wiki/東京都` | 1.9 seconds |
+| `https://www.yahoo.co.jp/` | 1.0 second |
+| Ten heavy tabs | 3248 MiB used, 4272 of 4320 filled, none killed |
+
+Ten such tabs left about 1 GiB, so many more of them at once could be too much.
+
 [Browser research](./) ·
 [Repository ownership of research](https://github.com/risu729/handbook/blob/main/scope.md)
