@@ -57,7 +57,8 @@ fn program(path: &str) -> Command {
 /// A script cannot answer a prompt outside the page. This denies permissions,
 /// the image's policies switch off printing and the translation, and Selkies
 /// answers the file dialogs. Models that Chrome downloads for itself would arrive
-/// among the files of the task.
+/// among the files of the task. For its back button Chrome would keep the pages that
+/// a tab has left running in memory for ten minutes.
 fn chrome(screen: &str) -> Command {
     let mut command = program(CHROME);
     command.args([
@@ -67,6 +68,7 @@ fn chrome(screen: &str) -> Command {
         "--deny-permission-prompts",
         "--silent-debugger-extension-api",
         "--disable-optimization-guide-model-downloads-for-benchmarking",
+        "--disable-back-forward-cache",
         "--remote-debugging-pipe",
     ]);
     command.arg(format!("--user-data-dir={PROFILE}"));
@@ -236,6 +238,7 @@ mod tests {
             "--deny-permission-prompts",
             "--silent-debugger-extension-api",
             "--disable-optimization-guide-model-downloads-for-benchmarking",
+            "--disable-back-forward-cache",
             "--remote-debugging-pipe",
             "--user-data-dir=/home/guest/profile",
             "--proxy-server=http://127.0.0.1:19989",

@@ -94,7 +94,10 @@ first one, and a script cannot answer the last one.
 Another flag, meant for benchmarks, keeps Chrome from
 [downloading models](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/optimization_guide/core/delivery/prediction_model_download_manager.cc)
 for features of its own. Chrome puts every download where the supervisor told it
-to, so a model of 33 MB appeared among the files of a task.
+to, so a model of 33 MB appeared among the files of a task. A third flag
+switches off the [back/forward cache](https://web.dev/articles/bfcache), so
+going back loads the page again. With it, a tab kept the pages that it had left
+[in memory](../docs/research/lustret.md#load-and-cost-checks).
 
 Before `open` the controller starts Selkies, which takes over Chrome's file
 dialogs on the bus. Chrome looks for that only when it starts. Without Selkies a
