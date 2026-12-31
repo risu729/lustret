@@ -237,10 +237,13 @@ scheduling policy that Lustret uses takes no region for Containers. On the
 starts in America, the check of each of its connections crosses the Pacific.
 
 The two objects that all tasks share, `Browsers` with the list of profiles and
-`Transfers` with the links to files, have the same hint. It counts only when an
-object is first used, so a move takes a new name and begins with an empty
-object. The names changed on December 31. The objects before were in Newark and
-Chicago.
+`Transfers` with the links to files, were in Newark and Chicago. They have the
+same hint since December 31. It counts only when an object is first used, so
+both got a new name. The rows of `Browsers` are copied once by hand. The old
+objects stay with theirs, so a release from before that day would bring back an
+outdated list. Recludat
+[moves its `VaultState`](https://github.com/risu729/recludat/blob/main/docs/design.md#responsibilities),
+also in Newark until then, in the same way.
 
 ## Public WSS versus intercepted WS
 
