@@ -107,7 +107,7 @@ export default {
     if (binding === "reset")
       return Response.json(
         await shared
-          .getByName("owner")
+          .getByName("apac-ne")
           .reset()
           .catch(() => null),
       );

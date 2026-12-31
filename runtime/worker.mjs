@@ -41,6 +41,9 @@ const takeoverPath = new RegExp(`^/task/(${uuid})/(live|look|act)(?:/(${uuid}))?
 const lookLimit = 10 * 60_000;
 // Near the owner and most of the owner's sites.
 const home = "apac-ne";
+// The one object of a class that all tasks share. The hint counts only when an
+// object is first used, so a move takes a new name and leaves the data behind.
+const sharedOf = (objects) => objects.getByName(home, { locationHint: home });
 // The connection of each page of the owner to the list of tasks.
 const listPath = "/live";
 
@@ -189,7 +192,7 @@ export class Task extends OwnObject {
       if (!this.env.FILES_HOST) throw new Error("FILES_HOST is not set");
       const { link, expires } = await ask(
         this.env,
-        this.ctx.exports.Transfers.getByName(owner),
+        sharedOf(this.ctx.exports.Transfers),
         "issue",
         file,
       );
@@ -229,7 +232,7 @@ export class Task extends OwnObject {
   #key = null;
 
   #shared(name, ...args) {
-    return ask(this.env, this.ctx.exports.Browsers.getByName(owner), name, ...args);
+    return ask(this.env, sharedOf(this.ctx.exports.Browsers), name, ...args);
   }
   [makeGuest]() {
     const { container, exports, id } = this.ctx;
@@ -474,7 +477,7 @@ export class Runtime extends WorkerEntrypoint {
   async #answer(name, args) {
     const { Browsers: shared, Task: tasks } = this.ctx.exports;
     if (name === "open_session") {
-      const known = shared.getByName(owner);
+      const known = sharedOf(shared);
       const networks = networksOf(this.env);
       const { newProfile, network: chosen = null } = args;
       let { profile = null } = args;
@@ -498,7 +501,7 @@ export class Runtime extends WorkerEntrypoint {
       return { ...opened, network, ...(profile !== null && { profile }) };
     }
     if (name === "list_profiles") {
-      const listed = await ask(this.env, shared.getByName(owner), "list");
+      const listed = await ask(this.env, sharedOf(shared), "list");
       return { networks: networksOf(this.env), ...listed };
     }
     const { task, ...rest } = args;
@@ -510,12 +513,12 @@ export class Runtime extends WorkerEntrypoint {
     await checkPublic(this, request.headers.get(header));
     const { Browsers: shared, Task: tasks, Transfers: links } = this.ctx.exports;
     const { pathname } = new URL(request.url);
-    if (pathname === listPath) return pass(this.env, shared.getByName(owner), request);
+    if (pathname === listPath) return pass(this.env, sharedOf(shared), request);
     const [, task] = takeoverPath.exec(pathname) ?? [];
     if (task) return pass(this.env, tasks.getByName(task), request);
     return transfer(request, {
       bucket: this.env.FILES,
-      find: (link) => ask(this.env, links.getByName(owner), "find", link),
+      find: (link) => ask(this.env, sharedOf(links), "find", link),
     });
   }
 }
