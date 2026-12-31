@@ -148,7 +148,7 @@ test("the caches of Chrome stay behind", async (t) => {
   ]);
   const [{ size, ...times }] = told;
   assert(size >= 1 && size <= 3, `${size}`);
-  assert.deepEqual(Object.keys(times), ["lent", "copied", "checked"]);
+  assert.deepEqual(Object.keys(times), ["lent", "ready", "copied", "checked"]);
   assert(Object.values(times).every((ms) => Number.isSafeInteger(ms) && ms >= 0));
 });
 
@@ -161,7 +161,7 @@ test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
   const failed = (error, times) => told.push([error.message, error.cause.name, Object.keys(times)]);
   const source = lending(await filled(t, { change: stuck }));
   assert.equal(await move(target, source, { limit: 500, failed }), false);
-  assert.deepEqual(told, [["Broken archive", "TimeoutError", ["lent", "copied"]]]);
+  assert.deepEqual(told, [["Broken archive", "TimeoutError", ["lent", "ready", "copied"]]]);
 });
 
 test("a short failure is tried once more", async (t) => {
@@ -179,6 +179,18 @@ test("a short failure is tried once more", async (t) => {
   };
   assert.equal(await move(target, source), true);
   assert.deepEqual(inner.calls, ["end", "lend", "end"]);
+  assert.deepEqual(await read(target), await read(old));
+});
+
+test("a profile in place counts, also if its size is unknown", async (t) => {
+  const old = await filled(t);
+  const target = await guest(t);
+  const { exec } = target.container;
+  target.container.exec = (argv, options) =>
+    exec([...argv.slice(0, -1), argv.at(-1).replace("du -sm", "false")], options);
+  const told = [];
+  assert.equal(await move(target, lending(old), { moved: ({ size }) => told.push(size) }), true);
+  assert.deepEqual(told, [null]);
   assert.deepEqual(await read(target), await read(old));
 });
 

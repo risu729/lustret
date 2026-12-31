@@ -156,8 +156,8 @@ export function openReport(container, signal) {
 // lack a program of this one, so use only what every Debian has. A lock means
 // that Chrome did not close the profile.
 const profile = "/home/guest/profile";
-// Chrome fills these again by itself. They grow with use until the copy cannot end
-// in time. No login or site data is in them.
+// Chrome fills these again by itself. They grow with use, and the copy has little
+// time. No login or site data is in them.
 const caches = ["./Default/Cache", "./Default/Code Cache"];
 const without = caches.map((path) => `--exclude='${path}'`).join(" ");
 const pruned = caches.map((path) => `-path '${path}'`).join(" -o ");
@@ -172,8 +172,8 @@ const steps = {
   unpack: `mkdir -m 700 ${profile}.new; exec tar -C ${profile}.new --numeric-owner -ixpf -`,
   "list-new": lists(`${profile}.new`),
   // Nothing is there in a fresh Container. mv must not move into it. The size in
-  // MiB is for the log.
-  keep: `mv -T ${profile}.new ${profile}; du -sm ${profile} | cut -f1`,
+  // MiB is only for the log, so it may be missing.
+  keep: `mv -T ${profile}.new ${profile}; du -sm ${profile} | cut -f1 || true`,
   discard: `exec rm -rf ${profile}.new`,
 };
 

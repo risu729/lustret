@@ -175,12 +175,12 @@ back. The probe found no loss when going back, but only for these versions.
   `logins_unavailable` first, and the logins are lost only after
   [three tries and an hour](#what-the-runtime-does).
 - That second call took about 90 seconds to reach the script. The move is only a
-  part of it and may take 150 seconds. How large a profile can be follows from
-  the [speed of the copy](#a-large-profile-came-too-late).
+  part of it and may take 150 seconds. A profile in real use
+  [took longer](#a-large-profile-came-too-late).
 - Nobody has checked on Cloudflare whether a lost Container shows in the exit
   code or in the lists.
 
-The list above used synthetic data, apart from that speed.
+The list above used synthetic data, apart from that profile.
 
 ### A large profile came too late
 
@@ -199,14 +199,16 @@ value every 10 seconds, show where the time went:
 | 12-30, second try | Tokyo, Tokyo | under 10 s | cut at about 145 s | 5.9 MB/s |
 | 12-31, moved | Tokyo, Osaka | under 10 s | about 135 s | 8.1 MB/s |
 
-The growth stands for the speed of the copy, because each side keeps the files
-that it reads or writes in memory. It was about the same in North America and in
+The growth is only a rough measure of the copy, because each side keeps files in
+memory that it reads or writes. It was about the same in North America and in
 Japan, and both processors were nearly idle. So the move of the tasks to Japan
-was not the cause, except perhaps for the slow first start. What limits the
-speed is not known.
+was probably not the cause, except perhaps for the slow first start. What limits
+the speed is not known.
 
-The size was the cause. The disk of the old Container held 1391 MB, and an image
-with a new profile holds 767 MB.
+The likely cause is the size. The disk of the old Container held 1391 MB, and an
+image with a new profile holds 767 MB. That leaves about 620 MB for the profile,
+but the memory grew by about 1090 MB during the move that succeeded. This
+difference is not explained.
 
 In a trial with Playwright's Chromium, a profile that had opened six large sites
 had 30 MiB, of which `Cache` had 23 and `Code Cache` 3. What the profile in real

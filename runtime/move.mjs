@@ -78,12 +78,13 @@ export async function moveProfile({
     // From here on, end only after tar. It must not write while its files are
     // deleted.
     const writing = await within(openProfile(container, "unpack", signal));
+    passed("ready");
     const sent = archive.pipeTo(writing.stdin, { signal: work }).catch((error) => {
       // A broken archive does not end tar.
       writing.kill(9);
       throw error;
     });
-    // If both fail, the archive did first.
+    // Late or broken archives also end tar, so their error says more than its own.
     const ends = await Promise.allSettled([sent, finished(writing)]);
     passed("copied");
     const broken = ends.find(({ status }) => status === "rejected");
@@ -93,7 +94,8 @@ export async function moveProfile({
     );
     passed("checked");
     if (theirs !== ours) throw new Error("Incomplete profile");
-    return Number(await output(container, "keep", signal));
+    const size = await output(container, "keep", signal);
+    return size === "" ? null : Number(size);
   }
 
   async function attempt(left) {
