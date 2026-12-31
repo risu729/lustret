@@ -1,8 +1,9 @@
 // Deploy one built Worker together with its settings: node deploy.mjs runtime|mcp
 // Every release sends the settings, so the deployed ones follow the environment
 // in the infrastructure repository. node deploy.mjs released prints the commit
-// of the last complete release, and node deploy.mjs image the browser image that
-// runs, after the commit of its own release.
+// of the last complete release and the digest of what it brought (contents.sh).
+// node deploy.mjs image prints the browser image that runs, after the commit of
+// its own release.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +16,7 @@ const settings = {
 };
 
 const isCommit = (text) => /^[0-9a-f]{40}$/u.test(text);
+const isDigest = (text) => /^[0-9a-f]{64}$/u.test(text);
 const imageReference = /^registry\.cloudflare\.com\/[0-9a-f]{32}\/[\w./-]+@sha256:[0-9a-f]{64}$/u;
 
 function check(env, names) {
@@ -59,16 +61,18 @@ async function running(env, worker, request) {
   return active ? ask(`versions/${active.versions[0].version_id}`) : null;
 }
 
-// The commit that a complete release left behind, which both Workers run. null
-// asks for a new release.
+// The commit and the digest that a complete release left behind on both Workers.
+// null asks for a new release.
 export async function released(env, request = fetch) {
-  const [commit, other] = await Promise.all(
+  const [release, other] = await Promise.all(
     ["lustret-mcp", "lustret-runtime"].map(async (worker) => {
-      const version = await running(env, worker, request);
-      return version?.annotations?.["workers/message"];
+      const { annotations } = (await running(env, worker, request)) ?? {};
+      return [annotations?.["workers/message"], annotations?.["workers/tag"]];
     }),
   );
-  return commit === other && isCommit(commit) ? commit : null;
+  const [commit, digest] = release;
+  const complete = commit === other[0] && digest === other[1];
+  return complete && isCommit(commit) && isDigest(digest) ? `${commit} ${digest}` : null;
 }
 
 // The browser image of the private Worker that runs, as cf names it in a
@@ -85,21 +89,21 @@ export async function currentImage(env, request = fetch) {
 export function deploy(worker, env, run = cf) {
   if (!Object.hasOwn(settings, worker)) throw new Error("Unknown Worker");
   const names = settings[worker];
-  check(env, [...names, "GITHUB_SHA"]);
+  check(env, [...names, "GITHUB_SHA", "CONTENTS"]);
   const directory = mkdtempSync(join(tmpdir(), "lustret-deploy-"));
   try {
     const file = join(directory, "settings.json");
     const values = Object.fromEntries(names.map((name) => [name, env[name]]));
     writeFileSync(file, JSON.stringify(values), { mode: 0o600, flag: "wx" });
-    run(worker, file, env.GITHUB_SHA);
+    run(worker, file, env.GITHUB_SHA, env.CONTENTS);
   } finally {
     rmSync(directory, { recursive: true });
   }
 }
 
-function cf(worker, file, commit) {
+function cf(worker, file, commit, digest) {
   const args = ["deploy", "--prebuilt", "--mode", "production", "--worker", `lustret-${worker}`];
-  args.push("--no-provision", "--message", commit, "--secrets-file", file);
+  args.push("--no-provision", "--message", commit, "--tag", digest, "--secrets-file", file);
   // Objects of two versions cannot always talk to each other. By default an active
   // one keeps the old code for up to five minutes.
   if (worker === "runtime") args.push("--durable-objects-code-update-mode", "immediate");

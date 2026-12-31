@@ -7,6 +7,7 @@ const env = {
   CLOUDFLARE_ACCOUNT_ID: "synthetic-account",
   CLOUDFLARE_API_TOKEN: "synthetic-token",
   GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
+  CONTENTS: "a".repeat(64),
   MCP_HOST: "mcp.example.test",
   FILES_HOST: "files.example.test",
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
@@ -19,10 +20,11 @@ const env = {
 function sent(worker, values = env) {
   let result;
   let path;
-  deploy(worker, values, (name, file, commit) => {
+  deploy(worker, values, (name, file, commit, digest) => {
     path = file;
     assert.equal(name, worker);
     assert.equal(commit, env.GITHUB_SHA);
+    assert.equal(digest, env.CONTENTS);
     const opened = openSync(file);
     assert.equal(fstatSync(opened).mode & 0o777, 0o600);
     result = JSON.parse(readFileSync(opened, "utf8"));
@@ -66,8 +68,13 @@ test("the settings are removed after a failed release", () => {
   assert.equal(existsSync(path), false);
 });
 
-// Cloudflare with these messages on the active versions, which run an image.
-function cloudflare(messages, containers) {
+const commit = env.GITHUB_SHA;
+const earlier = commit.replace("0", "f");
+const digest = env.CONTENTS;
+
+// Cloudflare with these messages and tags on the active versions, which run an
+// image.
+function cloudflare(messages, containers, tags = { runtime: digest, mcp: digest }) {
   return (url, { headers }) => {
     const { host, pathname } = new URL(url);
     assert.equal(host, "api.cloudflare.com");
@@ -78,17 +85,19 @@ function cloudflare(messages, containers) {
     const older = { versions: [{ version_id: "older", percentage: 100 }] };
     if (kind === "deployments") return Response.json({ result: { deployments: [newest, older] } });
     assert.equal(id, "newest");
-    const annotations = { "workers/message": messages[worker] };
+    const annotations = { "workers/message": messages[worker], "workers/tag": tags[worker] };
     const resources = { script_runtime: { containers } };
     return Response.json({ result: { id, annotations, resources } });
   };
 }
 
-const commit = env.GITHUB_SHA;
-const earlier = commit.replace("0", "f");
-
-test("a complete release is the commit that both Workers name", async () => {
-  assert.equal(await released(env, cloudflare({ runtime: commit, mcp: commit })), commit);
+test("a complete release is the commit and the digest that both Workers name", async () => {
+  const both = { runtime: commit, mcp: commit };
+  assert.equal(await released(env, cloudflare(both)), `${commit} ${digest}`);
+  // Releases from before the digest have no tag.
+  for (const tags of [{}, { runtime: digest }, { runtime: "by hand", mcp: "by hand" }])
+    // oxlint-disable-next-line no-await-in-loop -- One answer after another.
+    assert.equal(await released(env, cloudflare(both, undefined, tags)), null);
 });
 
 for (const [name, messages] of [
