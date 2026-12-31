@@ -233,10 +233,14 @@ timings had 19 to 24 s of waiting for pages in one login.
 [location hint](https://developers.cloudflare.com/durable-objects/reference/data-location/#provide-a-location-hint)
 `apac-ne`. It is no guarantee, neither for the object nor for the Container. The
 scheduling policy that Lustret uses takes no region for Containers. On the
-`default` exit a site can see another country than before. The calls to the list
-of profiles and to Recludat's `VaultState`, both in Newark that day, now cross
-the Pacific instead. If a Container still starts in America, so does the check
-of each of its connections.
+`default` exit a site can see another country than before. If a Container still
+starts in America, the check of each of its connections crosses the Pacific.
+
+The two objects that all tasks share, `Browsers` with the list of profiles and
+`Transfers` with the links to files, have the same hint. It counts only when an
+object is first used, so a move takes a new name and begins with an empty
+object. The names changed on December 31. The objects before were in Newark and
+Chicago.
 
 ## Public WSS versus intercepted WS
 
