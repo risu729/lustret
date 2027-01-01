@@ -112,15 +112,22 @@ test("the extension has the expected capabilities and a build-specific identity"
       "scripting",
       "notifications",
     ],
+    optional_permissions: ["clipboardWrite", "contextMenus", "offscreen"],
     host_permissions: ["<all_urls>"],
   };
   verifyManifest(version, manifest);
+  const { optional_permissions: _, ...older } = manifest;
+  verifyManifest(version, older);
   for (const patch of [
     { version: "0.5.2" },
     { key: "persistent" },
     { update_url: "https://example.invalid/" },
     { permissions: [...manifest.permissions, "cookies"] },
-    { optional_permissions: ["nativeMessaging"] },
+    { optional_permissions: [...manifest.optional_permissions, "nativeMessaging"] },
+    { optional_permissions: "offscreen" },
+    { optional_permissions: null },
+    { optional_permissions: ["offscreen", "offscreen", "contextMenus"] },
+    { optional_host_permissions: ["<all_urls>"] },
     { content_scripts: [] },
     { externally_connectable: {} },
   ])

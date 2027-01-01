@@ -65,7 +65,10 @@ export function verifyPlatform(version, metadata) {
 export function verifyManifest(version, manifest) {
   // Also catch new capability sources such as optional permissions,
   // content scripts, an update URL or an embedded extension key.
-  assert.deepEqual(Object.keys(manifest).toSorted(), [
+  // Optional permissions are checked below, so that 0.5.3 and 0.5.4 both pass.
+  const fixed = { ...manifest };
+  delete fixed.optional_permissions;
+  assert.deepEqual(Object.keys(fixed).toSorted(), [
     "action",
     "background",
     "description",
@@ -92,4 +95,14 @@ export function verifyManifest(version, manifest) {
     "webNavigation",
     "webRequest",
   ]);
+  // Since browse 0.5.4: requested from its settings page to copy its setup
+  // prompt from a toolbar menu. Chrome grants them on a click without a prompt,
+  // and a click through CDP counts, so treat them as granted: in 0.5.4 they
+  // copy one fixed text to the clipboard and add one toolbar menu item.
+  if ("optional_permissions" in manifest)
+    assert.deepEqual(manifest.optional_permissions.toSorted(), [
+      "clipboardWrite",
+      "contextMenus",
+      "offscreen",
+    ]);
 }
