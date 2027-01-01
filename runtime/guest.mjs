@@ -170,27 +170,46 @@ const lists = (directory) =>
 const ahead =
   String.raw`(find . \( ${pruned} \) -prune -o -type f -print0 | ` +
   "xargs -0 -r -n 8 -P 64 cat) </dev/null >/dev/null 2>&1 &";
+// The archive crosses the network in parts, and both sides keep it as a file.
+const archive = `${profile}.tar`;
+const packing = `tar --format=posix --numeric-owner --anchored --no-wildcards ${without}`;
 const steps = {
-  pack: `cd ${profile}; [ ! -L SingletonLock ]; ${ahead} exec tar --format=posix --numeric-owner --anchored --no-wildcards ${without} -cf - .`,
+  // Prints the size of the archive in bytes.
+  pack: `cd ${profile}; [ ! -L SingletonLock ]; ${ahead} ${packing} -cf ${archive} .; stat -c %s ${archive}`,
+  send: ({ from, size }) =>
+    `exec dd if=${archive} bs=1M iflag=skip_bytes,count_bytes skip=${from} count=${size} status=none`,
   list: lists(profile),
-  // Without -i tar can exit at the archive's end marker, before the runtime has
-  // closed the input. That looks like a broken archive.
-  unpack: `mkdir -m 700 ${profile}.new; exec tar -C ${profile}.new --numeric-owner -ixpf -`,
+  make: `exec mkdir -m 700 ${profile}.new`,
+  receive: ({ from }) => `exec cat >${archive}.${from}`,
+  // A stream that was cut can look complete, so compare the sizes. Without -i tar can
+  // exit at the archive's end marker, before cat has written all. Without -B a short
+  // read of the pipe is an error. tar has to be the process itself, so that a kill
+  // ends it.
+  unpack: (parts) => {
+    const names = parts.map(({ from }) => `${archive}.${from}`).join(" ");
+    const sizes = parts.map(({ size }) => size).join(" ");
+    return (
+      `[ "$(echo $(stat -c %s ${names}))" = "${sizes}" ]; ` +
+      `exec tar -C ${profile}.new --numeric-owner -iBxpf <(cat ${names})`
+    );
+  },
   "list-new": lists(`${profile}.new`),
   // Nothing is there in a fresh Container. mv must not move into it. The size in
   // MiB is only for the log, so it may be missing.
-  keep: `mv -T ${profile}.new ${profile}; du -sm ${profile} | cut -f1 || true`,
-  discard: `exec rm -rf ${profile}.new`,
+  keep: `rm -f ${archive}.*; mv -T ${profile}.new ${profile}; du -sm ${profile} | cut -f1 || true`,
+  discard: `exec rm -rf ${profile}.new ${archive}.*`,
 };
 
-export function openProfile(container, step, signal) {
+// of is a part of the archive, or all parts for unpack.
+export function openProfile(container, step, signal, of) {
   signal.throwIfAborted();
-  const script = `set -euo pipefail; ${steps[step]}`;
+  const commands = typeof steps[step] === "function" ? steps[step](of) : steps[step];
+  const script = `set -euo pipefail; ${commands}`;
   return container.exec([...launch(10001).slice(0, -1), "/bin/bash", "-c", script], {
     user: "0:0",
     cwd: "/",
     signal,
-    stdin: step === "unpack" ? "pipe" : undefined,
+    stdin: step === "receive" ? "pipe" : undefined,
     stdout: "pipe",
     stderr: "ignore",
   });

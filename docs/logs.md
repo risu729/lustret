@@ -32,8 +32,8 @@ not reached are not among them.
 | `browser left by an earlier instance` | | The Durable Object restarted, for example because of a release |
 | `browser saved`, `browser not saved` | `ms`, `error` | The copy of the profile after the last use |
 | `browser not stopped` | `error` | Its end is not confirmed, or its slot not given back. The alarm tries again every minute |
-| `profile moved` | `size`, `lent`, `ready`, `copied`, `checked` | A profile came into a [new image](research/profile-updates.md). `size` is in MiB. The others are times in ms: until the archive of the old copy began, until the new Container could take it, for the copy and for the comparison |
-| `profile not moved` | `error`, `lent`, `ready`, `copied`, `checked` | One try failed. A time is missing if the try did not come that far. `Late profile` or `TimeoutError` means that the move took too long |
+| `profile moved` | `size`, `lent`, `packed`, `ready`, `copied`, `unpacked`, `checked` | A profile came into a [new image](research/profile-updates.md). `size` is in MiB. The others are times in ms: until the old copy had started, until its archive was complete, until the new Container could take it, for the copy between the two, for unpacking it and for the comparison |
+| `profile not moved` | `error`, `lent`, `packed`, `ready`, `copied`, `unpacked`, `checked` | One try failed. A time is missing if the try did not come that far. `Late profile` or `TimeoutError` means that the move took too long |
 | `memory used` | `used`, `filled`, `total`, `killed` | A browser has closed, or its Container ended. In MiB, the most that was in use without the files that Linux keeps in memory while there is room, the same with them, and all there was. The guest looks once a second, so shorter peaks are missing. `used` and `filled` are rounded down to 16. `killed` is how many processes Linux ended for want of memory, or null if it does not tell |
 | `mount lost`, `mount not renewed`, `files not listed`, `files unmounted by force` | `error` | A file can be missing |
 | `file request failed` | `method`, `error` | The bucket did not answer the mount |

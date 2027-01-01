@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -15,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { moveProfile, profileLoan } from "./move.mjs";
 
 // A Container whose guest commands run here, with its own home directory.
@@ -31,7 +33,11 @@ async function guest(t, { change = (_step, process) => process } = {}) {
       assert(argv.includes("--reuid=10001") && argv.includes("--bounding-set=-all"));
       const script = argv.at(-1).replaceAll("/home/guest", home);
       // What reads the files ahead of tar is no step of its own.
-      const [step] = /\b(?:tar -C|tar|find|mv|rm)\b/u.exec(script.replace(/\(find.*?&/u, ""));
+      const [step] =
+        /\btar -C\b/u.exec(script) ??
+        /\b(?:tar|dd|cat|mkdir|find|mv|rm -rf)\b/u.exec(
+          script.replace(/\(find.*?&/u, "").replace("rm -f ", ""),
+        );
       steps.push(step);
       const child = spawn("/bin/bash", ["-c", script], { stdio: ["pipe", "pipe", "ignore"] });
       // Nobody reads the rest of a refused archive, so tar would wait for ever.
@@ -94,6 +100,8 @@ function lending({ container }, faults = {}) {
       calls.push("lend");
       return loan.open(id);
     },
+    loanSize: () => loan.size(),
+    loanPart: (part) => loan.part(part),
     checkLoan: () => loan.check(),
     async endLoan() {
       calls.push("end");
@@ -109,9 +117,12 @@ async function move(target, source, options = {}) {
   const waitUntil = (work) => pending.push(work);
   const { container } = target;
   const lender = () => source;
+  // The timer of AbortSignal.timeout does not keep Node running.
+  const awake = setInterval(() => {}, 1000);
   try {
     return await moveProfile({ container, signal, lender, snapshot: "old", waitUntil, ...more });
   } finally {
+    clearInterval(awake);
     await Promise.all(pending);
   }
 }
@@ -149,13 +160,55 @@ test("the caches of Chrome stay behind", async (t) => {
   ]);
   const [{ size, ...times }] = told;
   assert(size >= 1 && size <= 3, `${size}`);
-  assert.deepEqual(Object.keys(times), ["lent", "ready", "copied", "checked"]);
+  assert.deepEqual(Object.keys(times), [
+    "lent",
+    "packed",
+    "ready",
+    "copied",
+    "unpacked",
+    "checked",
+  ]);
   assert(Object.values(times).every((ms) => Number.isSafeInteger(ms) && ms >= 0));
+});
+
+test("a large archive comes in parts at once", async (t) => {
+  const old = await filled(t);
+  await writeFile(join(old.profile, "Default", "large"), randomBytes(20 * 1024 * 1024));
+  const target = await guest(t);
+  const source = lending(old);
+  const parts = [];
+  const { loanPart } = source;
+  source.loanPart = (part) => {
+    parts.push(part);
+    return loanPart(part);
+  };
+  assert.equal(await move(target, source), true);
+  assert.deepEqual(await read(target), await read(old));
+  assert.deepEqual(await readdir(target.home), ["profile"]);
+  assert.equal(parts.length, 16);
+  assert(parts.every(({ from }, index) => from === index * parts[0].size));
+  const { size } = await stat(`${old.profile}.tar`);
+  assert.equal(parts.at(-1).from + parts.at(-1).size, size);
+});
+
+// A stream can end early and look complete.
+test("a part that was cut is not a file full of zeros", async (t) => {
+  const old = await filled(t);
+  await writeFile(join(old.profile, "large"), Buffer.alloc(4 * 1024 * 1024));
+  const target = await guest(t);
+  const source = lending(old);
+  const { loanPart } = source;
+  source.loanPart = ({ from, size }) => loanPart({ from, size: from === 1024 * 1024 ? 512 : size });
+  const told = [];
+  const failed = (error) => told.push(error.message);
+  assert.equal(await move(target, source, { failed }), false);
+  assert.deepEqual(told, ["Broken archive", "Broken archive"]);
+  assert.deepEqual(await readdir(target.home), []);
 });
 
 // The archive begins and never ends.
 const stuck = (step, process) =>
-  step === "tar" ? { ...process, stdout: new ReadableStream({}) } : process;
+  step === "dd" ? { ...process, stdout: new ReadableStream({}) } : process;
 test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
   const target = await guest(t);
   const told = [];
@@ -163,7 +216,57 @@ test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
     told.push([error.message, error.cause.name, Object.keys(times), slow]);
   const source = lending(await filled(t, { change: stuck }));
   assert.equal(await move(target, source, { limit: 500, failed }), false);
-  assert.deepEqual(told, [["Broken archive", "TimeoutError", ["lent", "ready", "copied"], true]]);
+  assert.deepEqual(told, [
+    ["Broken archive", "TimeoutError", ["lent", "packed", "ready", "copied"], true],
+  ]);
+});
+
+// tar gets no further until something kills it.
+const hang = (step, process) => {
+  if (step !== "tar -C") return process;
+  const ended = Promise.withResolvers();
+  return { ...process, exitCode: ended.promise, kill: () => ended.resolve(137) };
+};
+test("a copy whose unpacking takes too long says so", { timeout: 10_000 }, async (t) => {
+  const target = await guest(t, { change: hang });
+  const told = [];
+  const failed = ({ cause }, _times, slow) => told.push([cause.name, slow]);
+  assert.equal(await move(target, lending(await filled(t)), { limit: 500, failed }), false);
+  assert.deepEqual(told, [["TimeoutError", true]]);
+  assert.deepEqual(await readdir(target.home), []);
+});
+
+test("one broken part ends the others at once", { timeout: 10_000 }, async (t) => {
+  const old = await filled(t);
+  await writeFile(join(old.profile, "large"), randomBytes(4 * 1024 * 1024));
+  const target = await guest(t);
+  const first = lending(old);
+  let asked = 0;
+  first.loanPart = async () => {
+    asked += 1;
+    if (asked !== 2) return new ReadableStream({});
+    return ReadableStream.from([Promise.reject(new Error("synthetic"))]);
+  };
+  const sources = [first, lending(old)];
+  const told = [];
+  const failed = ({ cause }, _times, slow) => told.push([cause.message, slow]);
+  const lender = () => sources.shift();
+  assert.equal(await move(target, null, { failed, lender }), true);
+  assert.deepEqual(told, [["synthetic", false]]);
+  assert.deepEqual(await read(target), await read(old));
+});
+
+test("a process that starts after the end writes nothing", { timeout: 10_000 }, async (t) => {
+  const old = await filled(t);
+  const target = await guest(t);
+  const { exec } = target.container;
+  target.container.exec = async (argv, options) => {
+    if (argv.at(-1).includes("exec cat")) await sleep(800);
+    return exec(argv, options);
+  };
+  assert.equal(await move(target, lending(old), { limit: 400 }), false);
+  await sleep(600);
+  assert.deepEqual(await readdir(target.home), []);
 });
 
 test("an old copy that cannot be read is not just slow", { timeout: 10_000 }, async (t) => {
@@ -217,7 +320,7 @@ test("a new Container that never answers is no place to go on in", async (t) => 
 const code = (wanted, step) => (found, process) =>
   found === step ? { ...process, exitCode: process.exitCode.then(() => wanted) } : process;
 const broken = (step, process) => {
-  if (step !== "tar") return process;
+  if (step !== "dd") return process;
   let first = true;
   const cut = new TransformStream({
     transform(chunk, controller) {
@@ -233,10 +336,11 @@ const failures = {
   "an old Container that never answers": [{}, { lend: () => new Promise(() => {}) }, 50],
   "a check that never answers": [{}, { checkLoan: () => new Promise(() => {}) }, 500],
   "a file that the old side could not read": [{ change: code(1, "tar") }],
+  "an archive that the old side could not read": [{ change: code(1, "dd") }],
   "an old Container that ended": [
     {
       change: (step, process) =>
-        step === "tar" ? { ...process, exitCode: Promise.reject(new Error("synthetic")) } : process,
+        step === "dd" ? { ...process, exitCode: Promise.reject(new Error("synthetic")) } : process,
     },
   ],
   "a different list of files": [{}, { checkLoan: async () => "other" }],
@@ -271,7 +375,7 @@ test("a lost task never starts with an empty profile", { timeout: 10_000 }, asyn
 });
 
 test("files that cannot be deleted stop the start", async (t) => {
-  const target = await guest(t, { change: code(1, "rm") });
+  const target = await guest(t, { change: code(1, "rm -rf") });
   const source = lending(await filled(t), { checkLoan: async () => "other" });
   await assert.rejects(move(target, source), /Unavailable profile/u);
 });

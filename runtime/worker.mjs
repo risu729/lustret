@@ -248,6 +248,8 @@ export class Task extends OwnObject {
         const other = exports.Task.getByName(lending + crypto.randomUUID());
         return {
           lend: (snapshot) => ask(this.env, other, "lend", snapshot),
+          loanSize: () => ask(this.env, other, "loanSize"),
+          loanPart: (part) => ask(this.env, other, "loanPart", part),
           checkLoan: () => ask(this.env, other, "checkLoan"),
           endLoan: () => ask(this.env, other, "endLoan"),
         };
@@ -299,6 +301,8 @@ export class Task extends OwnObject {
     giveWay: () => this.#session.giveWay(),
     stop: () => this.#session.stop(),
     lend: (snapshot) => this.#lend(snapshot),
+    loanSize: () => this.#loan.size(),
+    loanPart: (part) => this.#loan.part(part),
     checkLoan: () => this.#loan.check(),
     endLoan: () => this.#endLoan(),
     runs: (key) => this.#key !== null && this.#key === key,
@@ -373,7 +377,7 @@ export class Task extends OwnObject {
   }
   #loan;
   #loanEnded = false;
-  // Start the old copy and return its profile as an archive. The alarm stops the
+  // Start the old copy and begin to make an archive of its profile. The alarm stops the
   // Container if the task that asked is lost.
   #lend(snapshot) {
     if (this.#loanEnded) throw new Error("Ended loan");

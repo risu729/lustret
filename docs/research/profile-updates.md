@@ -43,9 +43,10 @@ can behave differently, most of all when going back.
 ## Moving the profile without a bucket
 
 The runtime can start the old image from its snapshot, without Chrome, and the
-new image beside it. `tar` in the first writes the profile directory to its
-output, and that stream goes to `tar` in the second. An object has only one
-Container, so the move needs a second object beside the one of the task.
+new image beside it. In the first trial `tar` in the old one wrote the profile
+directory to its output, and that stream went to `tar` in the new one. An object
+has only one Container, so the move needs a second object beside the one of the
+task.
 
 The [move trial](fixtures/profile-update/move.mjs) did this with the local
 Workers runtime, Docker and random files. Contents, owners, modes, links and
@@ -96,13 +97,15 @@ Chrome adds. The code is in [move.mjs](../../runtime/move.mjs).
 1. The task holds the profile and has started its Container from the current
    image. Neither Container gets internet access during the copy.
 2. A second object of the same class starts the old copy. Chrome never starts
-   there. That Container is needed for seconds and does not count as one of the
-   owner's five browsers.
-3. The copy is complete only if the stream did not break, both `tar` processes
-   ended with 0 and both sides have the same names, kinds, modes, sizes and
-   links, apart from the two caches. A copy with Chrome's lock is refused,
-   because Chrome did not close it. Only then the directory gets the name that
-   Chrome uses.
+   there. That Container is needed for the move only and does not count as one
+   of the owner's five browsers. It writes an archive of the profile to its
+   disk. The new Container takes it in 16 parts at once and unpacks it when all
+   have arrived.
+3. The copy is complete only if no stream broke, every part has its full size,
+   every process ended with 0 and both sides have the same names, kinds, modes,
+   sizes and links, apart from the two caches. A copy with Chrome's lock is
+   refused, because Chrome did not close it. Only then the directory gets the
+   name that Chrome uses.
 4. The old copy stays recorded until the first script or the owner's takeover is
    sent to Chrome. If the task is lost before that, the next start tries again.
 5. A failed or late move leaves nothing behind. It is tried once more, with
@@ -231,10 +234,29 @@ the two directories, so the caches had not been most of it:
 | 12-31 21:00 | 111 s, 6.2 MB/s | moved |
 | 01-01 05:17 to 05:43, five tries | cut at 133 to 149 s | `logins_unavailable` |
 
-The synthetic profile had copied 306 MiB at 24 MB/s. Its data was in few large
-files, so the pipe between the Containers is not what limits the speed. We
-assume that Cloudflare fetches a file of a started copy only when something
-reads it, and that `tar`, which reads one file after the other, mostly waits.
-This was not measured inside a Container. Since then the old Container reads up
-to 64 batches of files at once, ahead of `tar`. The move has five minutes
-instead of 150 seconds, and a copy that is only slow is kept.
+The synthetic profile had copied 306 MiB at 24 MB/s. So the next guess was that
+Cloudflare fetches a file of a started copy only when something reads it, and
+that `tar`, which reads one file after the other, mostly waits. Since 2027-01-01
+at 07:25 UTC the old Container read up to 64 batches of files at once, ahead of
+`tar`. The move got five minutes instead of 150 seconds, and a copy that is only
+slow was kept. These are the moves after that, with the places of both
+Containers and of their objects:
+
+| Profile | Old Container, object | New object, Container | Size | Copy |
+| --- | --- | --- | ---: | ---: |
+| Synthetic, 20,000 small files | Seoul, Seoul | Seoul, Seoul | 744 MiB | 17 s, 45 MB/s |
+| Synthetic, few large files | Osaka, Osaka | Osaka, Osaka | 312 MiB | 11 s, 28 MB/s |
+| Synthetic | Tokyo, Tokyo | Osaka, Osaka | 120 MiB | 15 s, 8 MB/s |
+| In real use | Osaka, Tokyo | Osaka, Tokyo | 657 MiB | 169 s, 4 MB/s |
+
+The profile in real use moved with its logins, but only because of the longer
+limit. The old Container had read all of it into memory within 20 seconds. The
+new one then received it evenly until the end. So reading was not what took the
+time. The copy was slow where the data had to go from one place to another, and
+slowest where it did so three times. That fits a stream that sends only a little
+before it waits for the other side. Cloudflare's documentation gives no such
+limit, and the places cannot be chosen.
+
+The archive therefore crosses in 16 parts at once. Each has its own stream, so
+this helps if the limit applies to one stream and not to the connection. It has
+not been measured on Cloudflare yet.
