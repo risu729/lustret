@@ -18,7 +18,7 @@ const personMinutes = 10;
 // open.
 const startLimit = 2 * minute;
 // A saved copy can have to move to another image first.
-const restoreLimit = 4 * minute;
+const restoreLimit = 7 * minute;
 const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
 // How long a script may take to stop when asked.

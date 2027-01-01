@@ -69,6 +69,9 @@ export function containerGuest({
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
       let emptied = Boolean(hopeless);
+      // A copy that is only slow to move still has its logins, so do not give it up. A
+      // second try has less time, so the first one tells.
+      let slow = null;
       async function reachable() {
         if (outdated)
           emptied = !(await moveProfile({
@@ -77,17 +80,20 @@ export function containerGuest({
             lender,
             snapshot: id,
             waitUntil,
-            failed: (error, times) => log("profile not moved", { ...times, error }),
+            failed(error, times, late) {
+              slow ??= late;
+              log("profile not moved", { ...times, error });
+            },
             moved: (more) => log("profile moved", more),
           }));
-        if (emptied && !launch.optional) throw new Error("Unavailable logins");
+        if (emptied && (slow || !launch.optional)) throw new Error("Unavailable logins");
         await connect({ container, signal });
       }
       // Nobody has used this browser yet, so a failure costs nothing, also if Chrome
       // has started. A saved copy waits for the next try then, unless the caller can
       // go on without it.
       function refuse(error) {
-        const final = lease.aborted || launch.optional;
+        const final = lease.aborted || (launch.optional && !slow);
         if (!final && id !== undefined) throw new Refusal("logins_unavailable", { cause: error });
         throw error;
       }

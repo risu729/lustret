@@ -546,6 +546,26 @@ test("a copy that was given up is not needed", async () => {
   assert.deepEqual(begun, [true]);
 });
 
+// Its archive begins and never ends.
+const endless = () => ({ lend: async () => new ReadableStream({}), endLoan: async () => {} });
+test("a copy that is only slow to move is never given up", { timeout: 5000 }, async (t) => {
+  const { timeout } = AbortSignal;
+  // The limit of the move is over at once. The others stay.
+  t.mock.method(AbortSignal, "timeout", (ms) => timeout.call(AbortSignal, ms > 60_000 ? 50 : ms));
+  const begun = [];
+  const fixture = setup({ lender: endless, begin: async (emptied) => begun.push(emptied) });
+  const { exec } = fixture.container;
+  fixture.container.exec = async (argv, options) => {
+    if (!argv.at(-1).includes("/home/guest/profile.new")) return exec(argv, options);
+    const ended = Promise.withResolvers();
+    if (argv.at(-1).includes("rm -rf")) ended.resolve(0);
+    return { exitCode: ended.promise, stdin: new WritableStream(), kill: ended.resolve };
+  };
+  const refused = { reason: "logins_unavailable" };
+  await assert.rejects(fixture.start({ ...old, optional: true }), refused);
+  assert.deepEqual([fixture.lines, begun], [["profile not moved"], []]);
+});
+
 test("nor does a copy of this image start again then", async () => {
   const begun = [];
   const { calls, start } = setup({ begin: async (emptied) => begun.push(emptied) });

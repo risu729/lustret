@@ -1215,7 +1215,7 @@ test("a start that never ends loses its browser after two minutes", async (t) =>
   assert.deepEqual(await running, { refused: "no_task" });
 });
 
-test("a saved copy has four minutes to start and stays if that is not enough", async (t) => {
+test("a saved copy has seven minutes to start and stays if that is not enough", async (t) => {
   const one = setup(t, { profile: "shop" });
   await one.execute(one.first);
   await one.call("close_session");
@@ -1226,7 +1226,7 @@ test("a saved copy has four minutes to start and stays if that is not enough", a
   });
   const running = two.execute(two.first);
   await two.reached("start");
-  await two.until(two.at + 4 * minute - 1);
+  await two.until(two.at + 7 * minute - 1);
   assert.equal((await two.call("status")).operation.phase, "accepted");
   await two.until(two.at + 1);
   assert.deepEqual(await running, { refused: "no_task" });
@@ -1247,7 +1247,7 @@ test("a copy that is late again and again is given up", async (t) => {
     });
     const running = next.execute(next.first);
     await next.reached("start");
-    await next.until(next.at + 4 * minute);
+    await next.until(next.at + 7 * minute);
     assert.deepEqual(await running, { refused: "no_task" });
   }
   await late();
