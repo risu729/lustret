@@ -547,18 +547,26 @@ test("a copy that was given up is not needed", async () => {
 });
 
 // Its archive begins and never ends.
-const endless = () => ({ lend: async () => new ReadableStream({}), endLoan: async () => {} });
+const endless = () => ({
+  lend: async () => {},
+  loanSize: async () => 1024,
+  loanPart: async () => new ReadableStream({}),
+  endLoan: async () => {},
+});
 test("a copy that is only slow to move is never given up", { timeout: 5000 }, async (t) => {
   const { timeout } = AbortSignal;
+  // Such a timer does not keep Node running.
+  const awake = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(awake));
   // The limit of the move is over at once. The others stay.
   t.mock.method(AbortSignal, "timeout", (ms) => timeout.call(AbortSignal, ms > 60_000 ? 50 : ms));
   const begun = [];
   const fixture = setup({ lender: endless, begin: async (emptied) => begun.push(emptied) });
   const { exec } = fixture.container;
   fixture.container.exec = async (argv, options) => {
-    if (!argv.at(-1).includes("/home/guest/profile.new")) return exec(argv, options);
+    if (!argv.at(-1).includes("/home/guest/profile.")) return exec(argv, options);
     const ended = Promise.withResolvers();
-    if (argv.at(-1).includes("rm -rf")) ended.resolve(0);
+    if (/mkdir|rm -rf/u.test(argv.at(-1))) ended.resolve(0);
     return { exitCode: ended.promise, stdin: new WritableStream(), kill: ended.resolve };
   };
   const refused = { reason: "logins_unavailable" };

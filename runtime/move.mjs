@@ -10,38 +10,73 @@ const ignore = () => {};
 const moveLimit = 5 * 60_000;
 export const loanLimit = moveLimit + 30_000;
 const discardLimit = 10_000;
+// One stream between two places carried only about 4 MB/s, however fast both sides
+// were. So send the archive as several streams at once.
+const streams = 16;
+const smallest = 1024 * 1024;
+
+// Parts of the archive, each with its first byte and its size.
+function partsOf(total) {
+  const size = Math.max(Math.ceil(total / streams), smallest);
+  return Array.from({ length: Math.ceil(total / size) }, (_, index) => ({
+    from: index * size,
+    size: Math.min(size, total - index * size),
+  }));
+}
 
 async function finished(process) {
   if ((await process.exitCode) !== 0) throw new Error("Unavailable profile");
 }
 
-// What a step prints. list gives the names, kinds, modes, sizes and links of all
-// files that move, as one digest.
-async function output(container, step, signal) {
-  const process = await openProfile(container, step, signal);
+// Waits for all of them, and then throws the first error in this order.
+async function allDone(works) {
+  const ends = await Promise.allSettled(works);
+  const broken = ends.find(({ status }) => status === "rejected");
+  if (broken) throw broken.reason;
+}
+
+// What a process prints.
+async function printed(process) {
   const [text] = await Promise.all([new Response(process.stdout).text(), finished(process)]);
   return text;
 }
 
+// list gives the names, kinds, modes, sizes and links of all files that move, as one
+// digest.
+const output = async (container, step, signal) =>
+  printed(await openProfile(container, step, signal));
+
 // Runs in the lending object. Chrome never starts in this Container.
 export function profileLoan(container, options) {
   const signal = AbortSignal.timeout(loanLimit);
-  let reading;
+  const sending = [];
+  let packing;
   return {
     async open(id) {
       // Nothing waits before this start, and the object refuses a loan after its
       // end. So an earlier stop cannot miss it.
       container.start({ containerSnapshot: { id }, ...options });
       container.monitor().catch(ignore);
-      const process = await openProfile(container, "pack", signal);
-      reading = finished(process);
-      reading.catch(ignore);
+      packing = printed(await openProfile(container, "pack", signal));
+      packing.catch(ignore);
+    },
+    // The size of the archive in bytes, once it is complete.
+    async size() {
+      const size = Number(await packing);
+      if (!Number.isSafeInteger(size) || size <= 0) throw new Error("Unavailable profile");
+      return size;
+    },
+    async part(part) {
+      const process = await openProfile(container, "send", signal, part);
+      const sent = finished(process);
+      sent.catch(ignore);
+      sending.push(sent);
       return process.stdout;
     },
-    // tar can miss a file, or the Container can end, while the archive still
-    // looks complete. Only the exit code tells.
+    // The Container can end while a stream still looks complete. Only the exit code
+    // tells.
     async check() {
-      await reading;
+      await Promise.all(sending);
       return output(container, "list", signal);
     },
   };
@@ -68,6 +103,17 @@ export async function moveProfile({
   work.addEventListener("abort", () => late.reject(new Error("Late profile")), { once: true });
   const within = (wait) => Promise.race([wait, late.promise]);
 
+  async function receive(source, part) {
+    const stream = await within(source.loanPart(part));
+    const writing = await within(openProfile(container, "receive", signal, part));
+    const sent = stream.pipeTo(writing.stdin, { signal: work }).catch((error) => {
+      // A broken stream does not end cat.
+      writing.kill(9);
+      throw error;
+    });
+    // Late or broken streams also end cat, so their error says more than its own.
+    await allDone([sent, finished(writing)]);
+  }
   async function copy(source, times) {
     let last = Date.now();
     function passed(step) {
@@ -75,22 +121,28 @@ export async function moveProfile({
       times[step] = now - last;
       last = now;
     }
-    const archive = await within(source.lend(snapshot));
+    const archived = (step, works) =>
+      allDone(works)
+        .catch((error) => {
+          throw new Error("Broken archive", { cause: error });
+        })
+        .finally(() => passed(step));
+    await within(source.lend(snapshot));
     passed("lent");
-    // From here on, end only after tar. It must not write while its files are
-    // deleted.
-    const writing = await within(openProfile(container, "unpack", signal));
+    const parts = partsOf(await within(source.loanSize()));
+    passed("packed");
+    await within(openProfile(container, "make", signal).then(finished));
     passed("ready");
-    const sent = archive.pipeTo(writing.stdin, { signal: work }).catch((error) => {
-      // A broken archive does not end tar.
-      writing.kill(9);
-      throw error;
-    });
-    // Late or broken archives also end tar, so their error says more than its own.
-    const ends = await Promise.allSettled([sent, finished(writing)]);
-    passed("copied");
-    const broken = ends.find(({ status }) => status === "rejected");
-    if (broken) throw new Error("Broken archive", { cause: broken.reason });
+    // From here on, end only after every process that writes. None must write while
+    // its files are deleted. So a failed part also waits for the others.
+    await archived(
+      "copied",
+      parts.map((part) => receive(source, part)),
+    );
+    const unpacking = await within(openProfile(container, "unpack", signal, parts));
+    const stop = () => unpacking.kill(9);
+    work.addEventListener("abort", stop, { once: true });
+    await archived("unpacked", [finished(unpacking)]);
     const [theirs, ours] = await within(
       Promise.all([source.checkLoan(), output(container, "list-new", work)]),
     );
