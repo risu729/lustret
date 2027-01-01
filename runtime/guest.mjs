@@ -164,8 +164,14 @@ const pruned = caches.map((path) => `-path '${path}'`).join(" -o ");
 const lists = (directory) =>
   String.raw`cd ${directory}; export LC_ALL=C; find . \( ${pruned} \) -prune -o ! -type s ` +
   String.raw`\( -type d -printf '%P %y %m\0' -o -printf '%P %y %m %s %l\0' \) | sort -z | sha256sum`;
+// Cloudflare seems to fetch a file of a started copy only when something reads it, and
+// tar reads one after the other. So read many at once, ahead of tar. Whatever goes
+// wrong there, tar still reads every file itself.
+const ahead =
+  String.raw`(find . \( ${pruned} \) -prune -o -type f -print0 | ` +
+  "xargs -0 -r -n 8 -P 64 cat) </dev/null >/dev/null 2>&1 &";
 const steps = {
-  pack: `cd ${profile}; [ ! -L SingletonLock ]; exec tar --format=posix --numeric-owner --anchored --no-wildcards ${without} -cf - .`,
+  pack: `cd ${profile}; [ ! -L SingletonLock ]; ${ahead} exec tar --format=posix --numeric-owner --anchored --no-wildcards ${without} -cf - .`,
   list: lists(profile),
   // Without -i tar can exit at the archive's end marker, before the runtime has
   // closed the input. That looks like a broken archive.

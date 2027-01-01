@@ -30,7 +30,8 @@ async function guest(t, { change = (_step, process) => process } = {}) {
       signal.throwIfAborted();
       assert(argv.includes("--reuid=10001") && argv.includes("--bounding-set=-all"));
       const script = argv.at(-1).replaceAll("/home/guest", home);
-      const [step] = /\b(?:tar -C|tar|find|mv|rm)\b/u.exec(script);
+      // What reads the files ahead of tar is no step of its own.
+      const [step] = /\b(?:tar -C|tar|find|mv|rm)\b/u.exec(script.replace(/\(find.*?&/u, ""));
       steps.push(step);
       const child = spawn("/bin/bash", ["-c", script], { stdio: ["pipe", "pipe", "ignore"] });
       // Nobody reads the rest of a refused archive, so tar would wait for ever.
@@ -158,10 +159,22 @@ const stuck = (step, process) =>
 test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
   const target = await guest(t);
   const told = [];
-  const failed = (error, times) => told.push([error.message, error.cause.name, Object.keys(times)]);
+  const failed = (error, times, slow) =>
+    told.push([error.message, error.cause.name, Object.keys(times), slow]);
   const source = lending(await filled(t, { change: stuck }));
   assert.equal(await move(target, source, { limit: 500, failed }), false);
-  assert.deepEqual(told, [["Broken archive", "TimeoutError", ["lent", "ready", "copied"]]]);
+  assert.deepEqual(told, [["Broken archive", "TimeoutError", ["lent", "ready", "copied"], true]]);
+});
+
+test("an old copy that cannot be read is not just slow", { timeout: 10_000 }, async (t) => {
+  const target = await guest(t);
+  const told = [];
+  const failed = (_error, _times, slow) => told.push(slow);
+  const silent = lending(await filled(t), { lend: () => new Promise(() => {}) });
+  assert.equal(await move(target, silent, { limit: 50, failed }), false);
+  const incomplete = lending(await filled(t), { checkLoan: async () => "other" });
+  assert.equal(await move(target, incomplete, { failed }), false);
+  assert.deepEqual(told, [false, false, false]);
 });
 
 test("a short failure is tried once more", async (t) => {

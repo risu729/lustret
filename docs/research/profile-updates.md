@@ -106,8 +106,8 @@ Chrome adds. The code is in [move.mjs](../../runtime/move.mjs).
 4. The old copy stays recorded until the first script or the owner's takeover is
    sent to Chrome. If the task is lost before that, the next start tries again.
 5. A failed or late move leaves nothing behind. It is tried once more, with
-   another object. Both tries together may take 150 seconds, because the start
-   of a restored browser has four minutes in total.
+   another object. Both tries together may take five minutes, and the start
+   of a restored browser seven minutes in total.
 6. If that fails too, or the new Container or Chrome ends before that, the call
    is refused with `logins_unavailable`. Nothing ran, the old copy stays, and
    the same operation ID can be used again. Only when a named profile could not
@@ -115,11 +115,13 @@ Chrome adds. The code is in [move.mjs](../../runtime/move.mjs).
    logins, because the old copy may never start again. If it can move after all,
    it counts as used as soon as Chrome is about to start. The first result of a
    script then has `loginsLost`. The old copy still stays until that result, a
-   site reset or the owner's takeover. The next save then replaces it. A task
+   site reset or the owner's takeover. The next save then replaces it. A copy
+   that could be read and only took too long is never given up like this. A task
    without a name ends as usual, a day after its last use.
 
-An alarm stops the second Container after three minutes, also if the object of
-the task was lost. It holds a copy of its own, so it cannot change the profile.
+An alarm stops the second Container after five and a half minutes, also if the
+object of the task was lost. It holds a copy of its own, so it cannot change the
+profile.
 
 Until 2026-12-25 the limit was one minute, and the browser started without the
 logins at once. On that day a synthetic profile lost everything like this.
@@ -175,7 +177,7 @@ back. The probe found no loss when going back, but only for these versions.
   `logins_unavailable` first, and the logins are lost only after
   [three tries and an hour](#what-the-runtime-does).
 - That second call took about 90 seconds to reach the script. The move is only a
-  part of it and may take 150 seconds. A profile in real use
+  part of it and could take 150 seconds then. A profile in real use
   [took longer](#a-large-profile-came-too-late).
 - Nobody has checked on Cloudflare whether a lost Container shows in the exit
   code or in the lists.
@@ -205,10 +207,10 @@ Japan, and both processors were nearly idle. So the move of the tasks to Japan
 was probably not the cause, except perhaps for the slow first start. What limits
 the speed is not known.
 
-The likely cause is the size. The disk of the old Container held 1391 MB, and an
-image with a new profile holds 767 MB. That leaves about 620 MB for the profile,
-but the memory grew by about 1090 MB during the move that succeeded. This
-difference is not explained.
+The size was the first suspect. The disk of the old Container held 1391 MB, and
+an image with a new profile holds 767 MB. That leaves about 620 MB for the
+profile, but the memory grew by about 1090 MB during the move that succeeded.
+This difference is not explained.
 
 In a trial with Playwright's Chromium, a profile that had opened six large sites
 had 30 MiB, of which `Cache` had 23 and `Code Cache` 3. What the profile in real
@@ -219,4 +221,19 @@ On 2026-12-31 at 14:43 UTC a synthetic profile with 200 MB of site data moved
 into a new image without those two directories. Its archive had 306 MiB. The old
 copy was ready after 11.4 seconds, the copy took 13.2, and the browser had
 started after 28.4. Its data was there. The new Container had 4 GiB of memory.
-The profile in real use has not been opened with this image yet.
+
+The profile in real use did not get fast enough by this. It held 656 MiB without
+the two directories, so the caches had not been most of it:
+
+| Start (UTC) | Copy | Result |
+| --- | ---: | --- |
+| 12-31 21:00 | 111 s, 6.2 MB/s | moved |
+| 01-01 05:17 to 05:43, five tries | cut at 133 to 149 s | `logins_unavailable` |
+
+The synthetic profile had copied 306 MiB at 24 MB/s. Its data was in few large
+files, so the pipe between the Containers is not what limits the speed. We
+assume that Cloudflare fetches a file of a started copy only when something
+reads it, and that `tar`, which reads one file after the other, mostly waits.
+This was not measured inside a Container. Since then the old Container reads up
+to 64 batches of files at once, ahead of `tar`. The move has five minutes
+instead of 150 seconds, and a copy that is only slow never costs the logins.

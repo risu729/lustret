@@ -4,10 +4,11 @@
 import { openProfile } from "./guest.mjs";
 
 const ignore = () => {};
-// Right after an update both images have to be fetched first. The start of a
-// restored browser has four minutes in total.
-const moveLimit = 150_000;
-export const loanLimit = 180_000;
+// Right after an update both images have to be fetched first. A move that comes too
+// late costs the logins in the end, so leave it enough time. The start of a
+// restored browser has seven minutes in total.
+const moveLimit = 5 * 60_000;
+export const loanLimit = moveLimit + 30_000;
 const discardLimit = 10_000;
 
 async function finished(process) {
@@ -49,7 +50,8 @@ export function profileLoan(container, options) {
 // Resolves to whether the whole profile is in place. If not, nothing of it is
 // left. Rejects if something might be. lender gives a new lending object for each try.
 // failed gets the error of a try, and moved the size in MiB. Both get the times in ms
-// that the steps took, as far as the try came.
+// that the steps took, as far as the try came. failed also gets whether the old copy
+// could be read and only the time was too short.
 export async function moveProfile({
   container,
   signal,
@@ -106,7 +108,7 @@ export async function moveProfile({
       moved({ size, ...times });
       return true;
     } catch (error) {
-      failed(error, times);
+      failed(error, times, work.aborted && !signal.aborted && times.lent !== undefined);
       signal.throwIfAborted();
       const patience = AbortSignal.timeout(discardLimit);
       const expired = Promise.withResolvers();
