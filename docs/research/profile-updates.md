@@ -116,7 +116,8 @@ Chrome adds. The code is in [move.mjs](../../runtime/move.mjs).
    it counts as used as soon as Chrome is about to start. The first result of a
    script then has `loginsLost`. The old copy still stays until that result, a
    site reset or the owner's takeover. The next save then replaces it. A copy
-   that could be read and only took too long is never given up like this. A task
+   that could be read and only took too long is not given up like this, until it
+   expires 29 days after it was saved. A task
    without a name ends as usual, a day after its last use.
 
 An alarm stops the second Container after five and a half minutes, also if the
@@ -236,4 +237,4 @@ assume that Cloudflare fetches a file of a started copy only when something
 reads it, and that `tar`, which reads one file after the other, mostly waits.
 This was not measured inside a Container. Since then the old Container reads up
 to 64 batches of files at once, ahead of `tar`. The move has five minutes
-instead of 150 seconds, and a copy that is only slow never costs the logins.
+instead of 150 seconds, and a copy that is only slow is kept.

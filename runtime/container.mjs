@@ -69,8 +69,9 @@ export function containerGuest({
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
       let emptied = Boolean(hopeless);
-      // A copy that is only slow to move still has its logins, so never give it up.
-      let slow = false;
+      // A copy that is only slow to move still has its logins, so do not give it up. A
+      // second try has less time, so the first one tells.
+      let slow = null;
       async function reachable() {
         if (outdated)
           emptied = !(await moveProfile({
@@ -80,7 +81,7 @@ export function containerGuest({
             snapshot: id,
             waitUntil,
             failed(error, times, late) {
-              slow ||= late;
+              slow ??= late;
               log("profile not moved", { ...times, error });
             },
             moved: (more) => log("profile moved", more),
