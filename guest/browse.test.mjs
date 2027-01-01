@@ -125,6 +125,9 @@ test("the extension has the expected capabilities and a build-specific identity"
     { permissions: [...manifest.permissions, "cookies"] },
     { optional_permissions: [...manifest.optional_permissions, "nativeMessaging"] },
     { optional_permissions: "offscreen" },
+    { optional_permissions: null },
+    { optional_permissions: ["offscreen", "offscreen", "contextMenus"] },
+    { optional_host_permissions: ["<all_urls>"] },
     { content_scripts: [] },
     { externally_connectable: {} },
   ])
