@@ -258,8 +258,9 @@ before it waits for the other side. Cloudflare's documentation gives no such
 limit, and the places cannot be chosen.
 
 The archive therefore crosses in 16 parts at once, each with its own stream.
-This went live at 10:47 UTC on the same day. Right after that, three synthetic
-profiles moved five times from Osaka to Tokyo:
+This went live at 10:47 UTC on 2027-01-01. Right after that, three synthetic
+profiles moved five times from Osaka to Tokyo. Two of them moved twice, because
+no script had used the first browser:
 
 | Profile | Old Container, object | New object, Container | Size | Archive | Copy | Unpacking | Browser after |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -270,6 +271,10 @@ profiles moved five times from Osaka to Tokyo:
 | Other site data | Osaka, Osaka | Tokyo, Tokyo | 120 MiB | 0.5 s | 1.1 s, 115 MB/s | 0.4 s | 28 s |
 
 The first row took the same way as the profile in real use, which had copied
-657 MiB in 169 seconds. All 20,000 files were there with the localStorage entry.
-In two of these moves most of the time went by before the old Container had
-started. The limit therefore applies to each stream. What sets it is not known.
+657 MiB in 169 seconds. It was about 16 times as fast, which fits a limit for
+each stream. What sets that limit is not known. In the second and the last row
+the old Container took 12 and 23 seconds to start, in the others half a second.
+
+After the moves of the first and the third row the data was looked at: all
+20,000 files and the localStorage entry of the one, and the 200 MB of site data
+of the other were there.
