@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { moveProfile, profileLoan } from "./move.mjs";
 
 // A Container whose guest commands run here, with its own home directory.
@@ -32,9 +33,11 @@ async function guest(t, { change = (_step, process) => process } = {}) {
       assert(argv.includes("--reuid=10001") && argv.includes("--bounding-set=-all"));
       const script = argv.at(-1).replaceAll("/home/guest", home);
       // What reads the files ahead of tar is no step of its own.
-      const [step] = /\b(?:tar -C|tar|dd|cat|mkdir|find|mv|rm -rf)\b/u.exec(
-        script.replace(/\(find.*?&/u, "").replace("rm -f ", ""),
-      );
+      const [step] =
+        /\btar -C\b/u.exec(script) ??
+        /\b(?:tar|dd|cat|mkdir|find|mv|rm -rf)\b/u.exec(
+          script.replace(/\(find.*?&/u, "").replace("rm -f ", ""),
+        );
       steps.push(step);
       const child = spawn("/bin/bash", ["-c", script], { stdio: ["pipe", "pipe", "ignore"] });
       // Nobody reads the rest of a refused archive, so tar would wait for ever.
@@ -216,6 +219,54 @@ test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
   assert.deepEqual(told, [
     ["Broken archive", "TimeoutError", ["lent", "packed", "ready", "copied"], true],
   ]);
+});
+
+// tar gets no further until something kills it.
+const hang = (step, process) => {
+  if (step !== "tar -C") return process;
+  const ended = Promise.withResolvers();
+  return { ...process, exitCode: ended.promise, kill: () => ended.resolve(137) };
+};
+test("a copy whose unpacking takes too long says so", { timeout: 10_000 }, async (t) => {
+  const target = await guest(t, { change: hang });
+  const told = [];
+  const failed = ({ cause }, _times, slow) => told.push([cause.name, slow]);
+  assert.equal(await move(target, lending(await filled(t)), { limit: 500, failed }), false);
+  assert.deepEqual(told, [["TimeoutError", true]]);
+  assert.deepEqual(await readdir(target.home), []);
+});
+
+test("one broken part ends the others at once", { timeout: 10_000 }, async (t) => {
+  const old = await filled(t);
+  await writeFile(join(old.profile, "large"), randomBytes(4 * 1024 * 1024));
+  const target = await guest(t);
+  const first = lending(old);
+  let asked = 0;
+  first.loanPart = async () => {
+    asked += 1;
+    if (asked !== 2) return new ReadableStream({});
+    return ReadableStream.from([Promise.reject(new Error("synthetic"))]);
+  };
+  const sources = [first, lending(old)];
+  const told = [];
+  const failed = ({ cause }, _times, slow) => told.push([cause.message, slow]);
+  const lender = () => sources.shift();
+  assert.equal(await move(target, null, { failed, lender }), true);
+  assert.deepEqual(told, [["synthetic", false]]);
+  assert.deepEqual(await read(target), await read(old));
+});
+
+test("a process that starts after the end writes nothing", { timeout: 10_000 }, async (t) => {
+  const old = await filled(t);
+  const target = await guest(t);
+  const { exec } = target.container;
+  target.container.exec = async (argv, options) => {
+    if (argv.at(-1).includes("exec cat")) await sleep(800);
+    return exec(argv, options);
+  };
+  assert.equal(await move(target, lending(old), { limit: 400 }), false);
+  await sleep(600);
+  assert.deepEqual(await readdir(target.home), []);
 });
 
 test("an old copy that cannot be read is not just slow", { timeout: 10_000 }, async (t) => {

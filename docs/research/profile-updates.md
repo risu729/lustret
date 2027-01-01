@@ -43,9 +43,10 @@ can behave differently, most of all when going back.
 ## Moving the profile without a bucket
 
 The runtime can start the old image from its snapshot, without Chrome, and the
-new image beside it. `tar` in the first writes the profile directory to its
-output, and that stream goes to `tar` in the second. An object has only one
-Container, so the move needs a second object beside the one of the task.
+new image beside it. In the first trial `tar` in the old one wrote the profile
+directory to its output, and that stream went to `tar` in the new one. An object
+has only one Container, so the move needs a second object beside the one of the
+task.
 
 The [move trial](fixtures/profile-update/move.mjs) did this with the local
 Workers runtime, Docker and random files. Contents, owners, modes, links and
@@ -96,10 +97,10 @@ Chrome adds. The code is in [move.mjs](../../runtime/move.mjs).
 1. The task holds the profile and has started its Container from the current
    image. Neither Container gets internet access during the copy.
 2. A second object of the same class starts the old copy. Chrome never starts
-   there. That Container is needed for seconds and does not count as one of the
-   owner's five browsers. It writes an archive of the profile to its disk. The
-   new Container takes it in 16 parts at once and unpacks it when all have
-   arrived.
+   there. That Container is needed for the move only and does not count as one
+   of the owner's five browsers. It writes an archive of the profile to its
+   disk. The new Container takes it in 16 parts at once and unpacks it when all
+   have arrived.
 3. The copy is complete only if no stream broke, every part has its full size,
    every process ended with 0 and both sides have the same names, kinds, modes,
    sizes and links, apart from the two caches. A copy with Chrome's lock is
@@ -256,5 +257,6 @@ slowest where it did so three times. That fits a stream that sends only a little
 before it waits for the other side. Cloudflare's documentation gives no such
 limit, and the places cannot be chosen.
 
-The archive therefore crosses in several parts at once. Each has its own stream
-all the way.
+The archive therefore crosses in 16 parts at once. Each has its own stream, so
+this helps if the limit applies to one stream and not to the connection. It has
+not been measured on Cloudflare yet.

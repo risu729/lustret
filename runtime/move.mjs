@@ -103,16 +103,40 @@ export async function moveProfile({
   work.addEventListener("abort", () => late.reject(new Error("Late profile")), { once: true });
   const within = (wait) => Promise.race([wait, late.promise]);
 
-  async function receive(source, part) {
-    const stream = await within(source.loanPart(part));
-    const writing = await within(openProfile(container, "receive", signal, part));
-    const sent = stream.pipeTo(writing.stdin, { signal: work }).catch((error) => {
-      // A broken stream does not end cat.
-      writing.kill(9);
+  // Processes in this Container that came too late, with their ends.
+  const strays = [];
+  // No process may write while its files are deleted, so stop one that comes after the
+  // end of the wait.
+  async function opened(step, of) {
+    const opening = openProfile(container, step, signal, of);
+    try {
+      return await within(opening);
+    } catch (error) {
+      const stopped = opening.then((process) => {
+        process.kill(9);
+        return process.exitCode;
+      });
+      strays.push(stopped.catch(ignore));
       throw error;
-    });
-    // Late or broken streams also end cat, so their error says more than its own.
-    await allDone([sent, finished(writing)]);
+    }
+  }
+  // The first part that breaks also ends the others.
+  async function receive(source, part, others) {
+    try {
+      const stream = await within(source.loanPart(part));
+      const writing = await opened("receive", part);
+      const sending = { signal: AbortSignal.any([work, others.signal]) };
+      const sent = stream.pipeTo(writing.stdin, sending).catch((error) => {
+        // A broken stream does not end cat.
+        writing.kill(9);
+        throw error;
+      });
+      // Broken streams also end cat, so their error says more than its own.
+      await allDone([sent, finished(writing)]);
+    } catch (error) {
+      others.abort(error);
+      throw others.signal.reason;
+    }
   }
   async function copy(source, times) {
     let last = Date.now();
@@ -124,25 +148,27 @@ export async function moveProfile({
     const archived = (step, works) =>
       allDone(works)
         .catch((error) => {
-          throw new Error("Broken archive", { cause: error });
+          throw new Error("Broken archive", { cause: work.aborted ? work.reason : error });
         })
         .finally(() => passed(step));
     await within(source.lend(snapshot));
     passed("lent");
     const parts = partsOf(await within(source.loanSize()));
     passed("packed");
-    await within(openProfile(container, "make", signal).then(finished));
+    await within(finished(await opened("make")));
     passed("ready");
-    // From here on, end only after every process that writes. None must write while
-    // its files are deleted. So a failed part also waits for the others.
+    // From here on, end only after every process that writes.
+    const others = new AbortController();
     await archived(
       "copied",
-      parts.map((part) => receive(source, part)),
+      parts.map((part) => receive(source, part, others)),
     );
-    const unpacking = await within(openProfile(container, "unpack", signal, parts));
+    const unpacking = await opened("unpack", parts);
     const stop = () => unpacking.kill(9);
     work.addEventListener("abort", stop, { once: true });
-    await archived("unpacked", [finished(unpacking)]);
+    await archived("unpacked", [finished(unpacking)]).finally(() =>
+      work.removeEventListener("abort", stop),
+    );
     const [theirs, ours] = await within(
       Promise.all([source.checkLoan(), output(container, "list-new", work)]),
     );
@@ -166,7 +192,9 @@ export async function moveProfile({
       const expired = Promise.withResolvers();
       patience.addEventListener("abort", () => expired.reject(new Error("Late cleanup")));
       await Promise.race([
-        openProfile(container, "discard", AbortSignal.any([signal, patience])).then(finished),
+        Promise.all(strays)
+          .then(() => openProfile(container, "discard", AbortSignal.any([signal, patience])))
+          .then(finished),
         expired.promise,
       ]);
     } finally {
