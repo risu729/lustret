@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { syncFiles } from "./sync.mjs";
 
 const textOf = (lines) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
@@ -109,8 +109,8 @@ test("a task without files needs no program in the guest", async () => {
   assert.deepEqual(orders, []);
 });
 
-test("a slow file holds up one script only, and not the one that has to stop", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a slow file holds up one script only, and not the one that has to stop", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { files, lines, orders, wanted } = setup({ wanted: ["out/large"] });
   const stop = new AbortController();
   const stopped = files.ready(stop.signal);
@@ -124,7 +124,7 @@ test("a slow file holds up one script only, and not the one that has to stop", a
   const late = files.ready(never);
   await settle();
   assert.deepEqual(orders[1].fetch, ["in/1/a"]);
-  t.mock.timers.tick(60_000);
+  vi.advanceTimersByTime(60_000);
   await late;
   assert.deepEqual(lines, [["files not fetched", "Late files", {}]]);
   assert.equal(await settled(files.ready(never)), true);
@@ -196,21 +196,21 @@ test("only files that were here can be gone", async () => {
   assert.equal(recorded.length, length);
 });
 
-test("a large download holds up one reply, and the end waits longer for it", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a large download holds up one reply, and the end waits longer for it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { files, lines, orders, recorded } = setup();
   const first = files.store();
   assert.equal(await settled(first), false);
   orders[0].tell(...stored("small 2", "small 1"));
   await settle();
-  t.mock.timers.tick(20_000);
+  vi.advanceTimersByTime(20_000);
   await first;
   assert.deepEqual(recorded, [[[file("small 1"), file("small 2")], []]]);
   // The next one does not wait again, and does not start another program.
   await files.store();
   assert.equal(orders.length, 1);
   const closing = files.close();
-  t.mock.timers.tick(60_000);
+  vi.advanceTimersByTime(60_000);
   assert.equal(await settled(closing), false);
   orders[0].answer(stored("large"));
   await settle();
@@ -228,8 +228,8 @@ test("a large download holds up one reply, and the end waits longer for it", asy
   assert.deepEqual(lines, [["files not stored", true, { files: 2 }]]);
 });
 
-test("after a late end nothing runs in the guest", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("after a late end nothing runs in the guest", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { files, lines, orders, recorded, wanted } = setup({ wanted: ["out/large"] });
   files.store();
   await settle();
@@ -237,7 +237,7 @@ test("after a late end nothing runs in the guest", async (t) => {
   await settle();
   orders[1].tell(...stored("small"));
   await settle();
-  t.mock.timers.tick(2 * 60_000);
+  vi.advanceTimersByTime(2 * 60_000);
   await closing;
   assert.deepEqual(
     orders.map(({ ended }) => ended),
@@ -250,8 +250,8 @@ test("after a late end nothing runs in the guest", async (t) => {
   assert.equal(orders.length, 2);
 });
 
-test("a record that fails or hangs costs no file and holds nothing up", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a record that fails or hangs costs no file and holds nothing up", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const answers = [
     () => Promise.reject(new Error("synthetic")),
     async () => {},
@@ -282,26 +282,26 @@ test("a record that fails or hangs costs no file and holds nothing up", async (t
   await settle();
   orders.at(-1).answer(stored("b"));
   await settle();
-  t.mock.timers.tick(20_000);
+  vi.advanceTimersByTime(20_000);
   await settle();
-  t.mock.timers.tick(10_000);
+  vi.advanceTimersByTime(10_000);
   await storing;
   const closing = files.close();
   for (const time of [2 * 60_000, 10_000, 10_000]) {
     // oxlint-disable-next-line no-await-in-loop -- One limit after the other.
     await settle();
-    t.mock.timers.tick(time);
+    vi.advanceTimersByTime(time);
   }
   await closing;
 });
 
-test("a program that starts too late ends at once", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a program that starts too late ends at once", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const starting = Promise.withResolvers();
   const { files, orders } = setup({ starting: starting.promise });
   const closing = files.close();
   await settle();
-  t.mock.timers.tick(2 * 60_000);
+  vi.advanceTimersByTime(2 * 60_000);
   await settle();
   starting.resolve();
   await closing;
@@ -309,8 +309,8 @@ test("a program that starts too late ends at once", async (t) => {
   assert(orders.every(({ ended }) => ended));
 });
 
-test("a folder that is not empty is no success", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a folder that is not empty is no success", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { files, orders } = setup();
   const good = files.clear();
   await settle();
@@ -325,10 +325,10 @@ test("a folder that is not empty is no success", async (t) => {
   await second;
   const late = assert.rejects(files.clear(), /Unavailable files/u);
   await settle();
-  t.mock.timers.tick(10_000);
+  vi.advanceTimersByTime(10_000);
   await settle();
   assert.equal(orders[3].ended, true);
-  t.mock.timers.tick(10_000);
+  vi.advanceTimersByTime(10_000);
   await late;
 });
 

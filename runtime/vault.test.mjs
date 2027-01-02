@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { answerVault, vaultLaunches } from "./vault.mjs";
 
 const account = { userId: "user", keyGeneration: "generation", server: "cloud-eu" };

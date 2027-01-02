@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { test } from "vitest";
 import { watch } from "./page/live.ts";
 import { movable } from "./page/panel.ts";
 import { browserTime, facts, hours, rows } from "./page/rows.ts";

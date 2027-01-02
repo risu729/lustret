@@ -1,27 +1,10 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { test } from "vitest";
 import { createMemoryHistory, RouterContextProvider, RouterProvider } from "@tanstack/react-router";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { createServer } from "vite";
-
-// Node cannot read JSX by itself.
-let vite;
-let app;
-let stage;
-before(async () => {
-  vite = await createServer({
-    root: import.meta.dirname,
-    configFile: false,
-    appType: "custom",
-    logLevel: "error",
-    server: { middlewareMode: true, ws: false },
-    optimizeDeps: { noDiscovery: true },
-  });
-  app = await vite.ssrLoadModule("/page/app.tsx");
-  stage = await vite.ssrLoadModule("/page/stage.tsx");
-});
-after(() => vite.close());
+import { app } from "./page/app.tsx";
+import { PanelOver } from "./page/stage.tsx";
 
 const own = {
   task: "1",
@@ -48,7 +31,7 @@ const liveWith = (tasks, known = {}) => {
   return { get: () => now, subscribe: () => () => {} };
 };
 async function open(path, live) {
-  const router = app.app(live, createMemoryHistory({ initialEntries: [path] }));
+  const router = app(live, createMemoryHistory({ initialEntries: [path] }));
   await router.load();
   return router;
 }
@@ -109,7 +92,7 @@ test("the panel has what the owner can do in each state", async () => {
   };
   const panel = (shown, more = {}) => {
     const props = { live, view: { ...view, ...more }, shown, acts: {} };
-    const child = createElement(stage.PanelOver, props);
+    const child = createElement(PanelOver, props);
     return renderToString(createElement(RouterContextProvider, { router }, child));
   };
   const all = "Profiles, 1 needs you";

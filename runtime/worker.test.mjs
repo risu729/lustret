@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { build } from "esbuild";
 import { generateKeyPair } from "jose";
 import { Miniflare } from "miniflare";
@@ -90,7 +90,7 @@ function serve(directory, log = () => {}, second = true) {
 
 async function storage(t) {
   const directory = await mkdtemp(join(tmpdir(), "lustret-worker-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
 
@@ -107,7 +107,7 @@ const create = (server) => call(server, "open_session", { newProfile: "My shop" 
 
 test("tasks share the kept profiles of one owner", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   assert.deepEqual(await call(server, "list_profiles"), {
     networks: ["default", "second"],
     profiles: [],
@@ -178,7 +178,7 @@ test("a task takes a network and its profile keeps it", { timeout: 60_000 }, asy
 
   // A later release without that network does not quietly use another one.
   const later = serve(directory, undefined, false);
-  t.after(() => later.dispose());
+  t.onTestFinished(() => later.dispose());
   const { networks, profiles } = await call(later, "list_profiles");
   assert.deepEqual([networks, profiles[0].network], [["default"], "second"]);
   assert.deepEqual(await call(later, "open_session", { profile }), { refused: "unknown_network" });
@@ -191,7 +191,7 @@ test("the log follows a task and quotes nothing", { timeout: 60_000 }, async (t)
   const server = serve(await storage(t), (line) => {
     text += `${line}\n`;
   });
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const { task, next } = await create(server);
   await call(server, "execute", { task, operation: next, script: "secret script" });
   await call(server, "execute", { task, operation: next, script: "secret other" });
@@ -224,7 +224,7 @@ test(
     await call(first, "execute", { task, operation: next, script: "1" });
     await first.dispose();
     const second = serve(directory);
-    t.after(() => second.dispose());
+    t.onTestFinished(() => second.dispose());
     assert.deepEqual(await call(second, "status", { task }), { refused: "no_task" });
     assert.equal((await call(second, "status", { task: unused.task })).next, unused.next);
     const held = async () => (await call(second, "list_profiles")).profiles[0].busy;
@@ -236,7 +236,7 @@ test(
 
 test("a reset of the shared object strands no profile", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const { task, next } = await create(server);
   await call(server, "execute", { task, operation: next, script: "1" });
   await send(server, "reset");
@@ -282,7 +282,7 @@ async function visit(server, task, until, path = "/live") {
 
 test("the owner acts in a task over one connection", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const { task, next } = await create(server);
   const asked = await call(server, "execute", { task, operation: next, script: "ask" });
   assert.equal(asked.operation.personNeeded, true);
@@ -319,7 +319,7 @@ test("the owner acts in a task over one connection", { timeout: 60_000 }, async 
 
 test("the owner looks at any time and acts in a takeover only", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const { task, next } = await call(server, "open_session");
   const look = (path, headers = {}) =>
     server.dispatchFetch(`http://local/OWNER/task/${task}${path}?until=${Date.now() + 60_000}`, {
@@ -366,7 +366,7 @@ test("the owner looks at any time and acts in a takeover only", { timeout: 60_00
 
 test("a page hears of every task until its login ends", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const list = (until) => visit(server, "", until, "/live");
   const page = await list(Date.now() + 60_000);
   assert.deepEqual(await page.next(), { browsers: 5, profiles: [], tasks: [], stopped: [] });
@@ -416,7 +416,7 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
 
 test("only the earlier public Worker's binding is served", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const replies = ["OTHER", "WIDER", "UNKNOWN"].map(async (name) =>
     (await send(server, name, "list_profiles", {})).text(),
   );
@@ -449,7 +449,7 @@ const refused = {
 };
 test("a token must name the earlier public Worker", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const as = async (token) => {
     const headers = { "lustret-caller-token": token };
     const reply = await (await sendAs(server, headers, "OWNER", "list_profiles", {})).text();
@@ -470,7 +470,7 @@ test("a token must name the earlier public Worker", { timeout: 60_000 }, async (
 
 test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const ask = async (how, ...called) => {
     const reply = await send(server, "object", called, how);
     return [reply.status, await reply.text()];
@@ -503,7 +503,7 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
 
 test("only a running Container reaches its entry points", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
-  t.after(() => server.dispose());
+  t.onTestFinished(() => server.dispose());
   const { task } = await call(server, "open_session");
   const chosen = [{}, { task }, { task, key: null }, { task, key: crypto.randomUUID() }];
   const answers = ["Files", "Network"].flatMap((name) =>

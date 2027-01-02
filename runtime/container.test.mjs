@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { containerGuest } from "./container.mjs";
 
 const digest = `sha256:${"a".repeat(64)}`;
@@ -373,9 +373,11 @@ test("a copy that is only slow to move is never given up", { timeout: 5000 }, as
   const { timeout } = AbortSignal;
   // Such a timer does not keep Node running.
   const awake = setInterval(() => {}, 1000);
-  t.after(() => clearInterval(awake));
+  t.onTestFinished(() => clearInterval(awake));
   // The limit of the move is over at once. The others stay.
-  t.mock.method(AbortSignal, "timeout", (ms) => timeout.call(AbortSignal, ms > 60_000 ? 50 : ms));
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    timeout.call(AbortSignal, ms > 60_000 ? 50 : ms),
+  );
   const begun = [];
   const fixture = setup({ lender: endless, begin: async (emptied) => begun.push(emptied) });
   const { exec } = fixture.container;

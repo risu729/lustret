@@ -9,7 +9,7 @@ export function sqlite(t) {
   const root = mkdtempSync(join(tmpdir(), "task-"));
   const file = join(root, "task.sqlite");
   let db;
-  t.after(() => {
+  t.onTestFinished(() => {
     db?.close();
     rmSync(root, { recursive: true, force: true });
   });

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { after, before, test } from "node:test";
+import { afterAll, beforeAll, test } from "vitest";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 
 let server;
-before(async () => {
+beforeAll(async () => {
   const { outputFiles } = await build({
     entryPoints: [new URL("guest-files.fixture.mjs", import.meta.url).pathname],
     bundle: true,
@@ -19,7 +19,7 @@ before(async () => {
   server = new Miniflare({ cf: false, workers: [{ config }] });
   await server.ready;
 });
-after(() => server.dispose());
+afterAll(() => server.dispose());
 
 async function send(method, path, body, headers = {}) {
   const answer = await server.dispatchFetch(`http://files.test${path}`, { method, headers, body });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { openSupervisor } from "./guest.mjs";
 import { prepareManaged } from "./managed-package.mjs";
 
@@ -228,9 +228,9 @@ test("source, stdin and guest failures all reject without retrying", async () =>
   );
 });
 
-test("a stalled response is cancelled on lease loss or a failed installer", async (t) => {
+test("a stalled response is cancelled on lease loss or a failed installer", async () => {
   await checkAll(["lease", "guest"], async (reason) => {
-    const cancelled = t.mock.fn();
+    const cancelled = vi.fn();
     const f = fixture({ fetch: () => stalled(cancelled), exit: reason === "guest" ? 1 : 0 });
     const rejected = assert.rejects(f.run(), denied);
     if (reason === "lease") {
@@ -240,7 +240,7 @@ test("a stalled response is cancelled on lease loss or a failed installer", asyn
     }
     await rejected;
     await turn();
-    assert.equal(cancelled.mock.callCount(), 1);
+    assert.equal(cancelled.mock.calls.length, 1);
     assert.deepEqual(f.received, ["abort"]);
     assert.equal(f.stdin.locked, false);
   });
@@ -285,9 +285,9 @@ for (const stage of ["exit", "close"]) {
 }
 
 for (const stage of ["status", "fetch", "launch", "exit"]) {
-  test(`lease loss during ${stage} rejects before a late success`, async (t) => {
+  test(`lease loss during ${stage} rejects before a late success`, async () => {
     const gate = Promise.withResolvers();
-    const cancelled = t.mock.fn();
+    const cancelled = vi.fn();
     const f = fixture(
       stage === "fetch" ? { fetch: () => gate.promise } : { [stage]: gate.promise },
     );
@@ -301,7 +301,7 @@ for (const stage of ["status", "fetch", "launch", "exit"]) {
     else gate.resolve(stage === "status" ? 3 : 0);
     await turn();
     if (stage === "status") assert.equal(f.requests.length, 0);
-    if (stage === "fetch") assert.equal(cancelled.mock.callCount(), 1);
+    if (stage === "fetch") assert.equal(cancelled.mock.calls.length, 1);
     if (stage === "fetch" || stage === "status") assert.equal(f.commands.length, 1);
     if (stage === "launch") assert.deepEqual(f.received, ["abort"]);
   });

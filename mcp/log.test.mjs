@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, vi } from "vitest";
 import { logger } from "./log.mjs";
 
-const written = (t, name) => {
-  const { mock } = t.mock.method(console, name, () => {});
-  return () => mock.calls.flatMap(({ arguments: args }) => args);
+const written = (name) => {
+  const { mock } = vi.spyOn(console, name).mockImplementation(() => {});
+  return () => mock.calls.flat();
 };
 
-test("a line has the fields of its logger and its own", (t) => {
-  const lines = written(t, "log");
+test("a line has the fields of its logger and its own", () => {
+  const lines = written("log");
   const log = logger({ task: "a" });
   log("started");
   log("ended", { ms: 5 });
@@ -18,14 +18,14 @@ test("a line has the fields of its logger and its own", (t) => {
   ]);
 });
 
-test("no field replaces the message, and an error that is false is none", (t) => {
-  const lines = written(t, "log");
+test("no field replaces the message, and an error that is false is none", () => {
+  const lines = written("log");
   logger({ message: "other" })("started", { message: "another", error: false });
   assert.deepEqual(lines(), [{ message: "started" }]);
 });
 
-test("the text of an error ends where a value can begin", (t) => {
-  const lines = written(t, "error");
+test("the text of an error ends where a value can begin", () => {
+  const lines = written("error");
   const log = logger();
   const kept = [
     "Lost browser",
@@ -62,8 +62,8 @@ test("the text of an error ends where a value can begin", (t) => {
   );
 });
 
-test("an error names what caused it, without a message that can quote its input", (t) => {
-  const lines = written(t, "error");
+test("an error names what caused it, without a message that can quote its input", () => {
+  const lines = written("error");
   const log = logger();
   let quoting;
   try {

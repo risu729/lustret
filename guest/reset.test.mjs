@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { test } from "node:test";
+import { test } from "vitest";
 
 const source = await readFile(new URL("supervisor/src/reset.js", import.meta.url), "utf8");
 const library = 'import("chrome://resources/js/cr.js")';

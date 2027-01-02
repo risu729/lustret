@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { sqlite } from "./test-storage.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 
