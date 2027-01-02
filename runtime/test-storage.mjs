@@ -32,7 +32,13 @@ export function nodeStorage(db) {
     sql: {
       exec(query, ...values) {
         const rows = db.prepare(query).all(...values);
-        return { toArray: () => rows };
+        return {
+          toArray: () => rows,
+          one() {
+            if (rows.length !== 1) throw new Error("Expected exactly one result");
+            return rows[0];
+          },
+        };
       },
     },
     transactionSync(run) {

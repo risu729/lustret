@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { containerGuest } from "./container.mjs";
+import { containerGuest } from "./container.ts";
 import { container, copies, image } from "./stand-in.mjs";
 
 // Each login starts a family of tokens. A token works once and is replaced. The

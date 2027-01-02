@@ -6,19 +6,25 @@ const pair = /^([a-z][a-z0-9]{0,31})=([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12
 
 // The bindings for a list such as "first=<ID> second=<ID>". bind makes one from
 // the ID of a virtual network.
-export function networkBindings(list = "", bind) {
+export function networkBindings<Binding>(list = "", bind: (id: string) => Binding) {
   const pairs = list
     .split(/\s+/u)
     .filter(Boolean)
     .map((text) => pair.exec(text));
-  const names = new Set(pairs.map((found) => found?.[1]));
+  const ids = new Map(pairs.map((found) => [found?.[1], found?.[2] ?? ""]));
   // The value stays out of the public log.
-  if (names.has(undefined) || names.has(standard) || names.size < pairs.length)
+  if (ids.has(undefined) || ids.has(standard) || ids.size < pairs.length)
     throw new Error("NETWORKS must list different networks as name=ID, separated by spaces");
-  return Object.fromEntries(pairs.map(([, name, id]) => [prefix + name, bind(id)]));
+  return Object.fromEntries([...ids].map(([name, id]) => [`${prefix}${name}`, bind(id)]));
 }
 
-export const networksOf = (env) => [
+/** The networks of a release, which are bindings of the Worker. */
+export interface Networks<Network> {
+  NETWORK: Network;
+  [name: `NETWORK_${string}`]: Network | undefined;
+}
+
+export const networksOf = (env: object) => [
   standard,
   ...Object.keys(env)
     .filter((name) => name.startsWith(prefix))
@@ -26,5 +32,5 @@ export const networksOf = (env) => [
 ];
 
 // Undefined for a network that a later release no longer has.
-export const routeOf = (env, network) =>
-  network === standard ? env.NETWORK : env[prefix + network];
+export const routeOf = <Network>(env: Networks<Network>, network: string) =>
+  network === standard ? env.NETWORK : env[`${prefix}${network}`];

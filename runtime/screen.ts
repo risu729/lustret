@@ -1,16 +1,26 @@
 // Selkies that keeps ending by itself, or does not start.
 const restartLimit = 4;
 
+interface Opened {
+  /** Resolves if it ends by itself. */
+  ended: Promise<unknown>;
+  end(): Promise<void>;
+}
+interface Options<Desk> {
+  open: () => Promise<Desk | null>;
+  changed: () => void;
+  waitUntil: (work: Promise<unknown>) => void;
+}
 // Keep Selkies running beside a browser, so that its owner can look at any time.
 // open starts one and resolves to null if that failed. changed is called when
 // the screen has come or gone.
-export function keepScreen({ open, changed, waitUntil }) {
-  let current = null;
+export function keepScreen<Desk extends Opened>({ open, changed, waitUntil }: Options<Desk>) {
+  let current: Desk | null = null;
   // Tells the pages of the owner whether they still show the same one.
   let number = 0;
   // The owner has given the browser back, so this one ends soon.
   let retired = false;
-  let opening = null;
+  let opening: Promise<boolean> | null = null;
   let stopped = false;
   let restarts = 0;
 
@@ -30,7 +40,7 @@ export function keepScreen({ open, changed, waitUntil }) {
     waitUntil(opening);
     return opening;
   }
-  async function replace(opened) {
+  async function replace(opened: Desk) {
     await opened.ended;
     if (current !== opened) return;
     current = null;
@@ -38,7 +48,7 @@ export function keepScreen({ open, changed, waitUntil }) {
     restarts += 1;
     changed();
   }
-  async function end() {
+  async function end(): Promise<void> {
     if (opening) {
       await opening;
       // Another one can start as soon as this one has.
@@ -76,3 +86,6 @@ export function keepScreen({ open, changed, waitUntil }) {
     },
   };
 }
+
+/** What the owner sees of one browser. */
+export type Screen<Desk extends Opened> = ReturnType<typeof keepScreen<Desk>>;

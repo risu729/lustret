@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -11,7 +11,12 @@ assert(packages, "Usage: probe.mjs NODE_MODULES");
 const local = createRequire(join(packages, "probe.cjs"));
 const { Miniflare, Log, LogLevel } = await import(pathToFileURL(local.resolve("miniflare")));
 const root = new URL("../../../../", import.meta.url);
-const read = (base, path) => ({ type: "esm", contents: readFileSync(new URL(path, base), "utf8") });
+// workerd takes JavaScript only.
+const plain = (path, text) => (path.endsWith(".ts") ? stripTypeScriptTypes(text) : text);
+const read = (base, path) => ({
+  type: "esm",
+  contents: plain(path, readFileSync(new URL(path, base), "utf8")),
+});
 // Cloudflare documents eviction after 70 to 140 idle seconds. Send
 // no request until later than that. Alarms still run every minute.
 const requestAfter = 205_000;
@@ -54,8 +59,8 @@ const mf = new Miniflare({
           mainModule: "worker.mjs",
           modules: {
             "worker.mjs": read(import.meta.url, "worker.mjs"),
-            "runtime/browser-run.mjs": read(root, "runtime/browser-run.mjs"),
-            "runtime/guest.mjs": read(root, "runtime/guest.mjs"),
+            "runtime/browser-run.ts": read(root, "runtime/browser-run.ts"),
+            "runtime/guest.ts": read(root, "runtime/guest.ts"),
           },
         },
         env: { RUN: { type: "durable-object", worker: "trial", exportName: "Run" } },

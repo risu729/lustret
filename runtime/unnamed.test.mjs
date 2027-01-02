@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { unnamedProfile } from "./unnamed.mjs";
+import { unnamedProfile } from "./unnamed.ts";
 
 import { sqlite } from "./test-storage.mjs";
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { sqlite } from "./test-storage.mjs";
-import { temporaryTask } from "./temporary-task.mjs";
+import { temporaryTask } from "./temporary-task.ts";
 
 const ended = { failed: false, personNeeded: false };
 const day = 86_400_000;

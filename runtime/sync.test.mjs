@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
-import { syncFiles } from "./sync.mjs";
+import { syncFiles } from "./sync.ts";
 
 const textOf = (lines) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 

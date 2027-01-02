@@ -1,7 +1,20 @@
 // A Container snapshot starts only the image that it was made from. After an
 // image update, take Chrome's profile out of the old one instead. An object has
 // only one Container, so another object lends the profile and this one receives it.
-import { openProfile } from "./guest.mjs";
+import { type Executor, openProfile, type Part, type Printing, type Step } from "./guest.ts";
+
+/** The object that lends an old profile once. */
+export interface Lender {
+  lend(snapshot: string): Promise<unknown>;
+  loanSize(): Promise<number>;
+  loanPart(part: Part): Promise<ReadableStream<Uint8Array>>;
+  checkLoan(): Promise<string>;
+  endLoan(): Promise<unknown>;
+}
+/** How long each step took in ms, as far as a try came. */
+type Times = Partial<
+  Record<"lent" | "packed" | "ready" | "copied" | "unpacked" | "checked", number>
+>;
 
 const ignore = () => {};
 // Right after an update both images have to be fetched first. A move that comes too
@@ -16,7 +29,7 @@ const streams = 16;
 const smallest = 1024 * 1024;
 
 // Parts of the archive, each with its first byte and its size.
-function partsOf(total) {
+function partsOf(total: number): Part[] {
   const size = Math.max(Math.ceil(total / streams), smallest);
   return Array.from({ length: Math.ceil(total / size) }, (_, index) => ({
     from: index * size,
@@ -24,35 +37,37 @@ function partsOf(total) {
   }));
 }
 
-async function finished(process) {
+async function finished(process: Pick<ExecProcess, "exitCode">) {
   if ((await process.exitCode) !== 0) throw new Error("Unavailable profile");
 }
 
 // Waits for all of them, and then throws the first error in this order.
-async function allDone(works) {
+async function allDone(works: Promise<unknown>[]) {
   const ends = await Promise.allSettled(works);
-  const broken = ends.find(({ status }) => status === "rejected");
+  const broken = ends.find((end) => end.status === "rejected");
   if (broken) throw broken.reason;
 }
 
 // What a process prints.
-async function printed(process) {
+async function printed(process: Printing) {
   const [text] = await Promise.all([new Response(process.stdout).text(), finished(process)]);
   return text;
 }
 
 // list gives the names, kinds, modes, sizes and links of all files that move, as one
 // digest.
-const output = async (container, step, signal) =>
+const output = async (container: Executor, step: Step, signal: AbortSignal) =>
   printed(await openProfile(container, step, signal));
 
+type Loan = Executor & Pick<Container, "start" | "monitor">;
+type LoanOptions = Pick<ContainerStartupOptions, "entrypoint" | "enableInternet" | "instance">;
 // Runs in the lending object. Chrome never starts in this Container.
-export function profileLoan(container, options) {
+export function profileLoan(container: Loan, options: LoanOptions) {
   const signal = AbortSignal.timeout(loanLimit);
-  const sending = [];
-  let packing;
+  const sending: Promise<void>[] = [];
+  let packing: Promise<string> | undefined;
   return {
-    async open(id) {
+    async open(id: string) {
       // Nothing waits before this start, and the object refuses a loan after its
       // end. So an earlier stop cannot miss it.
       container.start({ containerSnapshot: { id }, ...options });
@@ -66,7 +81,7 @@ export function profileLoan(container, options) {
       if (!Number.isSafeInteger(size) || size <= 0) throw new Error("Unavailable profile");
       return size;
     },
-    async part(part) {
+    async part(part: Part) {
       const process = await openProfile(container, "send", signal, part);
       const sent = finished(process);
       sent.catch(ignore);
@@ -96,18 +111,27 @@ export async function moveProfile({
   failed = ignore,
   moved = ignore,
   limit = moveLimit,
+}: {
+  container: Executor;
+  signal: AbortSignal;
+  lender: () => Lender;
+  snapshot: string;
+  waitUntil: (work: Promise<unknown>) => void;
+  failed?: (error: unknown, times: Times, late: boolean) => void;
+  moved?: (more: Times & { size: number | null }) => void;
+  limit?: number;
 }) {
   const work = AbortSignal.any([signal, AbortSignal.timeout(limit)]);
-  const late = Promise.withResolvers();
+  const late = Promise.withResolvers<never>();
   late.promise.catch(ignore);
   work.addEventListener("abort", () => late.reject(new Error("Late profile")), { once: true });
-  const within = (wait) => Promise.race([wait, late.promise]);
+  const within = <Value>(wait: Promise<Value>) => Promise.race([wait, late.promise]);
 
   // Processes in this Container that came too late, with their ends.
-  const strays = [];
+  const strays: Promise<unknown>[] = [];
   // No process may write while its files are deleted, so stop one that comes after the
   // end of the wait.
-  async function opened(step, of) {
+  async function opened<Name extends Step>(step: Name, of?: Part | Part[]) {
     const opening = openProfile(container, step, signal, of);
     try {
       return await within(opening);
@@ -121,7 +145,7 @@ export async function moveProfile({
     }
   }
   // The first part that breaks also ends the others.
-  async function receive(source, part, others) {
+  async function receive(source: Lender, part: Part, others: AbortController) {
     try {
       const stream = await within(source.loanPart(part));
       const writing = await opened("receive", part);
@@ -138,14 +162,14 @@ export async function moveProfile({
       throw others.signal.reason;
     }
   }
-  async function copy(source, times) {
+  async function copy(source: Lender, times: Times) {
     let last = Date.now();
-    function passed(step) {
+    function passed(step: keyof Times) {
       const now = Date.now();
       times[step] = now - last;
       last = now;
     }
-    const archived = (step, works) =>
+    const archived = (step: keyof Times, works: Promise<unknown>[]) =>
       allDone(works)
         .catch((error) => {
           throw new Error("Broken archive", { cause: work.aborted ? work.reason : error });
@@ -178,9 +202,9 @@ export async function moveProfile({
     return size === "" ? null : Number(size);
   }
 
-  async function attempt(left) {
+  async function attempt(left: number): Promise<boolean> {
     const source = lender();
-    const times = {};
+    const times: Times = {};
     try {
       const size = await copy(source, times);
       moved({ size, ...times });
@@ -189,7 +213,7 @@ export async function moveProfile({
       failed(error, times, work.aborted && !signal.aborted && times.lent !== undefined);
       signal.throwIfAborted();
       const patience = AbortSignal.timeout(discardLimit);
-      const expired = Promise.withResolvers();
+      const expired = Promise.withResolvers<never>();
       patience.addEventListener("abort", () => expired.reject(new Error("Late cleanup")));
       await Promise.race([
         Promise.all(strays)

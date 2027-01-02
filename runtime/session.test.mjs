@@ -3,10 +3,10 @@ import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
 import * as v from "valibot";
 import { outputs, parseReply } from "../mcp/tools.ts";
-import { ownerBrowsers } from "./browsers.mjs";
-import { Refusal } from "./refusal.mjs";
-import { keepScreen } from "./screen.mjs";
-import { session } from "./session.mjs";
+import { ownerBrowsers } from "./browsers.ts";
+import { Refusal } from "./refusal.ts";
+import { keepScreen } from "./screen.ts";
+import { session } from "./session.ts";
 import { sqlite } from "./test-storage.mjs";
 
 const minute = 60_000;

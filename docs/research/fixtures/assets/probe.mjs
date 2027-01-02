@@ -29,7 +29,7 @@ const esm = (name) => ({
 });
 // The launcher mounts only this fixture and the three product modules read-only.
 const modules = Object.fromEntries(
-  ["worker.mjs", "runtime/managed-package.mjs", "runtime/guest.mjs", "managed/receipt.ts"].map(
+  ["worker.mjs", "runtime/managed-package.ts", "runtime/guest.ts", "managed/receipt.ts"].map(
     (k) => [k, esm(k)],
   ),
 );
@@ -38,8 +38,8 @@ info({
   miniflare: local("miniflare/package.json").version,
   bundledWorkerd: deps("workerd/package.json").version,
   directWorkerd: local("workerd/package.json").version,
-  source: sha(modules["runtime/managed-package.mjs"].contents),
-  guest: sha(modules["runtime/guest.mjs"].contents),
+  source: sha(modules["runtime/managed-package.ts"].contents),
+  guest: sha(modules["runtime/guest.ts"].contents),
   receipt: sha(modules["managed/receipt.ts"].contents),
 });
 function asset(dir, size) {

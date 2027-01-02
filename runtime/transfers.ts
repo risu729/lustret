@@ -3,13 +3,20 @@
 const lifetime = 10 * 60 * 1000;
 const token = /^[0-9a-f]{64}$/u;
 
-async function digest(text) {
+async function digest(text: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return new Uint8Array(bytes).toHex();
 }
 
+/** One file in the bucket. An upload has no version yet. */
+export interface Granted {
+  key: string;
+  bytes: number;
+  etag?: string | null;
+}
+
 // One instance for all tasks. An unknown link must not create an object.
-export function transferLinks(storage, clock = Date.now) {
+export function transferLinks(storage: DurableObjectStorage, clock: () => number = Date.now) {
   const { sql } = storage;
   // etag is the version to download. An upload has none yet.
   sql.exec(`CREATE TABLE IF NOT EXISTS links (
@@ -18,7 +25,7 @@ export function transferLinks(storage, clock = Date.now) {
   )`);
   const expire = () => sql.exec("DELETE FROM links WHERE expires <= ?", clock());
   return {
-    async issue({ key, bytes, etag = null }) {
+    async issue({ key, bytes, etag = null }: Granted) {
       const link = crypto.getRandomValues(new Uint8Array(32)).toHex();
       const hidden = await digest(link);
       const expires = clock() + lifetime;
@@ -29,34 +36,40 @@ export function transferLinks(storage, clock = Date.now) {
       return { link, expires };
     },
     expire,
-    async find(link) {
+    async find(link: string): Promise<Required<Granted> | null> {
       const [row] = sql
-        .exec("SELECT * FROM links WHERE digest = ? AND expires > ?", await digest(link), clock())
+        .exec<Record<"key", string> & Record<"bytes", number> & Record<"etag", string | null>>(
+          "SELECT key, bytes, etag FROM links WHERE digest = ? AND expires > ?",
+          await digest(link),
+          clock(),
+        )
         .toArray();
-      if (!row) return null;
-      const { key, bytes, etag } = row;
-      return { key, bytes, etag };
+      return row ? { ...row } : null;
     },
   };
 }
 
 // No copy of a file or of an answer stays behind, and nothing guesses a type.
 const safe = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
-const status = (code, headers) =>
+const status = (code: number, headers?: Record<string, string>) =>
   new Response(null, { status: code, headers: { ...safe, ...headers } });
 
+interface Transferring {
+  bucket: Pick<R2Bucket, "get" | "put">;
+  find: (link: string) => Promise<Required<Granted> | null>;
+}
 // Send or take exactly the file of the link. The name reaches the client in the
 // tool's reply already, so no header repeats what a page has chosen.
-export async function transfer(request, { bucket, find }) {
+export async function transfer(request: Request, { bucket, find }: Transferring) {
   const link = new URL(request.url).pathname.slice(1);
   const grant = token.test(link) ? await find(link) : null;
   if (!grant) return status(404);
   const { key, bytes, etag } = grant;
   const method = etag === null ? "PUT" : "GET";
   if (request.method !== method) return status(405, { allow: method });
-  if (method === "GET") {
+  if (etag !== null) {
     const object = await bucket.get(key, { onlyIf: { etagMatches: etag } });
-    if (!object?.body) return status(404);
+    if (!object || !("body" in object) || !object.body) return status(404);
     return new Response(object.body, {
       headers: {
         ...safe,

@@ -1,11 +1,14 @@
-import { startBrowser } from "./browser-run.mjs";
-import { openDesk } from "./desk.mjs";
-import { watchMemory } from "./memory.mjs";
-import { moveProfile, profileLoan } from "./move.mjs";
-import { Refusal } from "./refusal.mjs";
-import { keepScreen } from "./screen.mjs";
-import { lastPage, openPage, openTabs, quietTabs, runScript } from "./script.mjs";
-import { syncFiles } from "./sync.mjs";
+import type { Log } from "../mcp/log.ts";
+import { startBrowser } from "./browser-run.ts";
+import { openDesk } from "./desk.ts";
+import type { TaskFiles } from "./files.ts";
+import { watchMemory } from "./memory.ts";
+import { type Lender, moveProfile, profileLoan } from "./move.ts";
+import { Refusal } from "./refusal.ts";
+import { keepScreen } from "./screen.ts";
+import { type Input, lastPage, openPage, openTabs, quietTabs, runScript } from "./script.ts";
+import { syncFiles } from "./sync.ts";
+import type { Launch } from "./temporary-task.ts";
 
 // Every program starts through exec. This one only keeps the container up.
 const entrypoint = ["/usr/bin/sleep", "infinity"];
@@ -13,13 +16,37 @@ const ignore = () => {};
 
 // The other side of moveProfile: lend the profile of an old copy and never
 // start Chrome.
-export const lendProfile = (container, instance) =>
+export const lendProfile = (container: Container, instance: ContainerStartResources) =>
   profileLoan(container, { instance, entrypoint, enableInternet: false });
-export async function stopContainer(container) {
+export async function stopContainer(container: Container) {
   if (container.running) await container.destroy();
   if (container.running) throw new Error("Unconfirmed guest shutdown");
 }
 
+interface Started {
+  container: Container;
+  /** Aborts once the run has ended. */
+  signal: AbortSignal;
+}
+interface Options {
+  container: Container;
+  image: string;
+  instance: ContainerStartResources;
+  connect: (started: Started) => Promise<void>;
+  install: (started: Started) => Promise<void>;
+  files: Pick<TaskFiles, "wanted" | "record">;
+  lender: () => Lender;
+  log?: Log;
+}
+interface Start {
+  launch: Launch;
+  lease: AbortSignal;
+  waitUntil: (work: Promise<unknown>) => void;
+  begin: (emptied: boolean) => Promise<void>;
+  changed: () => void;
+}
+export type Guest = ReturnType<typeof containerGuest>;
+export type Browser = Awaited<ReturnType<Guest["start"]>>;
 // The guest of one Durable Object, on the container that belongs to it. See
 // session for what start, snapshot and stop must guarantee.
 //
@@ -37,17 +64,19 @@ export function containerGuest({
   files: kept,
   lender,
   log = ignore,
-}) {
+}: Options) {
   // A copy contains the image it was made from. Remember which one, so that no
   // restore brings an outdated Chrome back after an update.
-  const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)[1];
+  const digest = /@(sha256:[0-9a-f]{64})$/u.exec(image)?.[1];
+  if (!digest) throw new Error("Invalid image");
   return {
-    async start({ launch, lease, waitUntil, begin, changed }) {
+    async start({ launch, lease, waitUntil, begin, changed }: Start) {
       lease.throwIfAborted();
       const [id, from] = launch.kind === "restore" ? launch.snapshot.split(" ") : [];
       const outdated = id !== undefined && from !== digest;
+      const optional = launch.kind === "restore" && launch.optional;
       // A copy of this image has already failed to start several times then.
-      const hopeless = launch.optional && !outdated;
+      const hopeless = optional && !outdated;
       // This throws if an earlier container still runs. Nothing waits before it,
       // so a stop during a slow start cannot come first.
       container.start({
@@ -63,16 +92,16 @@ export function containerGuest({
       container.monitor().then(end, end);
       const signal = AbortSignal.any([lease, gone.signal]);
       const memory = watchMemory({ container, signal, waitUntil, log });
-      const lost = Promise.withResolvers();
+      const lost = Promise.withResolvers<never>();
       lost.promise.catch(ignore);
       const lose = () => lost.reject(new Error("Lost container"));
       signal.addEventListener("abort", lose, { once: true });
       let emptied = Boolean(hopeless);
       // A copy that is only slow to move still has its logins, so do not give it up. A
       // second try has less time, so the first one tells.
-      let slow = null;
+      let slow: boolean | null = null;
       async function reachable() {
-        if (outdated)
+        if (outdated && id !== undefined)
           emptied = !(await moveProfile({
             container,
             signal,
@@ -85,14 +114,14 @@ export function containerGuest({
             },
             moved: (more) => log("profile moved", more),
           }));
-        if (emptied && (slow || !launch.optional)) throw new Error("Unavailable logins");
+        if (emptied && (slow || !optional)) throw new Error("Unavailable logins");
         await connect({ container, signal });
       }
       // Nobody has used this browser yet, so a failure costs nothing, also if Chrome
       // has started. A saved copy waits for the next try then, unless the caller can
       // go on without it.
-      function refuse(error) {
-        const final = lease.aborted || (launch.optional && !slow);
+      function refuse(error: unknown): never {
+        const final = lease.aborted || (optional && !slow);
         if (!final && id !== undefined) throw new Refusal("logins_unavailable", { cause: error });
         throw error;
       }
@@ -109,7 +138,7 @@ export function containerGuest({
       const installed = install({ container, signal });
       installed.catch(ignore);
       // The screen also ends with its browser, and then another try fails at once.
-      function unseen(error) {
+      function unseen(error: unknown) {
         if (!signal.aborted) log("screen not started", { error });
       }
       async function open() {
@@ -136,7 +165,7 @@ export function containerGuest({
       return {
         ...browser,
         screen,
-        async run(input, stop) {
+        async run(input: Input, stop: AbortSignal) {
           await files.ready(stop);
           const outcome = await runScript({ container, lease: signal, input, stop });
           // The outcome of the script is known, whatever happens to its files. A
@@ -144,7 +173,7 @@ export function containerGuest({
           if (!outcome.stopped) await files.store();
           return outcome;
         },
-        open: (url) => openPage({ container, lease: signal }, url),
+        open: (url: string) => openPage({ container, lease: signal }, url),
         lastPage: () => lastPage({ container, lease: signal }),
         quiet: () => quietTabs({ container, lease: signal }),
         report: () => files.store(),
@@ -158,7 +187,7 @@ export function containerGuest({
           // Nothing but the entrypoint runs while the copy is made.
           await memory.stop();
         },
-        async clear(domain) {
+        async clear(domain: string) {
           const cleared = await browser.clear(domain);
           return { cleared, tabs: await openTabs({ container, lease: signal }) };
         },

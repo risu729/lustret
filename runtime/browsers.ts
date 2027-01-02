@@ -1,4 +1,4 @@
-import { standard } from "./networks.mjs";
+import { standard } from "./networks.ts";
 
 // One private instance per owner. It decides which tasks may run a browser and
 // which one of them uses a profile that keeps its logins. A task keeps both until
@@ -25,18 +25,74 @@ const counted = (days + 1) * day;
 // How long a late call can still arrive.
 const remembered = day;
 
-function requireRun(ok) {
+function requireRun(ok: unknown): asserts ok {
   if (!ok) throw new Error("Unavailable browser run");
 }
+type Held = { run: string; profile: string | null; task: string | null; early: number };
+type Kept = {
+  id: string;
+  name: string;
+  opened: number;
+  last_used: number | null;
+  snapshot: string | null;
+  saved_at: number | null;
+};
+type Span = {
+  kind: string;
+  task: string;
+  profile: string | null;
+  began: number;
+  ended: number | null;
+  scripts: number | null;
+  script_time: number | null;
+};
+
+/** What goes on in a task, for the list of all tasks. */
+export type State = "idle" | "starting" | "saving" | "working" | "asking" | "owner" | "away" | null;
+/** What a task tells about itself. */
+export interface Seen {
+  profile: string | null;
+  state: State;
+  running: boolean;
+  since: number | null;
+  until: number | null;
+}
+/** How a run has ended. */
+export interface Released {
+  used: boolean;
+  snapshot: string | null;
+  scripts: { number: number; time: number };
+  missed?: boolean;
+  heard?: boolean | null;
+}
+/** The saved copy of a profile for a run, or why there is no run. */
+export type Taken =
+  | { refused?: never; snapshot: string | null; optional?: boolean; lost?: boolean }
+  | {
+      refused: "profile_in_use" | "unknown_profile" | "too_many_browsers";
+      holder?: string | null;
+      unused?: string[];
+    };
+interface Counted {
+  run?: string;
+  task: string | null;
+  profile: string | null;
+  began?: number | null;
+  ended?: number | null;
+}
+
 // The tasks of these runs whose browser nobody uses yet.
-function unused(rows) {
-  const tasks = rows.filter(({ early }) => early === 1).map(({ task }) => task);
+function unused(rows: Held[]) {
+  const tasks = rows.flatMap(({ early, task }) => (early === 1 && task !== null ? [task] : []));
   return tasks.length > 0 && { unused: tasks };
 }
 // An owner who has lost the connection still has the browser.
-const acts = (state) => state === "owner" || state === "away";
+const acts = (state: State) => state === "owner" || state === "away";
 
-export function ownerBrowsers(storage, clock = Date.now) {
+export function ownerBrowsers(
+  storage: Pick<DurableObjectStorage, "sql" | "transactionSync">,
+  clock: () => number = Date.now,
+) {
   const { sql } = storage;
   sql.exec("CREATE TABLE IF NOT EXISTS runs (run TEXT PRIMARY KEY, profile TEXT UNIQUE)");
   // Objects from before this column keep their rows.
@@ -88,12 +144,15 @@ export function ownerBrowsers(storage, clock = Date.now) {
     kind = 'browser' AND run NOT IN (SELECT run FROM runs) OR
     kind = 'owner' AND task NOT IN (SELECT task FROM shown_tasks WHERE state IN ('owner', 'away'))
   )`);
-  function begin(kind, { run = null, task, profile, began = clock(), ended = null }) {
+  function begin(
+    kind: "browser" | "owner" | "asked",
+    { run, task, profile, began = clock(), ended = null }: Counted,
+  ) {
     sql.exec("DELETE FROM spans WHERE began < ?", clock() - counted);
     sql.exec(
       "INSERT INTO spans (kind, run, task, profile, began, ended) VALUES (?, ?, ?, ?, ?, ?)",
       kind,
-      run,
+      run ?? null,
       task,
       profile,
       began,
@@ -101,7 +160,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
     );
   }
   // Follow what a task tells about itself.
-  function count(before, { task, profile, state, since }) {
+  function count(before: State, { task, profile, state, since }: Seen & { task: string }) {
     if (acts(before) && !acts(state))
       sql.exec(
         "UPDATE spans SET ended = ? WHERE kind = 'owner' AND task = ? AND ended IS NULL",
@@ -117,8 +176,8 @@ export function ownerBrowsers(storage, clock = Date.now) {
     begin("asked", { task, profile, began: since, ended: since });
   }
 
-  const find = (profile) =>
-    sql.exec("SELECT * FROM kept_profiles WHERE id = ?", profile).toArray()[0] ?? null;
+  const find = (profile: string) =>
+    sql.exec<Kept>("SELECT * FROM kept_profiles WHERE id = ?", profile).toArray()[0] ?? null;
   // Delete the profiles whose copy is too old. One without a copy goes as long after
   // its last use. A task can still come back to a profile that it has asked for, so
   // one that never had a browser stays for that time too.
@@ -137,13 +196,13 @@ export function ownerBrowsers(storage, clock = Date.now) {
     sql.exec(`DELETE FROM lost_profiles WHERE name ${gone}`);
   }
 
-  const keepNetwork = (profile, network) =>
+  const keepNetwork = (profile: string, network: string) =>
     sql.exec("INSERT OR REPLACE INTO profile_networks VALUES (?, ?)", profile, network);
 
   return {
     // Add a profile under a new random ID. A call whose reply was lost leaves one
     // that no task ever uses.
-    create(profile, name, network = standard) {
+    create(profile: string, name: string, network: string = standard) {
       forget();
       sql.exec(
         "INSERT INTO kept_profiles VALUES (?, ?, ?, NULL, NULL, NULL)",
@@ -155,13 +214,16 @@ export function ownerBrowsers(storage, clock = Date.now) {
     },
     // The network for a task that opens with this profile, or null if there is no
     // such profile. It then stays for that task. network is a new choice.
-    open(profile, network = null) {
+    open(profile: string, network: string | null = null) {
       forget();
       sql.exec("UPDATE kept_profiles SET opened = ? WHERE id = ?", clock(), profile);
       if (find(profile) === null) return null;
       if (network !== null) keepNetwork(profile, network);
       const [row] = sql
-        .exec("SELECT network FROM profile_networks WHERE profile = ?", profile)
+        .exec<{ network: string }>(
+          "SELECT network FROM profile_networks WHERE profile = ?",
+          profile,
+        )
         .toArray();
       return row?.network ?? standard;
     },
@@ -170,10 +232,10 @@ export function ownerBrowsers(storage, clock = Date.now) {
     // for a browser that starts before its first use, which use then reports. A
     // refusal names the tasks with such a browser in unused. An exception loses its
     // properties between Workers, so return the refusal.
-    take(run, profile, task = null, early = false) {
-      return storage.transactionSync(() => {
+    take(run: string, profile: string | null, task: string | null = null, early = false): Taken {
+      return storage.transactionSync((): Taken => {
         const held = sql
-          .exec("SELECT run, profile, task, early FROM runs ORDER BY rowid")
+          .exec<Held>("SELECT run, profile, task, early FROM runs ORDER BY rowid")
           .toArray();
         const ended = sql.exec("SELECT run FROM ended_runs WHERE run = ?", run).toArray();
         // A call that arrives after the release of its run must hold nothing.
@@ -189,23 +251,31 @@ export function ownerBrowsers(storage, clock = Date.now) {
         const now = clock();
         if (!early) sql.exec("UPDATE kept_profiles SET last_used = ? WHERE id = ?", now, profile);
         const { snapshot } = saved;
-        const expired = snapshot !== null && now - saved.saved_at >= kept;
+        const expired = snapshot !== null && now - (saved.saved_at ?? 0) >= kept;
         const untold = sql.exec("SELECT 1 FROM lost_profiles WHERE name = ?", profile).toArray();
         const news = (expired || untold.length > 0) && { lost: true };
         if (snapshot === null || expired) return { snapshot: null, ...news };
         const [missed] = sql
-          .exec("SELECT * FROM missed_copies WHERE profile = ? AND snapshot = ?", profile, snapshot)
+          .exec<{ number: number; first: number }>(
+            "SELECT number, first FROM missed_copies WHERE profile = ? AND snapshot = ?",
+            profile,
+            snapshot,
+          )
           .toArray();
-        const optional = missed?.number >= triesLimit && now - missed.first >= triesTime;
+        const optional =
+          missed !== undefined && missed.number >= triesLimit && now - missed.first >= triesTime;
         return { snapshot, ...(optional && { optional }), ...news };
       });
     },
     // Something uses the early browser of this run now. This changes nothing after
     // its release.
-    use(run) {
+    use(run: string) {
       storage.transactionSync(() => {
         const [row] = sql
-          .exec("UPDATE runs SET early = 0 WHERE run = ? RETURNING profile", run)
+          .exec<{ profile: string | null }>(
+            "UPDATE runs SET early = 0 WHERE run = ? RETURNING profile",
+            run,
+          )
           .toArray();
         if (row?.profile)
           sql.exec("UPDATE kept_profiles SET last_used = ? WHERE id = ?", clock(), row.profile);
@@ -218,7 +288,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
     // missed is whether the browser could not start with the saved copy. heard is
     // false if the logins were lost and no agent knows, and null if the task does
     // not know that itself.
-    release(run, { used, snapshot, scripts, missed = false, heard = true }) {
+    release(run: string, { used, snapshot, scripts, missed = false, heard = true }: Released) {
       storage.transactionSync(() => {
         const now = clock();
         sql.exec("DELETE FROM ended_runs WHERE at < ?", now - remembered);
@@ -230,7 +300,9 @@ export function ownerBrowsers(storage, clock = Date.now) {
           scripts.time,
           run,
         );
-        const [held] = sql.exec("DELETE FROM runs WHERE run = ? RETURNING profile", run).toArray();
+        const [held] = sql
+          .exec<{ profile: string | null }>("DELETE FROM runs WHERE run = ? RETURNING profile", run)
+          .toArray();
         if (missed && held?.profile)
           sql.exec(
             `INSERT INTO missed_copies
@@ -257,15 +329,21 @@ export function ownerBrowsers(storage, clock = Date.now) {
       });
     },
     // A task tells this after each change. An older version can arrive later.
-    tell(task, { version, profile, state, running, since, until }) {
+    tell(
+      task: string,
+      { version, profile, state, running, since, until }: Seen & { version: number },
+    ) {
       storage.transactionSync(() => {
         const now = clock();
         const [last] = sql
-          .exec("SELECT version, state FROM shown_tasks WHERE task = ?", task)
+          .exec<{ version: number; state: State }>(
+            "SELECT version, state FROM shown_tasks WHERE task = ?",
+            task,
+          )
           .toArray();
         sql.exec("DELETE FROM shown_tasks WHERE at < ?", now - told);
         if (last && last.version >= version) return;
-        count(last?.state ?? null, { task, profile, state, since });
+        count(last?.state ?? null, { task, profile, state, running, since, until });
         sql.exec(
           "INSERT OR REPLACE INTO shown_tasks VALUES (?, ?, ?, ?, ?, ?)",
           task,
@@ -290,7 +368,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
     overview() {
       forget();
       const tasks = sql
-        .exec(
+        .exec<Omit<Seen, "running"> & { task: string; running: number }>(
           `SELECT task, profile, state, running, since, until
            FROM shown_tasks LEFT JOIN shown_times USING (task, version)
            WHERE state IS NOT NULL AND at >= ? ORDER BY at DESC, task LIMIT ?`,
@@ -299,14 +377,14 @@ export function ownerBrowsers(storage, clock = Date.now) {
         )
         .toArray();
       const stopped = sql
-        .exec(
+        .exec<{ task: string; profile: string | null; until: number }>(
           `SELECT task, profile, until FROM shown_tasks JOIN shown_times USING (task, version)
            WHERE state IS NULL AND until > ? ORDER BY at DESC, task LIMIT ?`,
           clock(),
           listed,
         )
         .toArray();
-      const profiles = sql.exec(`SELECT * FROM kept_profiles ${recent}`, listed).toArray();
+      const profiles = sql.exec<Kept>(`SELECT * FROM kept_profiles ${recent}`, listed).toArray();
       return {
         browsers,
         // A login can end earlier on its site.
@@ -314,7 +392,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
           id,
           name,
           lastUsed,
-          keptUntil: snapshot === null ? null : at + kept,
+          keptUntil: snapshot === null || at === null ? null : at + kept,
         })),
         tasks: tasks.map(({ running, ...task }) => Object.assign(task, { running: running === 1 })),
         // On their own, because a page from before this version stops at a state that
@@ -324,17 +402,17 @@ export function ownerBrowsers(storage, clock = Date.now) {
     },
     // Also for the owner's page, in milliseconds. offset is how many minutes
     // the clock of the page is behind UTC. An unnamed task counts by its ID.
-    statistics(offset) {
+    statistics(offset: number) {
       const now = clock();
       const shift = offset * 60_000;
       const today = Math.floor((now - shift) / day);
       const start = (today - days + 1) * day + shift;
-      const hours = Array(days).fill(0);
-      const uses = new Map();
-      const tasks = new Set();
+      const hours = Array<number>(days).fill(0);
+      const uses = new Map<string, number>();
+      const tasks = new Set<string>();
       const all = { asked: 0, taken: 0, owner: 0, scripts: 0, scriptTime: 0 };
       const rows = sql
-        .exec("SELECT * FROM spans WHERE coalesce(ended, ?) >= ?", now, start)
+        .exec<Span>("SELECT * FROM spans WHERE coalesce(ended, ?) >= ?", now, start)
         .toArray();
       for (const { kind, task, profile, began, ended, ...run } of rows) {
         const from = Math.max(began, start);
@@ -352,7 +430,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
           for (let at = from; at < to;) {
             const index = Math.floor((at - start) / day);
             const next = Math.min(to, start + (index + 1) * day);
-            hours[index] += next - at;
+            hours[index] = (hours[index] ?? 0) + next - at;
             at = next;
           }
         }
@@ -364,7 +442,7 @@ export function ownerBrowsers(storage, clock = Date.now) {
       forget();
       return {
         profiles: sql
-          .exec(
+          .exec<Pick<Kept, "id" | "name" | "last_used"> & { network: string | null; busy: number }>(
             `SELECT id, name, last_used, network,
                id IN (SELECT profile FROM runs WHERE early = 0) AS busy
              FROM kept_profiles LEFT JOIN profile_networks ON profile = id ${recent}`,

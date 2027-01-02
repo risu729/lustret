@@ -1,5 +1,5 @@
-import { openSupervisor } from "./runtime/guest.mjs";
-import { prepareManaged } from "./runtime/managed-package.mjs";
+import { openSupervisor } from "./runtime/guest.ts";
+import { prepareManaged } from "./runtime/managed-package.ts";
 
 // An independent expectation. No argument or option reaches an operating system.
 const prefix = [

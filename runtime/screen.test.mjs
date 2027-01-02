@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { test } from "vitest";
-import { keepScreen } from "./screen.mjs";
+import { keepScreen } from "./screen.ts";
 
 // Each start takes the next answer: whether it works, or a promise of that.
 function setup(...answers) {

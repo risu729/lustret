@@ -1,13 +1,26 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { newTab } from "../mcp/tools.ts";
-import { namedAccounts } from "./accounts.mjs";
-import { saveIdle } from "./browser-run.mjs";
-import { joinDesk, movesFiles, passes, unhurried, watches } from "./desk.mjs";
-import { valid } from "./files.mjs";
-import { admitIf, Refusal } from "./refusal.mjs";
-import { siteOf } from "./site.mjs";
-import { takeover } from "./takeover.mjs";
-import { temporaryTask } from "./temporary-task.mjs";
+import type { Log } from "../mcp/log.ts";
+import { type Arguments, newTab, type Tool } from "../mcp/tools.ts";
+import { namedAccounts, type Question } from "./accounts.ts";
+import { saveIdle } from "./browser-run.ts";
+import type { Released, Seen, State, Taken } from "./browsers.ts";
+import type { Browser, Guest } from "./container.ts";
+import {
+  joinDesk,
+  type Message,
+  movesFiles,
+  passes,
+  type Sent,
+  unhurried,
+  watches,
+} from "./desk.ts";
+import { type TaskFiles, valid } from "./files.ts";
+import type { Receipt, Scope } from "./operations.ts";
+import { admitIf, Refusal } from "./refusal.ts";
+import { siteOf } from "./site.ts";
+import type { Acted, Input, Outcome, Screenshot, Stopped, Tab, Tabs } from "./script.ts";
+import { type Ending, type Takeover, takeover } from "./takeover.ts";
+import { type Admitted, type Launch, temporaryTask } from "./temporary-task.ts";
 
 const minute = 60_000;
 // The owner chose three minutes without use. A call can ask for up to 30.
@@ -46,17 +59,125 @@ const day = 24 * hour;
 
 const ignore = () => {};
 
-async function sha256(text) {
+/** One open page of the owner, or its connection. */
+export interface Page {
+  send(text: string): void;
+  close(reason?: string): void;
+}
+/** How a task uses its browser, for another one that waits for the same profile. */
+export interface Usage {
+  use: "running" | "idle" | "ending" | "unknown";
+  freeAt: string | null;
+}
+/** The task that opens, and the saved profile that it uses. */
+export interface Opened extends Scope {
+  profile: string | null;
+}
+/** What the tools of an open task can ask of it. */
+type OwnTool = Exclude<Tool, "open_session" | "list_profiles">;
+type Given<Name extends OwnTool = OwnTool> = Omit<Arguments<Name>, "task">;
+
+interface Options {
+  storage: DurableObjectStorage;
+  guest: Guest;
+  browsers: {
+    take(run: string, profile: string | null, task: string | null, early: boolean): Promise<Taken>;
+    release(run: string, state: Released): Promise<unknown>;
+    use(run: string): Promise<unknown>;
+    usage(task: string): Promise<Usage>;
+    giveWay(task: string): Promise<unknown>;
+    tell(task: string, state: Seen & { version: number }): Promise<unknown>;
+  };
+  files: Pick<TaskFiles, "list" | "clear" | "upload" | "download">;
+  setAlarm: (at: number) => void;
+  waitUntil: (work: Promise<unknown>) => void;
+  log?: Log;
+  clock?: () => number;
+  wait?: (time: number, signal?: AbortSignal) => Promise<unknown>;
+}
+// What the agent gets of a script.
+interface Result {
+  text: string;
+  truncated: boolean;
+  screenshots: Screenshot[];
+  loginsLost?: true;
+}
+type Target = Pick<Input, "tab" | "last">;
+type Send<Extra extends unknown[] = []> = (
+  browser: Browser,
+  stopping: AbortSignal,
+  ...target: Extra
+) => Promise<Outcome | Stopped | Acted>;
+interface Operation {
+  id: string;
+  kind: string;
+  script: boolean;
+  stopping: AbortController;
+  startedAt: number;
+  stoppedAt: number | null;
+  stopLimit: number;
+  owner: Takeover | null;
+  work: Promise<unknown>;
+}
+interface Run {
+  lease: AbortController;
+  // By the handle that the agent knows.
+  tabs: Map<string, Tab>;
+  // The numbers of the tabs in which a script without a choice goes on, the first
+  // one that is open. There the refs of the last script still count.
+  used: number[];
+  // The first operation sets both times.
+  since: number;
+  idleAt: number;
+  savingAt: number | null;
+  closing: Promise<void> | null;
+  // Whether the task ends with this browser.
+  last: boolean;
+  // Whether this browser has had the page that the owner could open again.
+  hadPage: boolean;
+  // How the last takeover ended, until something else acts.
+  handed: Ending | null;
+  launch: Launch;
+  startLimit: number;
+  operation: Operation | null;
+  early?: true;
+  // Once its start has begun, and the browser once it is ready.
+  start?: Promise<void>;
+  browser?: Browser;
+  // Whether Chrome has started without the saved copy.
+  emptied?: boolean;
+  save?: Promise<void>;
+  // Whether close_session stops it once it has kept the files.
+  leaving?: true;
+}
+interface Call {
+  operation: string;
+  repeats?: string | null | undefined;
+  keepOpenMinutes?: number | undefined;
+  tab?: string | undefined;
+  accounts?: string[] | undefined;
+  input: unknown[];
+  send: Send<[Target]>;
+  limit: number;
+  owner?: Takeover | null;
+}
+
+function browserOf({ browser }: Run) {
+  if (!browser) throw new Error("Lost browser");
+  return browser;
+}
+
+async function sha256(text: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return new Uint8Array(bytes).toHex();
 }
 
-function receipt({ operation, next, firstUnknown }) {
+function receipt({ operation, next, firstUnknown }: Receipt): Receipt {
   return { operation, next, firstUnknown };
 }
 
-async function limited(call, limit = callLimit) {
-  const late = Promise.withResolvers();
+async function limited<Value>(call: () => Promise<Value>, limit = callLimit) {
+  const late = Promise.withResolvers<never>();
   const timer = setTimeout(() => late.reject(new Error("Late reply")), limit);
   try {
     return await Promise.race([call(), late.promise]);
@@ -103,7 +224,7 @@ export function session({
   log = ignore,
   clock = Date.now,
   wait = (time, signal) => sleep(time, null, { ref: false, signal }),
-}) {
+}: Options) {
   const { sql } = storage;
   // held names the run that the browsers object may count, from before its start
   // until its guest is confirmed stopped. used is 1 once a browser may have
@@ -136,29 +257,29 @@ export function session({
   if (sql.exec("SELECT 1 FROM session WHERE held IS NOT NULL").toArray().length)
     log("browser left by an earlier instance", { error: true });
   // The browser of this instance. A new instance cannot take over an old one.
-  let run = null;
+  let run: Run | null = null;
   // One that has been started for the first operation, before that is known. It
   // becomes run then. Until then nothing has happened in it, so it ends without a
   // trace, and the owner does not see the task.
-  let early = null;
+  let early: Run | null = null;
   // A start that has not settled can still bring a container up.
   let starting = false;
-  let lastStart = null;
+  let lastStart: Promise<void> | null = null;
   // The result of the last script, for a caller that no longer got the reply. It
   // is stored nowhere, and the next operation replaces it.
-  let kept = null;
+  let kept: { id: string; result: Result } | null = null;
   // The last call that the saved copy could not serve yet, and whether the
   // browsers object still has to hear of that.
-  let postponed = null;
+  let postponed: string | null = null;
   let missed = false;
   // Whether the agent still has to hear that the profile has lost its logins. An
   // earlier instance did not leave that behind.
-  let untold = null;
-  const keptFor = (id) => (kept?.id === id ? kept.result : null);
+  let untold: boolean | null = null;
+  const keptFor = (id: string) => (kept?.id === id ? kept.result : null);
   // The records are gone, and their tables with them.
   let cleaned = false;
   // The open pages of the owner, with what each one shows.
-  const pages = new Map();
+  const pages = new Map<Page, { text: string | null; note: Ending | null }>();
   let announced = false;
   // Tell every page, after the change that is being made.
   function announce() {
@@ -171,7 +292,7 @@ export function session({
     });
   }
   // What the list of all tasks has last got of this one.
-  let told = { text: null, version: 0 };
+  let told: { text: string | null; version: number } = { text: null, version: 0 };
   // The list is only a way to find this task, so nothing waits for it.
   function tell() {
     const seen = overview();
@@ -180,7 +301,7 @@ export function session({
     const { task, ...state } = seen;
     const version = Math.max(clock(), told.version + 1);
     told = { text, version };
-    async function send(left) {
+    async function send(left: number): Promise<void> {
       if (told.version !== version) return;
       try {
         await limited(() => browsers.tell(task, { version, ...state }));
@@ -195,10 +316,13 @@ export function session({
 
   function read() {
     admitIf(!cleaned, "no_task");
-    const [row] = sql.exec("SELECT * FROM session").toArray();
+    const [row] = sql
+      .exec<Record<keyof Scope, string> & Record<"profile", string | null>>(
+        "SELECT owner, task, authorization, profile FROM session",
+      )
+      .toArray();
     admitIf(row, "no_task");
-    const { owner, task, authorization, profile } = row;
-    return { owner, task, authorization, profile };
+    return { ...row };
   }
   // End a task whose browser belonged to an earlier instance.
   function current() {
@@ -225,9 +349,9 @@ export function session({
 
   // Take a browser, admit a first script and stop the guest one at a time.
   let tail = Promise.resolve();
-  function exclusive(action) {
+  function exclusive<Value>(action: () => Value | Promise<Value>) {
     const result = tail.then(action);
-    tail = result.catch(ignore);
+    tail = result.then(ignore, ignore);
     return result;
   }
   // The guest stays recorded, and an alarm stays set, until both steps are
@@ -242,20 +366,25 @@ export function session({
     }
   }
   async function release() {
-    const [row] = sql.exec("SELECT held, used, copy FROM session").toArray();
+    const [row] = sql
+      .exec<Record<"held" | "copy", string | null> & Record<"used", number>>(
+        "SELECT held, used, copy FROM session",
+      )
+      .toArray();
     if (run || early || !row) return;
-    if (row.held === null) return rest();
+    const { held } = row;
+    if (held === null) return rest();
     setAlarm(clock() + minute);
     const late = starting;
     await stop();
     // Stop it again when the start has settled, or at the next alarm.
     if (late) return;
     const [scripts = { number: 0, time: 0 }] = sql
-      .exec("SELECT number, time FROM scripts")
+      .exec<{ number: number; time: number }>("SELECT number, time FROM scripts")
       .toArray();
     const heard = untold === null ? null : !untold;
     const state = { used: row.used === 1, snapshot: row.copy, scripts, missed, heard };
-    await limited(() => browsers.release(row.held, state));
+    await limited(() => browsers.release(held, state));
     missed = false;
     untold = null;
     sql.exec("UPDATE session SET held = NULL, used = 0, copy = NULL");
@@ -264,15 +393,19 @@ export function session({
     announce();
   }
   // Without a browser the only thing left to do is to clean up.
-  function rest(lifetime = null) {
+  function rest(lifetime: number | null = null) {
     if (lifetime !== null) sql.exec("UPDATE session SET clean = ?", clock() + lifetime);
     else sql.exec("UPDATE session SET clean = ? WHERE clean IS NULL", clock() + day);
-    const [{ clean }] = sql.exec("SELECT clean FROM session").toArray();
+    const { clean } = sql.exec<{ clean: number }>("SELECT clean FROM session").one();
     setAlarm(clean);
   }
   async function cleanUp() {
-    const [row] = sql.exec("SELECT held, clean FROM session").toArray();
-    if (run || !row || row.held !== null || clock() < row.clean) return;
+    const [row] = sql
+      .exec<{ held: string | null; clean: number | null }>("SELECT held, clean FROM session")
+      .toArray();
+    if (run || !row || row.held !== null) return;
+    // Without a time nothing waits for the files any more.
+    if (row.clean !== null && clock() < row.clean) return;
     // The bucket deletes a limited number at once. Come back for the others.
     setAlarm(clock() + minute);
     if (!(await files.clear())) return;
@@ -284,7 +417,7 @@ export function session({
   }
 
   // Nothing is known about this browser any more, so the task ends with it.
-  async function abandon(lost) {
+  async function abandon(lost: Run) {
     if (run === lost) run = null;
     kept = null;
     lost.lease.abort();
@@ -294,11 +427,11 @@ export function session({
     await exclusive(stopGuest).catch(ignore);
   }
 
-  function label(tabs) {
+  function label(owned: Run, tabs: Tabs) {
     // A handle names a tab of this browser only. Chrome can use the same
     // number again after a restart.
-    const known = new Map([...run.tabs].map(([handle, { id }]) => [id, handle]));
-    run.tabs = new Map(
+    const known = new Map([...owned.tabs].map(([handle, { id }]) => [id, handle]));
+    owned.tabs = new Map(
       tabs.slice(0, listLimit).map((tab) => [known.get(tab.id) ?? crypto.randomUUID(), tab]),
     );
   }
@@ -311,9 +444,12 @@ export function session({
   // What the owner's pages show of that, without the names of the accounts. A login
   // that runs needs nobody, unless it has a reason.
   function signIns() {
-    const found = openTabs()
-      .filter(({ signIn }) => signIn && (signIn.state !== "running" || signIn.reason))
-      .map(({ signIn: { site, state, reason = null } }) => ({ site, state, reason }));
+    const found = openTabs().flatMap(({ signIn }) => {
+      if (!signIn) return [];
+      const { site, state } = signIn;
+      const reason = "reason" in signIn ? signIn.reason : null;
+      return state !== "running" || reason ? [{ site, state, reason }] : [];
+    });
     return found.length ? { signIns: found } : {};
   }
 
@@ -325,7 +461,7 @@ export function session({
   // Take one of the owner's browsers, with the newest copy of a named profile. Call
   // this in exclusive, and only without a browser. ahead is for one that nothing
   // uses yet. Such a browser of another task gives way to every other call.
-  async function hold({ profile, task }, ahead = false) {
+  async function hold({ profile, task }: Opened, ahead = false) {
     // Before the call, so that a crash after this line gives it back.
     setAlarm(clock() + minute);
     const held = crypto.randomUUID();
@@ -333,7 +469,7 @@ export function session({
     const ask = () => limited(() => browsers.take(held, profile, task, ahead));
     let taken = await ask();
     // Another task may use its browser by now.
-    for (const other of ahead ? [] : (taken.unused ?? [])) {
+    for (const other of ahead || !taken.refused ? [] : (taken.unused ?? [])) {
       // oxlint-disable-next-line no-await-in-loop -- Stop no more than needed.
       await limited(() => browsers.giveWay(other)).catch(ignore);
       // oxlint-disable-next-line no-await-in-loop
@@ -344,39 +480,45 @@ export function session({
     return taken;
   }
   // unnamed is the launch of a task without a named profile.
-  function newRun({ profile }, { lost = false, ...copy }, unnamed = { kind: "fresh" }) {
+  function newRun(
+    { profile }: Opened,
+    { lost = false, snapshot, optional }: Extract<Taken, { snapshot: unknown }>,
+    unnamed: Launch = { kind: "fresh" },
+  ): Run {
     untold = lost;
-    const saved = copy.snapshot === null ? { kind: "fresh" } : { kind: "restore", ...copy };
+    const saved: Launch =
+      snapshot === null
+        ? { kind: "fresh" }
+        : { kind: "restore", snapshot, ...(optional && { optional }) };
     const launch = profile === null ? unnamed : saved;
     return {
       lease: new AbortController(),
       tabs: new Map(),
-      // The numbers of the tabs in which a script without a choice goes on, the first
-      // one that is open. There the refs of the last script still count.
       used: [],
+      since: 0,
+      idleAt: 0,
       savingAt: null,
       closing: null,
-      // Whether the task ends with this browser.
       last: false,
-      // Whether this browser has had the page that the owner could open again.
       hadPage: false,
-      // How the last takeover ended, until something else acts.
       handed: null,
+      operation: null,
       launch,
       startLimit: launch.kind === "restore" ? restoreLimit : startLimit,
     };
   }
 
   // Start the browser of a run, which may still be early when it is ready.
-  async function boot(owned) {
+  async function boot(owned: Run) {
     const { launch } = owned;
     const { signal: lease } = owned.lease;
+    const optional = launch.kind === "restore" && launch.optional;
     function begin(emptied = false) {
       lease.throwIfAborted();
       owned.emptied = emptied;
       if (emptied) untold = true;
       // A copy that was given up does not get another try if Chrome fails with it.
-      if (!emptied && launch.optional) use();
+      if (!emptied && optional) use();
       return storage.sync();
     }
     function changed() {
@@ -390,7 +532,7 @@ export function session({
     } finally {
       starting = false;
     }
-    const { emptied } = owned;
+    const { browser, emptied } = owned;
     const ms = clock() - startedAt;
     log("browser started", { kind: launch.kind, emptied, ms, ...(owned.early && { early: true }) });
     announce();
@@ -400,7 +542,7 @@ export function session({
       log("browser ended by itself", { error: true });
       return abandon(owned);
     }
-    waitUntil(owned.browser.ended.then(lost));
+    waitUntil(browser.ended.then(lost));
   }
 
   // The first operation usually comes seconds after the task was opened. Whatever
@@ -417,40 +559,49 @@ export function session({
       await stopGuest();
       return;
     }
-    early = { ...newRun(scope, taken), early: true, idleAt: clock() + idleMinutes * minute };
-    const owned = early;
-    launchRun(owned);
-    const failed = (error) => early === owned && drop("early browser not started", { error });
-    waitUntil(owned.start.catch(failed));
+    const idleAt = clock() + idleMinutes * minute;
+    const owned: Run = { ...newRun(scope, taken), early: true, idleAt };
+    early = owned;
+    async function failed(error: unknown) {
+      if (early === owned) await drop("early browser not started", { error });
+    }
+    waitUntil(launchRun(owned).catch(failed));
   }
-  function launchRun(owned) {
-    lastStart = boot(owned);
-    owned.start = lastStart;
-    return lastStart;
+  function launchRun(owned: Run) {
+    const start = boot(owned);
+    lastStart = start;
+    owned.start = start;
+    return start;
   }
   // Give the last browser back. A stop is final only once nothing can start the
   // guest any more.
   async function vacate() {
-    await limited(() => lastStart).catch(ignore);
+    await limited(async () => lastStart).catch(ignore);
     await stopGuest();
   }
   // Stop the early browser. An operation that comes now waits for that.
-  function drop(message, more = {}) {
+  function drop(message: string, more: Parameters<Log>[1] = {}) {
     const unused = early;
     early = null;
     log(message, more);
-    unused.lease.abort();
+    unused?.lease.abort();
     setAlarm(clock() + minute);
     return exclusive(vacate).catch(ignore);
   }
 
-  async function perform(owned, scope, { launch, profile }, send, idleLimit) {
-    const { id, script, owner, stopping } = owned.operation;
+  async function perform(
+    owned: Run,
+    operation: Operation,
+    scope: Opened,
+    { launch, profile }: Admitted,
+    send: Send,
+    idleLimit: number,
+  ) {
+    const { id, kind, startedAt, script, owner, stopping } = operation;
     const { signal: lease } = owned.lease;
     // In the same turn as the ledger, so that no other operation comes between.
-    function finish(state, result, idle = idleLimit) {
-      const { kind, startedAt } = owned.operation;
-      const { phase, failed, personNeeded } = state.operation;
+    function finish(state: Receipt, result: Result | null, idle = idleLimit) {
+      const { phase, failed, personNeeded } = state.operation ?? {};
       const ms = clock() - startedAt;
       log("operation ended", { operation: id, kind, ms, phase, failed, personNeeded });
       owned.operation = null;
@@ -460,23 +611,23 @@ export function session({
       return { ...receipt(state), tabs: openTabs(), files: files.list(), result };
     }
     if (launch) await (owned.start ?? launchRun(owned));
+    const { revision: admitted = 0 } = profile;
     // Nothing was sent, so this cancels the operation. A restored profile is
     // not ready before its first operation, so there it also ends the task.
-    if (stopping.signal.aborted)
-      return finish(coordinator.interrupted(scope, id, profile.revision), null);
+    if (stopping.signal.aborted) return finish(coordinator.interrupted(scope, id, admitted), null);
     if (!owned.emptied || !script) use();
     // The agent goes on somewhere else, or deletes what that site has kept.
     if (!owner) sql.exec("DELETE FROM last_page");
-    const { revision } = coordinator.dispatch(scope, id, profile.revision).profile;
-    const gone = Promise.withResolvers();
+    const { revision } = coordinator.dispatch(scope, id, admitted).profile;
+    const gone = Promise.withResolvers<never>();
     const leave = () => gone.reject(new Error("Lost browser"));
     lease.addEventListener("abort", leave, { once: true });
     // A crash must not forget a dispatch that has reached the browser.
-    let sentAt = null;
+    let sentAt: number | null = null;
     const work = storage.sync().then(() => {
       lease.throwIfAborted();
       sentAt = clock();
-      return send(owned.browser, stopping.signal);
+      return send(browserOf(owned), stopping.signal);
     });
     const outcome = await Promise.race([gone.promise, work]).finally(() => {
       lease.removeEventListener("abort", leave);
@@ -488,11 +639,12 @@ export function session({
         );
     });
     lease.throwIfAborted();
-    label(outcome.tabs);
+    // The task was closed, and only keeps its files now.
+    if (run !== owned) throw new Error("Lost browser");
+    label(owned, outcome.tabs);
     owned.used = outcome.used ?? owned.used;
     if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
     const { failed, personNeeded, message, address = null } = outcome;
-    const { text, truncated, screenshots } = outcome;
     const ended = coordinator.complete(scope, id, { failed, personNeeded });
     if (message !== undefined) {
       sql.exec("INSERT OR REPLACE INTO request VALUES (1, ?, ?, ?)", message, address, clock());
@@ -501,21 +653,19 @@ export function session({
     // An owner who did nothing has seen the request already.
     const waits = personNeeded && !owner;
     const idle = waits ? Math.max(idleLimit, personMinutes * minute) : idleLimit;
-    const result = { text, truncated, screenshots };
-    if (text !== undefined) {
-      if (owned.emptied) use();
-      if (untold) result.loginsLost = true;
-      owned.emptied = false;
-      untold = false;
-      kept = { id, result };
-    }
+    if (outcome.text === undefined) return finish(ended, null, idle);
+    const { text, truncated, screenshots } = outcome;
+    const result: Result = { text, truncated, screenshots, ...(untold && { loginsLost: true }) };
+    if (owned.emptied) use();
+    owned.emptied = false;
+    untold = false;
+    kept = { id, result };
     return finish(ended, result, idle);
   }
 
   // The saved copy could not be used this time. Nothing ran, so both the copy and
   // the task are as before the call.
-  async function postpone(owned, scope, admitted) {
-    const { id } = owned.operation;
+  async function postpone(owned: Run, id: string, scope: Opened, admitted: Admitted) {
     coordinator.postpone(scope, id, admitted);
     postponed = id;
     missed = true;
@@ -527,18 +677,26 @@ export function session({
     return true;
   }
 
-  async function own(owned, scope, admitted, send, idleLimit) {
-    const { id: operation, kind, startedAt } = owned.operation;
+  async function own(
+    owned: Run,
+    running: Operation,
+    scope: Opened,
+    admitted: Admitted,
+    send: Send,
+    idleLimit: number,
+  ) {
+    const { id: operation, kind, startedAt } = running;
     try {
-      return await perform(owned, scope, admitted, send, idleLimit);
+      return await perform(owned, running, scope, admitted, send, idleLimit);
     } catch (error) {
       // Otherwise the alarm or the end of the browser was first, which has a line of
       // its own, or the task was closed.
       const cause = run === owned ? { error } : {};
       const message = owned.browser ? "operation lost" : "browser not started";
       log(message, { operation, kind, ms: clock() - startedAt, ...cause });
-      if (error.reason === "logins_unavailable" && run === owned && !owned.closing) {
-        const waits = await postpone(owned, scope, admitted).catch(() => false);
+      const unavailable = error instanceof Refusal && error.reason === "logins_unavailable";
+      if (unavailable && run === owned && !owned.closing) {
+        const waits = await postpone(owned, operation, scope, admitted).catch(() => false);
         if (waits) throw error;
       }
       // close_session stops this browser once it has kept the files.
@@ -549,7 +707,7 @@ export function session({
 
   // Only for the lists, so nothing waits for it.
   function reportUse() {
-    const [{ held }] = sql.exec("SELECT held FROM session").toArray();
+    const { held } = sql.exec<{ held: string }>("SELECT held FROM session").one();
     waitUntil(limited(() => browsers.use(held)).catch(ignore));
   }
 
@@ -568,28 +726,31 @@ export function session({
     send,
     limit,
     owner = null,
-  }) {
+  }: Call) {
     const digest = await sha256(JSON.stringify(input));
-    const { reply, outcome } = await exclusive(async () => {
+    type Ended = Awaited<ReturnType<typeof own>>;
+    type Admission = { reply: Ended } | { outcome: Promise<Ended> };
+    const admission = await exclusive(async (): Promise<Admission> => {
       const scope = current();
       admitIf(!run?.closing, "no_task");
       // The agent still has the ID that the takeover used.
       admitIf(!run?.operation?.owner || run.operation.id !== operation, "owner_in_control");
       // Everything else is a replay or a refusal and needs no browser.
-      let taken = null;
+      let taken: Extract<Taken, { snapshot: unknown }> | null = null;
       const wanted = coordinator.status(scope).next === operation;
-      if (wanted) admitIf([undefined, newTab].includes(tab) || run?.tabs.has(tab), "no_tab");
+      if (wanted) admitIf(tab === undefined || tab === newTab || run?.tabs.has(tab), "no_tab");
       if (wanted && !run && !early) {
         await vacate().catch(() => {
           throw new Refusal("profile_unavailable");
         });
         // The next one would overwrite this, and then nobody could give it back.
-        const [{ held }] = sql.exec("SELECT held FROM session").toArray();
+        const { held } = sql.exec<{ held: string | null }>("SELECT held FROM session").one();
         admitIf(held === null, "profile_unavailable");
-        taken = await hold(scope);
-        if (taken.refused) throw new Refusal(taken.refused, taken);
+        const answer = await hold(scope);
+        if (answer.refused) throw new Refusal(answer.refused, { holder: answer.holder });
+        taken = answer;
       }
-      let admitted;
+      let admitted: Admitted & Receipt & { accepted: boolean };
       try {
         // This also refuses a task that ended during the waits above.
         admitted = coordinator.admit(scope, operation, digest, repeats);
@@ -615,56 +776,62 @@ export function session({
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
-        run = early ?? newRun(scope, taken, admitted.launch);
+        if (!early && !taken) throw new Error("Unavailable browser");
+        run = early ?? (taken && newRun(scope, taken, admitted.launch));
         if (early) reportUse();
         early = null;
         sql.exec("UPDATE session SET clean = NULL");
       }
+      if (!run) throw new Error("Unavailable browser");
       run.since = clock();
-      run.operation = {
+      const running: Operation = {
         id: operation,
-        kind: input[0],
+        kind: String(input[0]),
         script: input[0] === "execute",
         stopping: new AbortController(),
         startedAt: run.since,
         stoppedAt: null,
         stopLimit: limit,
         owner,
+        work: Promise.resolve(),
       };
-      const chosen = run.tabs.get(tab)?.id ?? null;
+      run.operation = running;
+      const chosen = tab === undefined ? null : (run.tabs.get(tab)?.id ?? null);
       const target = { tab: chosen, last: tab === undefined ? run.used : [] };
       const work = own(
         run,
+        running,
         scope,
         admitted,
         (browser, stopping) => send(browser, stopping, target),
         (keepOpenMinutes ?? idleMinutes) * minute,
       );
-      run.operation.work = work.catch(ignore);
-      waitUntil(run.operation.work);
+      running.work = work.catch(ignore);
+      waitUntil(running.work);
       schedule();
       return { outcome: work };
     });
-    return reply ?? outcome;
+    return "reply" in admission ? admission.reply : admission.outcome;
   }
 
   // Only a help for the owner, so the save goes on without it.
-  async function keepPage({ browser }) {
+  async function keepPage(browser: Browser) {
     const address = await limited(() => browser.lastPage(), askLimit).catch(() => null);
     // An owner who has not opened the page again can still do that later.
     if (address) sql.exec("INSERT OR REPLACE INTO last_page VALUES (1, ?)", address);
   }
-  async function stopIdle(owned, scope) {
+  async function stopIdle(owned: Run, scope: Opened, savingAt: number) {
     // No operation can start any more when this is called.
     async function close() {
-      if (!owned.last) await keepPage(owned);
-      await owned.browser.close();
+      const browser = browserOf(owned);
+      if (!owned.last) await keepPage(browser);
+      await browser.close();
     }
     try {
-      const { revision } = coordinator.status(scope).profile;
+      const { revision = 0 } = coordinator.status(scope).profile;
       const { lease } = owned;
       // One turn without a wait writes both records, or neither.
-      function saved(...args) {
+      function saved(...args: Parameters<typeof coordinator.saved>) {
         const state = coordinator.saved(...args);
         if (scope.profile !== null) sql.exec("UPDATE session SET copy = ?", args[2]);
         // A first call that was cancelled has sent nothing.
@@ -681,9 +848,9 @@ export function session({
       });
       if (owned.closing) coordinator.end(scope);
       else sql.exec("UPDATE session SET clean = ?", clock() + 2 * day);
-      log("browser saved", { ms: clock() - owned.savingAt });
+      log("browser saved", { ms: clock() - savingAt });
     } catch (error) {
-      log("browser not saved", { ms: clock() - owned.savingAt, error });
+      log("browser not saved", { ms: clock() - savingAt, error });
       // Without a confirmed save the task has ended.
       coordinator.end(scope);
     }
@@ -692,19 +859,20 @@ export function session({
     // On failure the alarm tries again.
     await exclusive(stopGuest).catch(ignore);
   }
-  function requestStop(operation) {
+  function requestStop(operation: Operation) {
     operation.stoppedAt ??= clock();
     operation.stopping.abort();
   }
-  function save(owned) {
-    owned.savingAt = clock();
+  function save(owned: Run) {
+    const savingAt = clock();
+    owned.savingAt = savingAt;
     announce();
-    owned.save = stopIdle(owned, read());
+    owned.save = stopIdle(owned, read(), savingAt);
     waitUntil(owned.save);
   }
   // Closing must not lose the logins of a named profile. The alarm still limits
   // each step.
-  async function closeNamed(owned) {
+  async function closeNamed(owned: Run) {
     owned.last = true;
     const { operation } = owned;
     if (operation) {
@@ -722,7 +890,7 @@ export function session({
 
   // A browser without a named profile has nothing else to save. A large download can
   // still be on its way to the bucket.
-  async function keepFiles(owned) {
+  async function keepFiles(owned: Run) {
     owned.leaving = true;
     const { operation } = owned;
     if (operation) {
@@ -730,11 +898,11 @@ export function session({
       // It can still complete a file.
       await limited(() => operation.work, operation.stopLimit).catch(ignore);
     }
-    await limited(() => owned.browser.keep(), keepLimit).catch(ignore);
+    await limited(async () => browserOf(owned).keep(), keepLimit).catch(ignore);
     owned.lease.abort();
   }
 
-  const tools = {
+  const tools: { [name in OwnTool]: (args: Given<name>) => Promise<unknown> } = {
     execute: ({ script, tab, accounts, ...args }) =>
       admit({
         ...args,
@@ -789,7 +957,7 @@ export function session({
       const scope = current();
       coordinator.status(scope, operation);
       const running = run?.operation;
-      admitIf(running?.id === operation, "not_running");
+      admitIf(running && running.id === operation, "not_running");
       admitIf(!running.owner, "owner_in_control");
       requestStop(running);
       schedule();
@@ -845,8 +1013,8 @@ export function session({
   // What the refused task learns about the other one. No answer is no reason to
   // fail, and the profile may be free or taken again by the time it arrives.
   // A run from before tasks were recorded has no holder to ask.
-  async function usageOf(holder) {
-    const unknown = { use: "unknown", freeAt: null };
+  async function usageOf(holder?: string | null): Promise<Usage> {
+    const unknown: Usage = { use: "unknown", freeAt: null };
     if (!holder) return unknown;
     try {
       return await limited(() => browsers.usage(holder), askLimit);
@@ -856,18 +1024,22 @@ export function session({
   }
 
   function asked() {
-    const [row] = sql.exec("SELECT message, address, at FROM request").toArray();
+    const [row] = sql
+      .exec<Record<"message" | "address", string | null> & Record<"at", number>>(
+        "SELECT message, address, at FROM request",
+      )
+      .toArray();
     return row ?? { message: "", address: null, at: null };
   }
   // The page that a stopped browser has lost.
-  function lostPage(asks) {
-    const [row] = sql.exec("SELECT address FROM last_page").toArray();
+  function lostPage(asks: boolean) {
+    const [row] = sql.exec<{ address: string }>("SELECT address FROM last_page").toArray();
     return (asks ? asked().address : null) ?? row?.address ?? null;
   }
 
   // The takeover that a page can join. pending is one that still waits for its
   // browser.
-  let pending = null;
+  let pending: Takeover | null = null;
   function control() {
     const owner = run?.operation?.owner ?? pending;
     return owner?.over() ? null : owner;
@@ -881,8 +1053,7 @@ export function session({
   // operation or a login of Pateat runs.
   function endsAt() {
     const used = run?.operation || control() || named.signsIn();
-    const waits = browserState() === "running" && !used;
-    return waits ? run.idleAt : null;
+    return run && browserState() === "running" && !used ? run.idleAt : null;
   }
   // What goes on in this task, or null if it is over.
   function view() {
@@ -896,19 +1067,24 @@ export function session({
     const owner = control();
     const operation = run?.operation;
     // An operation of the owner that is over only waits for its end.
-    const working = Boolean(operation) && !operation.owner;
+    const working = operation ? !operation.owner : false;
     const asks = owner ? owner.asked : !working && state.operation?.personNeeded === true;
     return { state, owner, operation, working, asks };
   }
   // The scope outlives the records, so that the list can lose this task.
-  let known = null;
+  let known: { task: string; profile: string | null } | null = null;
   function overview() {
-    if (!cleaned) [known = null] = sql.exec("SELECT task, profile FROM session").toArray();
+    if (!cleaned)
+      [known = null] = sql
+        .exec<Record<"task", string> & Record<"profile", string | null>>(
+          "SELECT task, profile FROM session",
+        )
+        .toArray();
     if (!known) return null;
     const seen = view();
     const { task, profile } = known;
     const running = run !== null;
-    let state = running ? "idle" : null;
+    let state: State = running ? "idle" : null;
     let since = run?.since ?? null;
     let until = endsAt();
     if (seen?.owner && !seen.owner.state().ready) state = "starting";
@@ -931,9 +1107,9 @@ export function session({
   // Everything that a page of the owner shows. note says how the last takeover
   // of this page ended, or why it could not start. since is when the last script
   // or the time after it began.
-  function describe(page) {
+  function describe(page: Page) {
     const seen = view();
-    if (!seen) return { over: true, note: pages.get(page).note };
+    if (!seen) return { over: true, note: pages.get(page)?.note };
     const { state, owner, operation, working, asks } = seen;
     const browser = browserState();
     const lost = browser === "stopped" ? lostPage(asks) : null;
@@ -950,27 +1126,29 @@ export function session({
       control: owner && (owner.holds(page) ? "you" : owner.away() ? "away" : "other"),
       ...(owner?.holds(page) && { hands: owner.state() }),
       screen: run?.browser?.screen.number() ?? null,
-      note: pages.get(page).note ?? run?.handed ?? null,
+      note: pages.get(page)?.note ?? run?.handed ?? null,
       ...(lost && { lost }),
       ...signIns(),
     };
   }
-  function show(page) {
+  function show(page: Page) {
     const shown = pages.get(page);
     const text = JSON.stringify(describe(page));
     if (!shown || shown.text === text) return;
     shown.text = text;
     page.send(text);
   }
-  function note(page, text) {
-    if (pages.has(page)) pages.get(page).note = text;
+  function note(page: Page, text: Ending | null) {
+    const shown = pages.get(page);
+    if (shown) shown.note = text;
     announce();
   }
 
   // Other pages, and one that opens later, show the end of a takeover too.
-  function handBack(page, reason) {
-    if (run && ["returned", "late", "lost"].includes(reason)) run.handed = reason;
-    note(page, reason);
+  function handBack(page: Page | null, reason: Ending) {
+    if (run && (reason === "returned" || reason === "late" || reason === "lost"))
+      run.handed = reason;
+    if (page) note(page, reason);
   }
 
   // The owner stops the browser. Its logins are saved, and the task goes on with
@@ -979,17 +1157,18 @@ export function session({
     const owned = run;
     if (!owned || (owned.operation && !owned.operation.owner)) return;
     control()?.finish("stopped");
-    async function rested() {
-      await owned.operation?.work;
-      if (run !== owned || owned.operation || owned.closing || owned.savingAt !== null) return;
-      save(owned);
+    async function rested(halted: Run) {
+      await halted.operation?.work;
+      if (run !== halted || halted.operation || halted.closing || halted.savingAt !== null) return;
+      save(halted);
       schedule();
     }
-    waitUntil(rested());
+    waitUntil(rested(owned));
   }
 
-  async function take(page) {
+  async function take(page: Page) {
     const { next: operation, operation: last } = coordinator.status(current());
+    if (operation === null) return;
     const asks = last?.personNeeded === true;
     const owner = takeover({
       clock,
@@ -1016,9 +1195,10 @@ export function session({
       // Closing the task before the browser was ready never reached the line above.
       owner.finish("closed");
     } catch (error) {
-      const { reason: refused = "unavailable", holder } = error;
-      log("takeover refused", error instanceof Refusal ? { reason: refused } : { error });
-      const usage = refused === "profile_in_use" ? await usageOf(holder) : {};
+      const refusal = error instanceof Refusal ? error : null;
+      const refused = refusal?.reason ?? "unavailable";
+      log("takeover refused", refusal ? { reason: refused } : { error });
+      const usage = refused === "profile_in_use" ? await usageOf(refusal?.holder) : {};
       // A script of the agent was faster, and the page shows it.
       const raced = refused === "busy" || refused === "stale_operation";
       owner.finish(raced ? "raced" : { refused, ...usage });
@@ -1032,7 +1212,7 @@ export function session({
     // One open page of the owner, whose connection can send a text and close.
     // Opening it changes nothing in the task. A page that has acted and lost its
     // connection names its hand to go on, unless another page acts by now.
-    connect(page, hand = null) {
+    connect(page: Page, hand: string | null = null) {
       pages.set(page, { text: null, note: null });
       if (hand) control()?.resume(page, hand);
       // The list can have missed this task.
@@ -1045,17 +1225,18 @@ export function session({
           pages.delete(page);
           control()?.detach(page);
         },
-        hear(text) {
+        hear(text: string) {
           const owner = control();
           if (text === '{"start":true}') {
             note(page, null);
             if (owner) return owner.attach(page);
-            if (describe(page).startable) waitUntil(take(page));
+            const shown = describe(page);
+            if ("startable" in shown && shown.startable) waitUntil(take(page));
           } else if (text === '{"stop":true}') halt();
           else if (!owner?.holds(page)) return;
           else if (text === '{"return":true}') owner.finish("returned");
           else if (text === '{"open":true}') {
-            if (owner.open()) run.hadPage = true;
+            if (owner.open() && run) run.hadPage = true;
           }
         },
       };
@@ -1065,14 +1246,22 @@ export function session({
     // The public side has checked the login, which ends at until.
     // hand is the one of the page that acts, and null to look. sent has the
     // method, the headers and the body of a request about files.
-    async desk(path, { hand, upgrade, until, sent }) {
+    async desk(
+      path: string,
+      {
+        hand,
+        upgrade,
+        until,
+        sent,
+      }: { hand: string | null; upgrade: boolean; until: number; sent: Sent },
+    ) {
       const screen = run?.browser?.screen.current();
       const act = hand !== null;
-      const joined = act ? control()?.join(hand) : { heard: watches };
-      if (!screen || !joined) return null;
+      const joined = act ? control()?.join(hand) : null;
+      if (!screen || (act && !joined)) return null;
       if (!upgrade) {
         if (!movesFiles(path)) return screen.ask(path);
-        if (!act) return null;
+        if (!joined) return null;
         // A long transfer must not count as an owner who has gone.
         const { closing, used } = joined;
         const taken = joined.moves({
@@ -1083,7 +1272,7 @@ export function session({
         const { status, body } = await screen
           .ask(path, { ...moved, act, signal: closing })
           .finally(taken);
-        const watch = new TransformStream({
+        const watch = new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, controller) {
             used();
             controller.enqueue(chunk);
@@ -1094,16 +1283,17 @@ export function session({
       const headers = { Upgrade: "websocket" };
       const { status, webSocket } = await screen.ask(path, { act, headers });
       if (!webSocket) return new Response(null, { status: status === 101 ? 502 : status });
-      const ends = [screen.closing, joined.closing].filter(Boolean);
+      const ends = [screen.closing, ...(joined ? [joined.closing] : [])];
+      const heard = joined ? joined.heard : watches;
       return joinDesk(webSocket, {
         until,
         closing: AbortSignal.any(ends),
-        heard: (message) => passes(message) && joined.heard(message),
+        heard: (message: Message) => passes(message) && heard(message),
         told: act ? screen.tell : () => {},
       });
     },
     // One question of managed Pateat in the current browser.
-    answerPateat(body) {
+    answerPateat(body: Question) {
       if (cleaned) return null;
       stayOpen();
       const answer = named.answer(body);
@@ -1115,7 +1305,7 @@ export function session({
     // Whether this task runs an operation in its browser, leaves it idle or is
     // giving it back. An idle one begins its save at freeAt unless it is used
     // again. This changes nothing and waits for nothing.
-    usage() {
+    usage(): Usage {
       if (early) return { use: "idle", freeAt: new Date(early.idleAt).toISOString() };
       if (!run || run.closing || run.savingAt !== null) return { use: "ending", freeAt: null };
       if (run.operation || named.signsIn()) return { use: "running", freeAt: null };
@@ -1137,7 +1327,7 @@ export function session({
       // One that an earlier instance has left.
       else if (!run) await exclusive(vacate).catch(ignore);
     },
-    open(scope) {
+    open(scope: Opened) {
       const { owner, task, authorization, profile } = scope;
       // A second open fails on the primary key.
       sql.exec(
@@ -1152,13 +1342,15 @@ export function session({
       return { task, next };
     },
     // An exception loses its properties between Workers, so return the reason.
-    async call(name, args) {
+    async call(name: OwnTool, args: Given): Promise<unknown> {
+      // The public side has checked that these belong together.
+      const tool = tools[name] as (given: Given) => Promise<unknown>;
       try {
-        return await tools[name](args);
+        return await tool(args);
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
         const { reason, operation, holder } = error;
-        if (reason === "no_operation" && args.operation === postponed)
+        if (reason === "no_operation" && "operation" in args && args.operation === postponed)
           return { refused: "logins_unavailable" };
         if (reason === "profile_in_use") return { refused: reason, ...(await usageOf(holder)) };
         return operation ? { refused: reason, operation } : { refused: reason };
@@ -1179,7 +1371,7 @@ export function session({
           if (now >= early.idleAt) return drop("early browser not used");
           setAlarm(Math.min(now + minute, early.idleAt));
           early.browser?.hold();
-          waitUntil(early.start.catch(ignore));
+          waitUntil(Promise.resolve(early.start).catch(ignore));
           return null;
         }
         return exclusive(async () => {
@@ -1213,7 +1405,7 @@ export function session({
           return abandon(run);
         }
       } else if (run.savingAt !== null) {
-        waitUntil(run.save);
+        waitUntil(Promise.resolve(run.save));
         if (now - run.savingAt >= saveLimit) run.lease.abort();
       } else if (now >= run.idleAt) {
         // An alarm that waited for the save could not end it.
