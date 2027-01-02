@@ -245,14 +245,14 @@ bash guest/check-updates.sh lustret-browser:test
 On success, `current` means skip the OS rebuild and `updates` means a
 clean build is needed, even if the base digest is unchanged. The
 [simulation](https://manpages.debian.org/trixie/apt/apt-get.8.en.html)
-covers all installed packages, including transitive dependencies.
-It permits new dependencies and rejects removals and held upgrades.
-A nonzero exit is an error and says nothing about the image. A
-[release](../docs/deployment.md) then builds another one.
-CI runs the same probe after the isolated browser check, using the same
-image ID. A freshly built image must report `current`. If an update lands
-during the build, rerun it. The probe does not schedule a build or publish
-anything.
+covers all installed packages, including transitive dependencies. It permits new
+dependencies and rejects removals and held upgrades. A nonzero exit is an error
+and says nothing about the image. A [release](../docs/deployment.md) then builds
+another one. CI runs the same probe after the isolated browser check, using the
+same image ID. The build itself requires `current` from the indexes that it
+used. If an update lands after that, or another mirror has it already, the probe
+reports `updates` for a fresh image. CI accepts that. The probe does not
+schedule a build or publish anything.
 
 The runtime build and probe fetch Debian indexes over HTTPS. The
 disposable download stage bootstraps `ca-certificates` from the base
