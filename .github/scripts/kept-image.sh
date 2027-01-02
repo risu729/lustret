@@ -8,13 +8,14 @@ function rebuild() {
 	exit 0
 }
 
+inputs="$(bash .github/scripts/image-inputs.sh)"
+mapfile -t inputs <<<"${inputs}"
 running="$(timeout 60 mise exec -- node .github/scripts/deploy.mjs image)" ||
 	rebuild "the last one is unknown"
 read -r base image <<<"${running}"
 [[ -n ${image} ]] || rebuild "the last one is unknown"
 git cat-file -e "${base}^{tree}" 2>/dev/null || rebuild "its commit is unknown"
-git diff --quiet --no-ext-diff "${base}" HEAD -- guest \
-	':(exclude)*.test.mjs' ':(exclude)guest/test_*.py' ':(exclude)guest/README.md' ||
+git diff --quiet --no-ext-diff "${base}" HEAD -- "${inputs[@]}" ||
 	rebuild "its inputs have changed"
 
 # The credential lasts for five minutes, can only pull and stays out of the log.
