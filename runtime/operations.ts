@@ -1,11 +1,5 @@
 import { admitIf, Refusal } from "./refusal.ts";
 
-/** Who may use a task, as the trusted runtime knows it. */
-export interface Scope {
-  owner: string;
-  task: string;
-  authorization: string;
-}
 type Phase = "accepted" | "dispatched" | "completed" | "cancelled" | "unknown";
 type Row = {
   id: string;
@@ -29,19 +23,12 @@ export interface Receipt {
   firstUnknown: string | null;
 }
 
-// Private, one SQLite store per authenticated task. The coordinator checks the
-// live owner, task, authorization, lease and guest isolation before each call.
-// Only the coordinator reports dispatch and completion.
+// The scripts of one task, in its own object. Only execution.ts reports dispatch and
+// completion, after it has checked the lease of the browser.
 // A digest binds the normalized operation, including its targets and inputs.
 // A JSON-RPC request ID never identifies an operation.
 function check(ok: unknown): asserts ok {
   if (!ok) throw new Error("Unavailable operation");
-}
-
-function scopeValues({ owner, task, authorization }: Scope) {
-  const values = [owner, task, authorization];
-  check(values.every((v) => typeof v === "string" && v.length > 0 && v.length <= 256));
-  return values;
 }
 
 type Ended = Pick<Row, "id" | "phase"> & Partial<Row>;
@@ -59,38 +46,20 @@ export type Store = Pick<DurableObjectStorage, "sql" | "transactionSync">;
 
 export function operations(storage: Store) {
   const { sql } = storage;
-  sql.exec(`CREATE TABLE IF NOT EXISTS operation_task (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
-    next_id TEXT
-  )`);
-  sql.exec(`CREATE TABLE IF NOT EXISTS operations (
-    seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, digest TEXT NOT NULL,
-    repeats TEXT, phase TEXT NOT NULL CHECK (phase IN
-      ('accepted','dispatched','completed','cancelled','unknown','reconciled')),
-    failed INTEGER, person_needed INTEGER,
-    CHECK ((phase = 'completed') = (failed IS NOT NULL)),
-    CHECK ((phase = 'completed') = (person_needed IS NOT NULL))
-  )`);
-  sql.exec("CREATE INDEX IF NOT EXISTS by_phase ON operations (phase, seq)");
-
   function first<Found extends Record<string, SqlStorageValue>>(
     query: string,
     ...values: SqlStorageValue[]
   ): Found | undefined {
     return sql.exec<Found>(query, ...values).toArray()[0];
   }
-  function task(scope: Scope) {
-    const row = first<{ next_id: string | null }>(
-      "SELECT next_id FROM operation_task WHERE owner = ? AND task = ? AND authorization = ?",
-      ...scopeValues(scope),
-    );
+  function task() {
+    const row = first<{ next_id: string | null }>("SELECT next_id FROM operation_task");
     admitIf(row, "no_task");
     return row;
   }
-  function current<Result>(scope: Scope, action: (next: string) => Result) {
+  function current<Result>(action: (next: string) => Result) {
     return storage.transactionSync(() => {
-      const row = task(scope);
+      const row = task();
       admitIf(row.next_id !== null, "no_task");
       return action(row.next_id);
     });
@@ -113,12 +82,11 @@ export function operations(storage: Store) {
     };
   }
   function change(
-    scope: Scope,
     id: string,
     transitions: { [from in Phase]?: Phase },
     { failed = null, personNeeded = null }: { [name in keyof Outcome]?: Outcome[name] | null } = {},
   ) {
-    return current(scope, (next) => {
+    return current((next) => {
       const row = find(id);
       admitIf(row, "no_operation");
       const phase = transitions[row.phase];
@@ -140,16 +108,16 @@ export function operations(storage: Store) {
     sql.exec("UPDATE operations SET phase = 'unknown' WHERE phase = 'dispatched'");
   }
   return {
-    open(scope: Scope) {
+    open() {
       return storage.transactionSync(() => {
         check(!first("SELECT 1 FROM operation_task"));
         const next = crypto.randomUUID();
-        sql.exec("INSERT INTO operation_task VALUES (1, ?, ?, ?, ?)", ...scopeValues(scope), next);
+        sql.exec("INSERT INTO operation_task VALUES (1, ?)", next);
         return view(next);
       });
     },
-    status(scope: Scope, id?: string) {
-      return current(scope, (next) => {
+    status(id?: string) {
+      return current((next) => {
         const row =
           id === undefined
             ? first<Row>("SELECT * FROM operations ORDER BY seq DESC LIMIT 1")
@@ -161,9 +129,9 @@ export function operations(storage: Store) {
     // Never repeat an unknown outcome by accident. A caller that has checked
     // the page can name the latest matching operation in repeats. That one
     // stays unknown. Naming it is a statement of intent, not evidence.
-    accept(scope: Scope, id: string, digest: string, repeats: string | null = null) {
+    accept(id: string, digest: string, repeats: string | null = null) {
       check(typeof digest === "string" && /^[a-f0-9]{64}$/u.test(digest));
-      return current(scope, (next) => {
+      return current((next) => {
         const prior = find(id);
         if (prior) {
           admitIf(prior.digest === digest && prior.repeats === repeats, "stale_operation");
@@ -192,29 +160,24 @@ export function operations(storage: Store) {
     },
     // Commit this transition before sending the operation to the guest. Only
     // the successful caller may send it once. Disable transport retries.
-    dispatch: (scope: Scope, id: string) => change(scope, id, { accepted: "dispatched" }),
+    dispatch: (id: string) => change(id, { accepted: "dispatched" }),
     // Store how it ended with it. The reply that says so can get lost.
-    complete(scope: Scope, id: string, { failed, personNeeded }: Outcome) {
+    complete(id: string, { failed, personNeeded }: Outcome) {
       check(typeof failed === "boolean" && typeof personNeeded === "boolean");
-      return change(scope, id, { dispatched: "completed" }, { failed, personNeeded });
+      return change(id, { dispatched: "completed" }, { failed, personNeeded });
     },
     // Nothing was sent, and the same ID can be used again.
-    withdraw(scope: Scope, id: string) {
-      return current(scope, () => {
+    withdraw(id: string) {
+      return current(() => {
         admitIf(find(id)?.phase === "accepted", "not_running");
         sql.exec("DELETE FROM operations WHERE id = ?", id);
         sql.exec("UPDATE operation_task SET next_id = ?", id);
       });
     },
-    cancel: (scope: Scope, id: string) =>
-      change(scope, id, { accepted: "cancelled", dispatched: "unknown" }),
-    end(scope: Scope) {
+    cancel: (id: string) => change(id, { accepted: "cancelled", dispatched: "unknown" }),
+    end() {
       return storage.transactionSync(() => {
-        sql.exec(
-          "INSERT INTO operation_task VALUES (1, ?, ?, ?, NULL) ON CONFLICT(singleton) DO NOTHING",
-          ...scopeValues(scope),
-        );
-        task(scope);
+        sql.exec("INSERT OR IGNORE INTO operation_task VALUES (1, NULL)");
         interrupt();
         sql.exec("UPDATE operation_task SET next_id = NULL");
       });

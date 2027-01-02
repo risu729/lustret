@@ -1,3 +1,5 @@
+import { browsersTables } from "./browsers-tables.ts";
+import { migrate } from "./migrations.ts";
 import { standard } from "./networks.ts";
 
 // One private instance per owner. It decides which tasks may run a browser and
@@ -93,53 +95,8 @@ export function ownerBrowsers(
   storage: Pick<DurableObjectStorage, "sql" | "transactionSync">,
   clock: () => number = Date.now,
 ) {
-  const { sql } = storage;
-  sql.exec("CREATE TABLE IF NOT EXISTS runs (run TEXT PRIMARY KEY, profile TEXT UNIQUE)");
-  // Objects from before this column keep their rows.
-  if (!sql.exec("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'task'").toArray().length)
-    sql.exec("ALTER TABLE runs ADD COLUMN task TEXT");
-  // Whether nothing has used the browser yet. Its task then gives it to another
-  // one that needs it, so nobody waits for a browser that only might be used.
-  if (!sql.exec("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'early'").toArray().length)
-    sql.exec("ALTER TABLE runs ADD COLUMN early INTEGER NOT NULL DEFAULT 0");
-  sql.exec("CREATE TABLE IF NOT EXISTS ended_runs (run TEXT PRIMARY KEY, at INTEGER NOT NULL)");
-  // name is what an agent has called the profile, and several can have the same.
-  // Everywhere else profile is the ID. opened is when a task last asked for it, and
-  // last_used is empty before its first browser.
-  sql.exec(`CREATE TABLE IF NOT EXISTS kept_profiles (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, opened INTEGER NOT NULL, last_used INTEGER,
-    snapshot TEXT, saved_at INTEGER, CHECK ((snapshot IS NULL) = (saved_at IS NULL))
-  )`);
-  // How often this saved copy could not be used, and when for the first time.
-  sql.exec(`CREATE TABLE IF NOT EXISTS missed_copies (
-    profile TEXT PRIMARY KEY, snapshot TEXT NOT NULL, number INTEGER NOT NULL,
-    first INTEGER NOT NULL
-  )`);
-  // The network that a task last chose for the profile. Without one it is the default.
-  sql.exec(`CREATE TABLE IF NOT EXISTS profile_networks (
-    profile TEXT PRIMARY KEY, network TEXT NOT NULL
-  )`);
-  // The profiles that have lost logins, until an agent has been told.
-  sql.exec("CREATE TABLE IF NOT EXISTS lost_profiles (name TEXT PRIMARY KEY)");
-  // What the owner can see of each task. state is empty once nothing goes on. The
-  // owner can still start its browser again if shown_times has an end then.
-  sql.exec(`CREATE TABLE IF NOT EXISTS shown_tasks (
-    task TEXT PRIMARY KEY, version INTEGER NOT NULL, at INTEGER NOT NULL,
-    profile TEXT, state TEXT, running INTEGER NOT NULL
-  )`);
-  // Since when it has this state, and when that ends if nothing happens. An
-  // earlier version writes only the first table, so the versions must be equal.
-  sql.exec(`CREATE TABLE IF NOT EXISTS shown_times (
-    task TEXT PRIMARY KEY, version INTEGER NOT NULL, since INTEGER, until INTEGER
-  )`);
-  // How long a browser ran and the owner acted, and when an agent asked for a
-  // person. kind is browser, owner or asked. An open one has no end yet. A
-  // browser that has stopped has the number of its scripts and their time.
-  // Nobody knows the end of one that an earlier version has not recorded.
-  sql.exec(`CREATE TABLE IF NOT EXISTS spans (
-    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, run TEXT, task TEXT, profile TEXT,
-    began INTEGER NOT NULL, ended INTEGER, scripts INTEGER, script_time INTEGER
-  )`);
+  const { sql } = migrate(storage, browsersTables);
+  // Nobody knows the end of one that was never recorded.
   sql.exec(`DELETE FROM spans WHERE ended IS NULL AND (
     kind = 'browser' AND run NOT IN (SELECT run FROM runs) OR
     kind = 'owner' AND task NOT IN (SELECT task FROM shown_tasks WHERE state IN ('owner', 'away'))
@@ -345,19 +302,13 @@ export function ownerBrowsers(
         if (last && last.version >= version) return;
         count(last?.state ?? null, { task, profile, state, running, since, until });
         sql.exec(
-          "INSERT OR REPLACE INTO shown_tasks VALUES (?, ?, ?, ?, ?, ?)",
+          "INSERT OR REPLACE INTO shown_tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
           task,
           version,
           now,
           profile,
           state,
           running ? 1 : 0,
-        );
-        sql.exec("DELETE FROM shown_times WHERE task NOT IN (SELECT task FROM shown_tasks)");
-        sql.exec(
-          "INSERT OR REPLACE INTO shown_times VALUES (?, ?, ?, ?)",
-          task,
-          version,
           since,
           until,
         );
@@ -372,7 +323,7 @@ export function ownerBrowsers(
       const tasks = sql
         .exec<Omit<Seen, "running"> & { task: string; running: number }>(
           `SELECT task, profile, coalesce(state, 'stopped') AS state, running, since, until
-           FROM shown_tasks LEFT JOIN shown_times USING (task, version)
+           FROM shown_tasks
            WHERE (state IS NOT NULL AND at >= ?) OR (state IS NULL AND until > ?)
            ORDER BY shown_tasks.state IS NULL, at DESC, task LIMIT ?`,
           now - told,

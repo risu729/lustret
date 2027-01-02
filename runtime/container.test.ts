@@ -198,6 +198,8 @@ test("the most memory of a Container is logged once it ends", async () => {
   await turn();
   assert.deepEqual(lines, []);
   await container.destroy();
+  output.close();
+  await turn();
   await turn();
   assert.deepEqual(lines, ["memory used"]);
 });

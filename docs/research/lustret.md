@@ -206,11 +206,11 @@ task ID and passes each call to the object of that task. A second class holds
 the owner's browsers and profiles. The [test](../../runtime/worker.test.ts) ran
 it in the local Workers runtime with a synthetic guest. The records are deleted
 together with the [files of the task](lustret-files.md#the-files-in-the-guest).
-Asking for an unknown task creates an empty database. The records contain the
-profile's name, a saved copy's handle until the profile returns, the names of
-files and for every operation its IDs, its outcome and an unkeyed SHA-256 of its
-input. A guessed site or short script can be confirmed from that digest. Scripts
-and results are not stored, except for the message of a script that asked for a
+Asking for an unknown task writes nothing. The records contain the profile's
+name, a saved copy's handle until the profile returns, the names of files and
+for every operation its IDs, its outcome and an unkeyed SHA-256 of its input. A
+guessed site or short script can be confirmed from that digest. Scripts and
+results are not stored, except for the message of a script that asked for a
 person and the address of its page without the query. The same goes for the
 address of the [last page](takeover.md#going-on-after-a-stop) of a browser that
 has stopped, until the agent acts again.
@@ -303,18 +303,17 @@ owner's scope before consequential actions.
 
 The [private SQLite prototype](../../runtime/operations.ts) serializes one
 operation per task. Status reports the oldest unresolved operation even after
-newer actions. Recovery cancels accepted work and marks dispatched work unknown.
-Identical input with a new ID stays blocked until the coordinator verifies the
-outcome independently or the agent names the latest matching unknown operation
-in `repeats`. Naming it says that the agent checked the page and repeats it on
-purpose. A refusal reports the ID to name. The earlier operation stays unknown,
-even if the repeat succeeds. A previous ID only returns status and a result that
-is still kept, even after reconciliation. The
+newer actions. An interruption cancels accepted work and marks dispatched work
+unknown. Identical input with a new ID stays blocked until the coordinator
+verifies the outcome independently or the agent names the latest matching
+unknown operation in `repeats`. Naming it says that the agent checked the page
+and repeats it on purpose. A refusal reports the ID to name. The earlier
+operation stays unknown, even if the repeat succeeds. A previous ID only returns
+status and a result that is still kept. The
 [restart trial](runtime.md#streamable-http-on-loopback) uses a fixed button and
-a synthetic task. A real coordinator must supply the authenticated scope, check
-the current lease, bind normalized inputs, stop the old guest from acting and
-restrict who can report reconciliation. Neither the storage API nor the trial
-publishes a tool.
+a synthetic task. A real coordinator must check the current lease, bind
+normalized inputs and stop the old guest from acting. Neither the storage API
+nor the trial publishes a tool.
 
 Compare the
 [cancellation results](https://github.com/risu729/handbook/blob/main/research/mcp/cancellation.md)
@@ -548,9 +547,8 @@ an interrupted restore cannot be reconciled, end that task. A crash
 cannot authorize another attempt with the consumed copy.
 
 Explicit close and revocation invalidate the task even before the first
-operation or during a save or restore. End it using its original authorization
-generation. At the deadline, refuse access and discard the restore
-reference on the next check. Leave the stored bytes to
+operation or during a save or restore. At the deadline, refuse access and
+discard the restore reference on the next check. Leave the stored bytes to
 [Cloudflare's normal expiry](https://developers.cloudflare.com/containers/guides/snapshots/#understand-retention),
 30 days after creation or the last restore. No deletion service is required.
 

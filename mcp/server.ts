@@ -375,6 +375,8 @@ function ownerHost(runtimeOf: RuntimeOf, resolveKeys?: ResolveKeys) {
 
   // A chat client can add something to the link that the owner opens.
   for (const path of ["/", `/profile/:profile${uuid}`, task]) app.all(path, get, ownerPage);
+  // The only one whose name stays the same. See vite.config.ts.
+  app.all("/assets/licenses.md", get, (c) => assetFile("/assets/licenses.md", c.env));
   app.all("/assets/:file{[\\w-]+\\.\\w+}", get, builtFile);
   // Selkies' page itself is only there for a task, where it has its policy.
   app.all("/desk/:file{[\\w./-]+(?<!\\.html)}", get, builtFile);

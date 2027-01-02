@@ -12,7 +12,7 @@ function setup(t) {
     state.alarm = at;
   };
   const links = transferLinks(
-    { sql: db.open().sql, setAlarm } as unknown as DurableObjectStorage,
+    { ...db.open(), setAlarm } as unknown as DurableObjectStorage,
     () => state.at,
   );
   const objects = new Map<string, { body: string; size?: number; etag?: string }>();

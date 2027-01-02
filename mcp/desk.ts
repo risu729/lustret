@@ -38,6 +38,7 @@ const transfers = allowed.map(([method, path, file]) => ({
 }));
 // Selkies' page sends a larger file in parts of this size.
 const partLimit = 64 * 1024 * 1024;
+const digits = /^\d{1,15}$/u;
 const upload = [
   "content-type",
   ...["path", "id", "offset", "total", "final"].map((name) => `x-upload-${name}`),
@@ -54,6 +55,16 @@ const whole = (length: string) => ({
 
 const encoded = (name: string) =>
   encodeURIComponent(name).replaceAll(/['()*]/gu, (sign) => `%${sign.charCodeAt(0).toString(16)}`);
+
+// The name for a file that the owner saves, or null for a path that is none.
+function savedName(path: string, query: string | null) {
+  if (query !== null) return `${query.split("/").at(-1) || "files"}.zip`;
+  try {
+    return decodeURIComponent(path).split("/").at(-1) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 /** A request to Selkies: the file that it asks for, and more than the path if it sends one. */
 export interface Sent {
@@ -81,12 +92,15 @@ export async function deskTransfer(
     });
   const { origin, searchParams } = new URL(request.url);
   const query = searchParams.get("path");
+  const saved = savedName(path, query);
+  if (route.file && saved === null) return new Response(null, { status: 400 });
   const sent: Sent = { query };
   if (route.method === "POST") {
     if (request.headers.get("origin") !== origin) return new Response(null, { status: 403 });
     const length = request.headers.get("content-length");
     if (length === null) return new Response(null, { status: 411 });
-    if (!(Number(length) <= partLimit)) return new Response(null, { status: 413 });
+    if (!digits.test(length)) return new Response(null, { status: 400 });
+    if (Number(length) > partLimit) return new Response(null, { status: 413 });
     const headers: Record<string, string> = {};
     for (const name of upload) {
       const value = request.headers.get(name);
@@ -103,17 +117,18 @@ export async function deskTransfer(
     };
   }
   const answer = await ask(sent);
-  if (!route.file || answer.status !== 200) {
+  if (!route.file || saved === null || answer.status !== 200) {
+    // These have no body, not even null as JSON.
+    if (answer.status === 204 || answer.status === 205)
+      return new Response(null, { status: answer.status });
     const text = await answer.json().catch(() => null);
     const refused = answer.status >= 400 && answer.status < 500;
     const status = answer.ok || refused ? answer.status : 502;
     return Response.json(text, { status });
   }
-  const parts = (query ?? decodeURIComponent(path)).split("/");
-  const name = query === null ? String(parts.at(-1)) : `${parts.at(-1) || "files"}.zip`;
   const headers = {
     "Content-Type": "application/octet-stream",
-    "Content-Disposition": `attachment; filename*=UTF-8''${encoded(name)}`,
+    "Content-Disposition": `attachment; filename*=UTF-8''${encoded(saved)}`,
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "Cross-Origin-Resource-Policy": "same-origin",
   };
@@ -134,7 +149,8 @@ export async function deskPage(path: string, ask: () => Promise<Response>, env: 
   const answer = await ask();
   if (answer.status !== 200)
     return new Response(null, { status: answer.status === 404 ? 404 : 502 });
-  return Response.json(await answer.json());
+  const shown = await answer.json().catch(() => undefined);
+  return shown === undefined ? new Response(null, { status: 502 }) : Response.json(shown);
 }
 
 // A file of this Worker's assets.

@@ -190,7 +190,9 @@ person. The owner decided this on 2026-12-25. A running script has to end first.
 8. A takeover ends in the same way after ten minutes without input or a file
    being sent, five minutes without a connection or one hour. If the owner has
    done nothing in the page, the last operation asks for a person again if it
-   did before. These limits are proposals.
+   did before. So it does if the owner gives the browser back before it is
+   ready, and then Selkies does not start again either. These limits are
+   proposals.
 
 A lost connection leaves the browser as it is. If Selkies does not start, or
 ends more than four times, the browser goes back to the agent too. A lost

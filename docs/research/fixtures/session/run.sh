@@ -20,7 +20,7 @@ cargo build --release --locked --manifest-path "${root}/guest/supervisor/Cargo.t
 node=$(node -p 'process.execPath')
 network=$(readlink /proc/self/ns/net)
 files=()
-for name in accounts browser-run browsers container desk files guest memory move networks operations refusal screen script session site sync takeover temporary-task transfers unnamed; do
+for name in accounts browser-run browsers browsers-tables container desk execution files guest limits memory migrations move networks operations owner-control owner-view refusal screen script session site sync takeover task-browser task-records task-tables temporary-task transfers unnamed; do
 	files+=(--ro-bind "${root}/runtime/${name}.ts" "/trial/${name}.ts")
 done
 files+=(--ro-bind "${root}/runtime/test-storage.ts" /trial/test-storage.ts)
