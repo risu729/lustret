@@ -8,6 +8,12 @@ const longest = 1000;
 
 // Time for the guest to see the end of its input.
 const stopLimit = 2000;
+async function patiently(work: Promise<unknown>) {
+  const late = Promise.withResolvers<void>();
+  const timer = setTimeout(() => late.resolve(), stopLimit);
+  await Promise.race([work, late.promise]);
+  clearTimeout(timer);
+}
 
 interface Watched {
   container: Executor;
@@ -30,14 +36,16 @@ export function watchMemory({ container, signal, waitUntil, log }: Watched) {
   const over = Promise.withResolvers<void>();
   const end = () => over.resolve();
   signal.addEventListener("abort", end, { once: true });
+  if (signal.aborted) end();
   async function read(stdout: ReadableStream<Uint8Array>) {
     const decoder = new TextDecoder();
     for await (const chunk of stdout) hear(decoder.decode(chunk, { stream: true }));
   }
+  const opened = Promise.try(() => openMemory(container, signal));
+  const reading = opened.then(({ stdout }) => read(stdout)).catch(ignore);
   async function watch() {
-    const { stdin, stdout, exitCode } = await openMemory(container, signal);
+    const { stdin, exitCode } = await opened;
     exitCode.catch(ignore);
-    read(stdout).catch(ignore);
     // The guest measures until its input ends, so keep that until here. The output can
     // end earlier or never.
     await over.promise;
@@ -48,6 +56,8 @@ export function watchMemory({ container, signal, waitUntil, log }: Watched) {
   async function report() {
     await over.promise;
     signal.removeEventListener("abort", end);
+    // The last words of the guest can still be on their way.
+    await patiently(reading);
     if (!peak) return;
     const [, used, filled, total, killed] = peak.map(Number);
     log("memory used", { used, filled, total, killed: killed === -1 ? null : killed });
@@ -57,10 +67,7 @@ export function watchMemory({ container, signal, waitUntil, log }: Watched) {
     // Resolves once nothing measures any more, or after a short time.
     async stop() {
       over.resolve();
-      const late = Promise.withResolvers<void>();
-      const timer = setTimeout(() => late.resolve(), stopLimit);
-      await Promise.race([watching, late.promise]);
-      clearTimeout(timer);
+      await patiently(watching);
     },
   };
 }

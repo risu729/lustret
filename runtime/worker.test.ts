@@ -366,6 +366,8 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   const short = await list(Date.now() + 300);
   assert.equal((await short.next()).tasks.length, 1);
   assert.equal(await short.closed, "login");
+  // Nothing of this is a request.
+  for (const text of ["", "{", "null", "1", '{"stop":{}}', '{"statistics":"1"}']) page.type(text);
   page.say({ stop: crypto.randomUUID() });
   page.say({ stop: task });
   let left;
@@ -411,9 +413,72 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
   const methods = [list, ["Task", "synthetic", "guest"], ["Task", "synthetic", "endLoan"]];
   for (const [, text] of await Promise.all(methods.map((one) => ask("method", ...one))))
     assert.match(text, /does not implement/u);
+  const entries = ["Files", "Network"].map((kind) => ask("entry", kind, "runs"));
+  for (const [, text] of await Promise.all(entries)) assert.match(text, /does not implement/u);
   for (const kind of ["Browsers", "Task"])
     // oxlint-disable-next-line no-await-in-loop -- Two requests.
     assert.deepEqual(await ask("fetch", kind, "owner"), [500, "Unknown caller (key)"]);
+});
+
+test("a task that nobody opened leaves nothing behind", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.onTestFinished(() => server.dispose());
+  const tables = async (task) => (await send(server, "tables", task)).json();
+  const task = crypto.randomUUID();
+  const operation = crypto.randomUUID();
+  const calls: [Tool, object][] = [
+    ["status", {}],
+    ["execute", { operation, script: "1" }],
+    ["cancel", { operation }],
+    ["clear_site_data", { operation, site: "example.com" }],
+    ["create_upload", { name: "a", bytes: 1 }],
+    ["create_download", { file: crypto.randomUUID() }],
+    ["close_session", {}],
+  ];
+  for (const [name, args] of calls)
+    // oxlint-disable-next-line no-await-in-loop -- A few local calls.
+    assert.deepEqual(await call(server, name, { task, ...args }), { refused: "no_task" }, name);
+  const page = await visit(server, task, Date.now() + 60_000);
+  assert.equal((await page.next()).over, true);
+  page.say({ start: true });
+  page.say({ stop: true });
+  const end = Date.now() + 60_000;
+  assert.equal(
+    (await server.dispatchFetch(`http://local/task/${task}/look/?until=${end}`)).status,
+    404,
+  );
+  for (const name of ["usage", "giveWay", "stop"])
+    // oxlint-disable-next-line no-await-in-loop -- A few local calls.
+    assert.equal((await send(server, "object", ["Task", task, name], "own")).status, 200, name);
+  await send(server, "container", "Files", { task, key: operation });
+  await send(server, "alarm", task);
+  assert.deepEqual(await tables(task), []);
+  const opened = await call(server, "open_session");
+  assert((await tables(opened.task)).length > 0);
+});
+
+test("a page whose login has no end is refused", { timeout: 60_000 }, async (t) => {
+  const server = serve(await storage(t));
+  t.onTestFinished(() => server.dispose());
+  const headers = { Upgrade: "websocket" };
+  const task = crypto.randomUUID();
+  for (const path of ["/live", `/task/${task}/live`, `/task/${task}/look/`])
+    for (const until of ["", "?until=", "?until=soon", "?until=Infinity", "?until=-1"])
+      assert.equal(
+        // oxlint-disable-next-line no-await-in-loop -- A few local requests.
+        (await server.dispatchFetch(`http://local${path}${until}`, { headers })).status,
+        400,
+        path + until,
+      );
+  const until = `?until=${Date.now() + 60_000}`;
+  // Only a page that acts has a hand, and no other one a path below it.
+  for (const path of [`look`, `act/`, `act/${task}`, `live/${task}/a`, `live/a`])
+    assert.equal(
+      // oxlint-disable-next-line no-await-in-loop -- A few local requests.
+      (await server.dispatchFetch(`http://local/task/${task}/${path}${until}`, { headers })).status,
+      404,
+      path,
+    );
 });
 
 test("only a running Container reaches its entry points", { timeout: 60_000 }, async (t) => {

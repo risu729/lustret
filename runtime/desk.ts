@@ -9,6 +9,8 @@ const poll = 200;
 // one from the same address, and all of them come from this object.
 const spacing = 750;
 const dialog = /^[0-9a-f]{32}$/u;
+// A page shows one at a time. The guest could send anything.
+const dialogLimit = 100;
 const ignore = () => {};
 const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
 // The page then sends no compressed messages, which inputOf could not read.
@@ -68,6 +70,17 @@ export function unhurried({ headers, body, ...sent }: Sent): Sent {
   };
 }
 
+// What comes first, or false after this time. No timer is left behind.
+async function within(time: number, ...works: Promise<boolean>[]) {
+  const over = new AbortController();
+  const late = sleep(time, false, { ref: false, signal: over.signal });
+  try {
+    return await Promise.race([...works, late]);
+  } finally {
+    over.abort();
+  }
+}
+
 export type Desk = NonNullable<Awaited<ReturnType<typeof openDesk>>>;
 interface Options {
   container: Executor & Pick<Container, "getTcpPort">;
@@ -101,21 +114,30 @@ export async function openDesk({ container, signal, limit = startLimit }: Option
     path: string,
     until: AbortSignal,
     { password = passwords.look, headers, ...init }: Asked & { password?: string } = {},
-  ) =>
-    guest.fetch(`http://desk.internal${path}`, {
+  ) => {
+    const sent = new Headers(headers);
+    sent.set("Authorization", `Basic ${btoa(`lustret:${password}`)}`);
+    return guest.fetch(`http://desk.internal${path}`, {
       ...init,
-      headers: { ...headers, Authorization: `Basic ${btoa(`lustret:${password}`)}` },
+      headers: sent,
       redirect: "manual",
       signal: until,
     });
+  };
   // The file dialogs of Chrome that wait for an answer of the owner. They would
   // wait for ever without Selkies, and with them every later one of that page.
   const dialogs = new Set<string>();
   function tell(message: Message) {
     if (typeof message !== "string" || !message.includes('"file_dialog"')) return;
-    const { event, id } = JSON.parse(message);
-    if (!dialog.test(id)) return;
-    if (event === "ask") dialogs.add(id);
+    let told: { event?: unknown; id?: unknown };
+    try {
+      told = Object(JSON.parse(message));
+    } catch {
+      return;
+    }
+    const { event, id } = told;
+    if (typeof id !== "string" || !dialog.test(id)) return;
+    if (event === "ask" && dialogs.size < dialogLimit) dialogs.add(id);
     if (event === "closed") dialogs.delete(id);
   }
   async function cancel() {
@@ -160,7 +182,7 @@ export async function openDesk({ container, signal, limit = startLimit }: Option
   async function end() {
     await cancel();
     stopping.abort();
-    if (await Promise.race([exited, sleep(endLimit, false, { ref: false })])) return;
+    if (await within(endLimit, exited)) return;
     if (!(await silent())) throw new Error("Unconfirmed end of the desk");
   }
   async function listening(): Promise<boolean> {
@@ -171,8 +193,11 @@ export async function openDesk({ container, signal, limit = startLimit }: Option
     await sleep(poll);
     return listening();
   }
-  const late = sleep(limit, false, { ref: false });
-  const ready = await Promise.race([listening(), exited.then(() => false), late]).catch(ignore);
+  const ready = await within(
+    limit,
+    listening(),
+    exited.then(() => false),
+  ).catch(ignore);
   const ended = exited.then((known) => known || new Promise(ignore));
   if (ready) return { ask, tell, end, closing, ended };
   await end();

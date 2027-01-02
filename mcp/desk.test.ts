@@ -35,7 +35,7 @@ test("the state of the screen passes as JSON only", async () => {
   assert.match(state.headers.get("content-type") ?? "", /^application\/json/u);
   assert.equal(state.headers.get("set-cookie"), null);
   assert.deepEqual(await state.json(), { clients: 0 });
-  await assert.rejects(get(new Response("<script>")));
+  assert.equal((await get(new Response("<script>"))).status, 502);
   assert.equal((await get(new Response(null, { status: 404 }))).status, 404);
   assert.equal((await get(new Response(null, { status: 206 }))).status, 502);
 });
@@ -78,8 +78,11 @@ test("only the requests of Selkies' page for files reach the guest", async () =>
     [{ ...sending.headers, origin: "https://other.example.test" }, 403],
     [{ "content-length": "1" }, 403],
     [{ origin: sending.headers.origin }, 411],
+    [{ ...sending.headers, "content-length": "" }, 400],
+    [{ ...sending.headers, "content-length": "-1" }, 400],
+    [{ ...sending.headers, "content-length": "1e3" }, 400],
     [{ ...sending.headers, "content-length": String(2 ** 26 + 1) }, 413],
-    [{ ...sending.headers, "content-length": "x" }, 413],
+    [{ ...sending.headers, "content-length": "x" }, 400],
   ];
   for (const [headers, status] of refused) {
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
@@ -139,6 +142,17 @@ test("a file from the guest can only be saved", async () => {
       "cross-origin-resource-policy": "same-origin",
     });
   }
+});
+
+test("a path that is no text asks the guest for nothing", async () => {
+  const { response, asked } = await transfer("/api/files/a%ZZ");
+  assert.deepEqual([response.status, asked], [400, []]);
+});
+
+test("an answer without a body passes", async () => {
+  const answer = new Response(null, { status: 204 });
+  const { response } = await transfer(`${dialog}/answer`, { ...sending, answer });
+  assert.deepEqual([response.status, response.body], [204, null]);
 });
 
 test("an error or a list of the guest is only ever data", async () => {

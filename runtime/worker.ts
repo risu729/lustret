@@ -9,7 +9,7 @@ import { taskFiles } from "./files.ts";
 import type { Part } from "./guest.ts";
 import { guestFiles } from "./guest-files.ts";
 import { prepareManaged } from "./managed-package.ts";
-import { migrate } from "./migrations.ts";
+import { keepKnown, keepToken } from "./kept.ts";
 import { loanLimit } from "./move.ts";
 import { connectSite } from "./network.ts";
 import { routeOf, standard } from "./networks.ts";
@@ -21,10 +21,10 @@ import {
   sharedOf,
   type TaskOperations,
 } from "./objects.ts";
+import { askedOf, loginEnd, pathOf } from "./owner-requests.ts";
 import { runtimeOf } from "./public.ts";
 import { answerService, isService, type Service } from "./service.ts";
 import { session } from "./session.ts";
-import { taskTables } from "./task-tables.ts";
 import { type Granted, transferLinks } from "./transfers.ts";
 import { answerVault, type Vault, vaultLaunches } from "./vault.ts";
 
@@ -36,10 +36,7 @@ const prefixOf = (task: string) => `tasks/${task}/`;
 const instance = { vcpu: 2, memoryMib: 4096, diskMb: 16_000 };
 // The object that lends an old profile once. No task has such a name.
 const lending = "lend/";
-// The connection of the owner's page of one task and Selkies' page there, with the
-// hand of a page that acts, and how long the first may stay open without a browser.
-const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const takeoverPath = new RegExp(`^/task/(${uuid})/(live|look|act)(?:/(${uuid}))?(/.*)?$`, "u");
+// How long the connection of the owner's page of one task may stay open without a browser.
 const lookLimit = 10 * 60_000;
 
 // The page can have gone already.
@@ -60,11 +57,13 @@ function end(socket: WebSocket, reason?: string) {
 
 // Recludat and Pateat's service answer only this Worker, by the token in each call.
 // See their documentation of `Browser` and `ManagedBrowser`.
+const vaultToken = keepToken();
+const serviceToken = keepToken();
 function vaultOf({ VAULT: vault, VAULT_TOKEN: tokens }: Env): Vault {
   async function granted<Value>(action: (opened: Vault) => Promise<Value>) {
     // The call travels right behind the token, which saves a round trip. Recludat
     // runs it only once it has accepted the token.
-    using opened = vault.open(await tokens.getToken());
+    using opened = vault.open(await vaultToken(tokens));
     // A refusal fails the call. Do not report it once more as unhandled.
     opened.catch(() => {});
     return await action(opened);
@@ -78,7 +77,7 @@ function vaultOf({ VAULT: vault, VAULT_TOKEN: tokens }: Env): Vault {
 const serviceOf = ({ SERVICE: service, SERVICE_TOKEN: tokens }: Env): Service => ({
   async fetch(url, init) {
     const headers = new Headers(init.headers);
-    headers.set("authorization", `Bearer ${await tokens.getToken()}`);
+    headers.set("authorization", `Bearer ${await serviceToken(tokens)}`);
     return await service.fetch(url, { ...init, headers });
   },
 });
@@ -131,7 +130,8 @@ export class Browsers extends OwnObject {
   // gets the list once.
   override async [respond](request: Request) {
     if (!request.headers.has("upgrade")) return Response.json(this.#browsers.overview());
-    const until = Number(new URL(request.url).searchParams.get("until"));
+    const until = loginEnd(new URL(request.url));
+    if (until === null) return new Response(null, { status: 400 });
     const { 0: client, 1: socket } = new WebSocketPair();
     this.ctx.acceptWebSocket(socket);
     socket.serializeAttachment(until);
@@ -144,10 +144,11 @@ export class Browsers extends OwnObject {
   // the statistics for its own time zone.
   override async webSocketMessage(socket: WebSocket, text: string | ArrayBuffer) {
     if (typeof text !== "string" || socket.deserializeAttachment() <= Date.now()) return;
-    const { stop, statistics } = JSON.parse(text);
-    if (this.#browsers.overview().tasks.some(({ task, running }) => running && task === stop))
-      await ask(this.env, exportsOf(this.ctx).Task.getByName(stop), "stop");
-    if (Number.isInteger(statistics) && Math.abs(statistics) < 24 * 60)
+    const { stop, statistics } = askedOf(text);
+    const { tasks } = this.#browsers.overview();
+    const stopped = tasks.find(({ task, running }) => running && task === stop);
+    if (stopped) await ask(this.env, exportsOf(this.ctx).Task.getByName(stopped.task), "stop");
+    if (statistics !== null)
       send(socket, JSON.stringify({ statistics: this.#browsers.statistics(statistics) }));
   }
   override webSocketClose(socket: WebSocket) {
@@ -185,14 +186,14 @@ function nameOfTask({ id }: DurableObjectState) {
 }
 
 // One object per task, on its own Container. After an image update another object
-// of this class starts the old copy and lends the profile in it. It has no task.
+// of this class starts the old copy and lends the profile in it. It has no task. Only
+// open and lend may write: see task-records.ts.
 export class Task extends OwnObject {
   #name = nameOfTask(this.ctx);
   #objects = exportsOf(this.ctx);
   #log = logger({ task: this.#name });
-  #storage = migrate(this.ctx.storage, taskTables);
   #files = taskFiles({
-    sql: this.#storage.sql,
+    sql: this.ctx.storage.sql,
     bucket: this.env.FILES,
     prefix: prefixOf(this.#name),
     issue: async (file) => {
@@ -208,7 +209,7 @@ export class Task extends OwnObject {
   #session = session({
     task: this.#name,
     files: this.#files,
-    storage: this.#storage,
+    storage: this.ctx.storage,
     guest: this[makeGuest](),
     // A stub that has failed once never works again, so use each for one call.
     browsers: {
@@ -323,11 +324,13 @@ export class Task extends OwnObject {
   // what the page asks of Selkies.
   override async [respond](request: Request) {
     const url = new URL(request.url);
-    const until = Number(url.searchParams.get("until"));
-    const found = takeoverPath.exec(url.pathname);
+    const found = pathOf(url.pathname);
     if (!found) return new Response(null, { status: 404 });
-    const [, , kind, hand = null, path = ""] = found;
-    if (kind !== "live") {
+    const until = loginEnd(url);
+    if (until === null) return new Response(null, { status: 400 });
+    const { hand } = found;
+    if (found.kind === "desk") {
+      const { path } = found;
       const upgrade = request.headers.has("upgrade");
       const { method, headers, body } = request;
       const query = url.searchParams.get("path");
@@ -418,6 +421,8 @@ export class Pateat extends WorkerEntrypoint<Env, PateatProps> {
     const { task, launch } = this.ctx.props;
     const { PATEAT: release } = this.env;
     if (!release) return new Response(null, { status: 404 });
+    if (typeof task !== "string" || typeof launch !== "string")
+      return new Response(null, { status: 403 });
     const log = logger({ task });
     const object = exportsOf(this.ctx).Task.getByName(task);
     if (isService(request))
@@ -435,18 +440,25 @@ export class Pateat extends WorkerEntrypoint<Env, PateatProps> {
   }
 }
 
+// The Containers whose key was right, and until when nobody asks again. A page opens
+// dozens of connections at once, and its task answers one question after the other.
+const isKnown = keepKnown();
 // An entry point for the Container that runs for a task. Another Worker could bind
-// to it and choose the props, but does not know the key.
+// to it and choose the props, but does not know the key. So that it cannot call this
+// check either, that has no name.
+const runs: unique symbol = Symbol("runs");
 abstract class ContainerEntrypoint<Props extends ContainerProps> extends WorkerEntrypoint<
   Env,
   Props
 > {
   abstract [respond](request: Request): Promise<Response>;
-  override async fetch(request: Request) {
+  async [runs]() {
     const { task, key } = this.ctx.props;
-    const known = typeof task === "string" && typeof key === "string";
-    if (!known || !(await ask(this.env, exportsOf(this.ctx).Task.getByName(task), "runs", key)))
-      return new Response(null, { status: 403 });
+    if (typeof task !== "string" || typeof key !== "string") return false;
+    return await ask(this.env, exportsOf(this.ctx).Task.getByName(task), "runs", key);
+  }
+  override async fetch(request: Request) {
+    if (!(await this[runs]())) return new Response(null, { status: 403 });
     return this[respond](request);
   }
 }
@@ -470,6 +482,12 @@ export class Files extends ContainerEntrypoint<ContainerProps> {
 
 // Where the proxy in each Container asks for a connection to a site.
 export class Network extends ContainerEntrypoint<NetworkProps> {
+  // The files of a stopped Container are out of reach at once, but a last connection to
+  // a site does no harm.
+  override async [runs]() {
+    const { task, key } = this.ctx.props;
+    return await isKnown(`${task} ${key}`, () => super[runs]());
+  }
   override [respond](request: Request) {
     const { task, network } = this.ctx.props;
     return connectSite(request, {

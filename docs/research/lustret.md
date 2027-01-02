@@ -206,11 +206,11 @@ task ID and passes each call to the object of that task. A second class holds
 the owner's browsers and profiles. The [test](../../runtime/worker.test.ts) ran
 it in the local Workers runtime with a synthetic guest. The records are deleted
 together with the [files of the task](lustret-files.md#the-files-in-the-guest).
-Asking for an unknown task creates an empty database. The records contain the
-profile's name, a saved copy's handle until the profile returns, the names of
-files and for every operation its IDs, its outcome and an unkeyed SHA-256 of its
-input. A guessed site or short script can be confirmed from that digest. Scripts
-and results are not stored, except for the message of a script that asked for a
+Asking for an unknown task writes nothing. The records contain the profile's
+name, a saved copy's handle until the profile returns, the names of files and
+for every operation its IDs, its outcome and an unkeyed SHA-256 of its input. A
+guessed site or short script can be confirmed from that digest. Scripts and
+results are not stored, except for the message of a script that asked for a
 person and the address of its page without the query. The same goes for the
 address of the [last page](takeover.md#going-on-after-a-stop) of a browser that
 has stopped, until the agent acts again.

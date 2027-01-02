@@ -92,7 +92,7 @@ export function takeover({ clock, changed, finished, asked, address }: Options) 
   function finish(reason: Ending) {
     if (result) return;
     result = reason;
-    screen?.retire();
+    if (startedAt !== null) screen?.retire();
     hand?.link.abort();
     finished(page, reason);
     over.resolve();
@@ -195,7 +195,8 @@ export function takeover({ clock, changed, finished, asked, address }: Options) 
       preparedAt = clock();
       ({ screen } = browser);
       // A capture of an earlier script would read what the owner sends.
-      const before = new Set((await browser.quiet()).map(({ id }) => id));
+      const first = await browser.quiet();
+      const before = new Set(first.map(({ id }) => id));
       if (!result && !(await browser.screen.ready())) fail();
       if (!result) {
         startedAt = clock();
@@ -213,6 +214,9 @@ export function takeover({ clock, changed, finished, asked, address }: Options) 
         await browser.screen.stop().catch(ignore);
         return { stopped: true, tabs: [] };
       }
+      // The owner gave it back before it was ready, so nothing of the owner is in it.
+      if (startedAt === null && result !== "failed")
+        return { failed: false, personNeeded: asked, tabs: first };
       // The agent must not go on while the owner's connection still works or
       // Selkies has what the owner copied.
       await browser.screen.renew();

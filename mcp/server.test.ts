@@ -407,7 +407,12 @@ test("The screen's files never come from the guest", async () => {
     ASSETS: {
       async fetch(url) {
         const { pathname } = new URL(url);
-        const known = ["/desk/1.2.3/index.html", "/desk/1.2.3/a.js"].includes(pathname);
+        const known = [
+          "/desk/1.2.3/index.html",
+          "/desk/1.2.3/a.js",
+          "/assets/index-a1b2.js",
+          "/assets/licenses.md",
+        ].includes(pathname);
         return new Response(known ? pathname : "", { status: known ? 200 : 404 });
       },
     },
@@ -426,13 +431,18 @@ test("The screen's files never come from the guest", async () => {
   const script = await get("/desk/1.2.3/a.js");
   assert.equal(await script.text(), "/desk/1.2.3/a.js");
   assert.equal(script.headers.get("cache-control"), "private, max-age=31536000, immutable");
+  const built = await get("/assets/index-a1b2.js");
+  assert.equal(built.headers.get("cache-control"), "private, max-age=31536000, immutable");
+  // This one keeps its name when it changes.
+  const licenses = await get("/assets/licenses.md");
+  assert.deepEqual([licenses.status, licenses.headers.get("cache-control")], [200, "no-store"]);
   const missing = await get("/desk/1.2.2/a.js");
   assert.deepEqual([missing.status, missing.headers.get("cache-control")], [404, "no-store"]);
   assert.equal((await get("/desk/1.2.3/a.js", "HEAD")).status, 405);
   for (const path of ["/desk/", "/desk/1.2.3/index.html"])
     // oxlint-disable-next-line no-await-in-loop -- Two local requests.
     assert.equal((await get(path)).status, 404);
-  assert.equal((await get("look/api/status")).status, 500);
+  assert.equal((await get("look/api/status")).status, 502);
   const files = ["look/other.js", "look/constructor"];
   for (const path of [...files, "look", "live/", "other/", "act/", `act/${hand}`, `look/${hand}/`])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.

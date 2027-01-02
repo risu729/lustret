@@ -16,6 +16,10 @@ export class Task extends worker.Task {
   due() {
     return this.ctx.storage.getAlarm();
   }
+  tables() {
+    const { sql } = this.ctx.storage;
+    return sql.exec("SELECT name FROM sqlite_master").toArray();
+  }
   async wake() {
     await this.alarm();
     return null;
@@ -102,6 +106,7 @@ export default {
     const [binding, name, args] = await request.json();
     const { Browsers: shared, Task: tasks } = exports;
     if (binding === "due") return Response.json(await tasks.getByName(name).due());
+    if (binding === "tables") return Response.json(await tasks.getByName(name).tables());
     if (binding === "alarm") return Response.json(await tasks.getByName(name).wake());
     if (binding === "reset")
       return Response.json(
@@ -118,6 +123,7 @@ export default {
         const [kind, called, ...rest] = name as [string, string, string, ...unknown[]];
         const object = exports[kind].getByName(called);
         if (args === "own") return Response.json(await ask(env, object, ...(rest as [never])));
+        if (args === "entry") return Response.json(await exports[kind]({ props: {} })[called]());
         if (args === "method") return Response.json(await object[rest[0]](...rest.slice(1)));
         if (args === "fetch") return await object.fetch("https://runtime.internal/live?until=0");
         return Response.json(await object.ask(args, ...rest));

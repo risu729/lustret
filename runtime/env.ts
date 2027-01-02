@@ -3,14 +3,11 @@ import type { PackageReceipt } from "../managed/receipt.ts";
 import type { Route } from "./network.ts";
 import type { Networks } from "./networks.ts";
 import type { Account, Vault } from "./vault.ts";
+import type { Tokens } from "./kept.ts";
 
 /** Only this Worker may call its objects. Each release makes a new key. */
 export interface KeyEnv {
   OBJECTS_KEY: string;
-}
-/** Cloudflare signs a token that names this Worker. */
-interface Tokens {
-  getToken(): Promise<string>;
 }
 /** What Recludat gives for a token. It runs a call only once it has accepted that. */
 export interface OpenVault extends Vault, Disposable, PromiseLike<unknown> {

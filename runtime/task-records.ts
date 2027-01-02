@@ -1,5 +1,7 @@
 import { day } from "./limits.ts";
+import { hasTable, migrate } from "./migrations.ts";
 import { admitIf } from "./refusal.ts";
+import { taskTables } from "./task-tables.ts";
 
 interface Slot {
   [column: string]: string | number | null;
@@ -15,16 +17,20 @@ interface Request {
 }
 
 // What a task keeps about its browser and its owner beyond one instance of its object.
-// See task-tables.ts for the meaning of each column.
+// See task-tables.ts for the meaning of each column. Only create makes the tables: a
+// call can name any task, and an object that has written something stays for ever.
 export function taskRecords(storage: DurableObjectStorage, clock: () => number) {
   const { sql } = storage;
-  // The records are gone, and their tables with them.
-  let gone = false;
+  // There are no records, and no tables either: before create and after clear.
+  let gone = !hasTable(sql, "session");
+  if (!gone) migrate(storage, taskTables);
   const exists = () => !gone && sql.exec("SELECT 1 FROM session").toArray().length > 0;
   return {
     gone: () => gone,
     exists,
     create(profile: string | null) {
+      if (gone) migrate(storage, taskTables);
+      gone = false;
       // A second open fails on the primary key.
       sql.exec("INSERT INTO session VALUES (1, ?, NULL, 0, NULL, NULL)", profile);
     },
@@ -38,7 +44,7 @@ export function taskRecords(storage: DurableObjectStorage, clock: () => number) 
 
     /** Undefined without a task. */
     slot: (): Slot | undefined =>
-      sql.exec<Slot>("SELECT held, used, copy FROM session").toArray()[0],
+      gone ? undefined : sql.exec<Slot>("SELECT held, used, copy FROM session").toArray()[0],
     hold(held: string | null) {
       sql.exec("UPDATE session SET held = ?", held);
     },
@@ -72,6 +78,7 @@ export function taskRecords(storage: DurableObjectStorage, clock: () => number) 
     },
     /** Whether to delete them now. Without a time nothing waits for the files any more. */
     due() {
+      if (gone) return false;
       const [row] = sql
         .exec<{ held: string | null; clean: number | null }>("SELECT held, clean FROM session")
         .toArray();

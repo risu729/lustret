@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { setTimeout as pause } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { inputOf, openDesk, unhurried, watches } from "./desk.ts";
+
+vi.mock("node:timers/promises", async (original) => {
+  const all = await original<typeof import("node:timers/promises")>();
+  return { ...all, setTimeout: vi.fn(all.setTimeout) };
+});
 
 test("only what the owner does counts as input", () => {
   for (const [message, expected] of [
@@ -68,7 +74,7 @@ function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(13
       return {
         async fetch(url, { headers, signal }) {
           signal.throwIfAborted();
-          const [, password] = atob(headers.Authorization.slice("Basic ".length)).split(":");
+          const [, password] = atob(headers.get("authorization").slice("Basic ".length)).split(":");
           state.acts = [true, false][state.passwords.indexOf(password)];
           asked.push(new URL(url).pathname);
           const status = answers.length > 1 ? answers.shift() : answers[0];
@@ -106,6 +112,9 @@ test("the screen is ready once Selkies takes the password, and ends for good", a
   assert.equal((await desk.ask("/a.js", { headers: { Accept: "text/html" } })).status, 200);
   // Only a page that acts gets the password for that.
   assert.equal(state.acts, false);
+  // The password of this side counts, whatever a page sends.
+  await desk.ask("/a.js", { headers: { authorization: "Basic eDp5" } });
+  assert.equal(state.acts, false);
   await desk.ask("/a.js", { act: true });
   assert.equal(state.acts, true);
   await assert.rejects(desk.ask("/a.js", { signal: AbortSignal.abort() }));
@@ -142,9 +151,39 @@ test("a file dialog that nobody answered is cancelled before the end", async () 
   say("closed", closed);
   say("ask", "c".repeat(32), "other");
   desk.tell(new ArrayBuffer(8));
+  for (const text of ['ask "file_dialog"', '["file_dialog"]', '{"id":1,"type":"file_dialog"}'])
+    desk.tell(text);
   await desk.end();
   assert.deepEqual(state.asked.slice(1), [`/api/file-dialog/${open}/answer`]);
   assert.equal(state.acts, true);
+});
+
+test("no more file dialogs are cancelled than a page can show", async () => {
+  const state = guest([200]);
+  const desk = await state.open();
+  for (let number = 0; number < 500; number += 1) {
+    const id = number.toString(16).padStart(32, "0");
+    desk.tell(JSON.stringify({ event: "ask", id, type: "file_dialog" }));
+  }
+  await desk.end();
+  assert.equal(state.asked.slice(1).length, 100);
+});
+
+test("no timer is left once the screen is ready or has ended", async () => {
+  const waits = vi.mocked(pause);
+  waits.mockClear();
+  const state = guest([200]);
+  const desk = await state.open(4321);
+  await desk.end();
+  // The short pauses between two questions end by themselves.
+  const long = waits.mock.calls.filter(([time]) => Number(time) > 1000);
+  assert.deepEqual(
+    long.map(([time, , options]) => [time, options?.signal?.aborted]),
+    [
+      [4321, true],
+      [5000, true],
+    ],
+  );
 });
 
 test("a Selkies that does not start leaves no screen", async () => {

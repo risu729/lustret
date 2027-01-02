@@ -24,11 +24,15 @@ test("a task is created once and keeps its profile", (t) => {
   assert.equal(open().profile(), "shop");
 });
 
-test("without a task there is nothing to read", (t) => {
-  const records = taskRecords(sqlite(t, taskTables).open(), () => 0);
+test("without a task there is nothing to read, and nothing is written", (t) => {
+  const storage = sqlite(t).open();
+  const records = taskRecords(storage, () => 0);
   assert.equal(records.exists(), false);
   assert.throws(() => records.profile(), gone);
   assert.deepEqual([records.slot(), records.due()], [undefined, false]);
+  assert.deepEqual(storage.sql.exec("SELECT name FROM sqlite_master").toArray(), []);
+  records.create(null);
+  assert.equal(records.profile(), null);
 });
 
 test("the files go after their time, but never while a browser may run", (t) => {

@@ -51,6 +51,41 @@ test("a kernel that does not count its kills is no zero", async () => {
   ]);
 });
 
+test("the last words of the guest count, also after its end", async () => {
+  let say: ReadableStreamDefaultController<Uint8Array>;
+  const { lease, lines, pending } = watched(async () => ({
+    exitCode: Promise.resolve(0),
+    stdout: new ReadableStream({
+      start(controller) {
+        say = controller;
+      },
+    }),
+    stdin: new WritableStream(),
+  }));
+  await turn();
+  const tell = (text: string) => say.enqueue(new TextEncoder().encode(text));
+  tell("16 32 7950 0\n");
+  lease.abort();
+  await turn();
+  tell("512 1024 7950 1\n");
+  say.close();
+  await Promise.all(pending);
+  assert.deepEqual(lines, [["memory used", { used: 512, filled: 1024, total: 7950, killed: 1 }]]);
+});
+
+test("a Container that has ended already holds nothing up", async () => {
+  const lines = [];
+  const pending = [];
+  watchMemory({
+    container: { exec: () => assert.fail("The Container has ended") },
+    signal: AbortSignal.abort(),
+    waitUntil: (work) => pending.push(work),
+    log: (...line) => lines.push(line),
+  });
+  await Promise.all(pending);
+  assert.deepEqual(lines, []);
+});
+
 test("nothing else from the guest reaches the log", async () => {
   assert.deepEqual(await logged("https://example.com 1 2 3\n", "x".repeat(5000)), []);
   assert.deepEqual(await logged(), []);

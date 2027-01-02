@@ -437,8 +437,9 @@ test("a result waits for a caller that has given up until the next operation", a
 
 test("a task that was never opened refuses every call", async (t) => {
   const state = setup(t);
+  const storage = sqlite(t).open();
   const empty = session({
-    storage: sqlite(t, taskTables).open(),
+    storage,
     guest: {},
     browsers: {},
     setAlarm: assert.fail,
@@ -452,6 +453,7 @@ test("a task that was never opened refuses every call", async (t) => {
     names.map(() => ({ refused: "no_task" })),
   );
   await empty.alarm();
+  assert.deepEqual(storage.sql.exec("SELECT name FROM sqlite_master").toArray(), []);
 });
 
 test("a script reaches the browser only after its record is safe", async (t) => {
@@ -2158,6 +2160,26 @@ test("a return while the screen starts again stays a return", async (t) => {
   starts.resolve();
   await screen.reach((message) => message.startable);
   assert.equal((await state.call("status")).operation.phase, "completed");
+});
+
+test("a return before the browser is ready keeps the request and the screen", async (t) => {
+  const captures = gate();
+  const state = setup(t, { run: asking, quiet: () => captures.promise });
+  await state.execute(state.first);
+  const screen = visit(state);
+  screen.ask({ start: true });
+  await state.reached("quiet");
+  state.log.length = 0;
+  screen.ask({ return: true });
+  captures.resolve();
+  await screen.reach((message) => message.startable);
+  assert.deepEqual([screen.now().request, screen.now().control], [request, null]);
+  assert.equal((await state.call("status")).operation.personNeeded, true);
+  // Nobody has used the screen, and the scripts of the agent were at rest already.
+  assert.deepEqual(
+    state.names().filter((name) => ["quiet", "end desk"].includes(name)),
+    [],
+  );
 });
 
 test("captures that never end give the browser up", async (t) => {
