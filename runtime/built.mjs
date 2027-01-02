@@ -125,13 +125,13 @@ async function pinned() {
 async function managed(runtime, { crx, receipt }) {
   Object.assign(runtime.config.env, {
     PATEAT: { type: "json", value: receipt },
-    ASSETS: { type: "worker", worker: "recludat-vault" },
-    SERVICE: { ...runtime.config.env.SERVICE, worker: "recludat-vault" },
+    ASSETS: { type: "worker", worker: "recludat" },
+    SERVICE: { ...runtime.config.env.SERVICE, worker: "recludat" },
   });
   const contents = await readFile(new URL("vault.fixture.mjs", import.meta.url), "utf8");
   return {
     config: {
-      name: "recludat-vault",
+      name: "recludat",
       compatibilityDate: "2026-12-17",
       env: { CRX: { type: "text", value: crx.toString("base64") } },
       manifest: { mainModule: "index.js", modules: { "index.js": { type: "esm", contents } } },
@@ -250,7 +250,7 @@ async function connected(t, { pateat = null } = {}) {
     });
   // What the synthetic vault was asked.
   const asked = async () => {
-    const vault = await server.getWorker("recludat-vault");
+    const vault = await server.getWorker("recludat");
     return (await vault.fetch("https://vault.example.test/")).json();
   };
   return { use, guests, send, visit, asked, update: () => serve(later) };
@@ -666,7 +666,7 @@ return JSON.stringify([own, pages]);`,
   assert.deepEqual(body, {
     op: "scan",
     previous: null,
-    account: { connectionId: "primary", ...account, region: "eu" },
+    account: { connectionId: "primary", ...account, server: "cloud-eu" },
   });
   const headers = { "content-type": "application/json", "content-length": "2" };
   assert.deepEqual(written, ["PUT", "http://pateat.invalid/v1/settings?synthetic", headers, "{}"]);
