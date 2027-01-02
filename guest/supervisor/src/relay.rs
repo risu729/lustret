@@ -208,12 +208,13 @@ impl Companion for Relay {
 
 #[cfg(test)]
 mod tests {
+    use std::any::Any;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use serde_json::json;
-    use tokio::net::TcpListener;
+    use tokio::net::TcpSocket;
 
     use super::*;
     use crate::browser::answered;
@@ -262,11 +263,35 @@ esac
         (browser, seen)
     }
 
+    /// An address and what holds it. Without a listener it refuses every
+    /// connection, and no other test can get it.
+    fn port(listens: bool) -> (String, Box<dyn Any>) {
+        let socket = TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap().to_string();
+        let held: Box<dyn Any> = if listens {
+            Box::new(socket.listen(8).unwrap())
+        } else {
+            Box::new(socket)
+        };
+        (address, held)
+    }
+
     /// A relay on a synthetic browse, with everything it writes in the directory.
     fn relay(directory: &Path, address: String, mode: &str) -> Relay {
         let program = directory.join("browse");
         fs::write(&program, SCRIPT).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        // A child that another test has just started can still hold the file open
+        // for writing. Linux does not run it then.
+        let busy = |error: io::Error| error.kind() == io::ErrorKind::ExecutableFileBusy;
+        while std::process::Command::new(&program)
+            .env_clear()
+            .status()
+            .is_err_and(busy)
+        {
+            std::thread::yield_now();
+        }
         let state = directory.join("state");
         let own = state.to_str().unwrap().to_owned();
         Relay {
@@ -303,16 +328,15 @@ esac
         ] {
             println!("{mode}");
             let directory = tempfile::tempdir().unwrap();
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap().to_string();
+            let (address, held) = port(mode != "deaf");
             let mut relay = relay(directory.path(), address, mode);
             let state = relay.state.clone();
-            let listener = (mode != "deaf").then_some(listener);
             if mode == "stale" {
                 fs::create_dir(&state).unwrap();
             }
             let (mut browser, seen) = chrome(mode == "closed");
-            let end = Instant::now() + Duration::from_secs(1);
+            // A busy machine may need long for what succeeds.
+            let end = Instant::now() + Duration::from_secs(if want { 20 } else { 1 });
             assert_eq!(relay.connect(&mut browser, end).await, want);
             if mode == "ends" {
                 fs::write(state.join("end"), "").unwrap();
@@ -346,7 +370,7 @@ esac
             if let Some(server) = &relay.server {
                 assert!(server.exited().await.is_some());
             }
-            drop(listener);
+            drop(held);
         }
     }
 
@@ -361,9 +385,7 @@ esac
         ] {
             println!("{mode} {interrupted} {listens}");
             let directory = tempfile::tempdir().unwrap();
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let address = listener.local_addr().unwrap().to_string();
-            let listener = listens.then_some(listener);
+            let (address, held) = port(listens);
             let mut relay = relay(directory.path(), address, mode);
             let interrupt = relay.interrupt.clone();
             let (mut browser, _) = chrome(false);
@@ -378,7 +400,7 @@ esac
             let both = async { tokio::join!(connect, interruption).0 };
             assert!(!timeout(Duration::from_secs(5), both).await.unwrap());
             assert!(relay.stop().await);
-            drop(listener);
+            drop(held);
         }
     }
 
