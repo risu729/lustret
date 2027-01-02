@@ -115,7 +115,7 @@ Revisit it before adding a strongly privileged extension or letting arbitrary
 programs run in the guest.
 
 The browse extension is part of that fixed set and holds `debugger` and
-`webRequest`. The [local run](lustret.md#building-the-workers) therefore checks
+`webRequest`. The [local run](lustret.md#building-the-worker) therefore checks
 this in the built image with browse 0.5.1 and a small synthetic extension in
 place of Pateat. The extension got its answers. These got none:
 

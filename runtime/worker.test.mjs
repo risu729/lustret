@@ -97,7 +97,7 @@ async function storage(t) {
 const sendAs = (server, headers, ...message) =>
   server.dispatchFetch("http://local/", { method: "POST", headers, body: JSON.stringify(message) });
 const send = (server, ...message) => sendAs(server, {}, ...message);
-// Every reply must fit the contract with the public Worker.
+// Every reply must fit the contract with the public side.
 async function call(server, name, args = {}) {
   const response = await send(server, "OWNER", name, args);
   return parseReply(name, await response.json());
@@ -246,7 +246,7 @@ test("a reset of the shared object strands no profile", { timeout: 60_000 }, asy
   assert.equal(busy, false);
 });
 
-// A page of the owner, or its connection to Selkies, as the public Worker
+// A page of the owner, or its connection to Selkies, as the public side
 // connects it.
 async function visit(server, task, until, path = "/live") {
   const { webSocket } = await server.dispatchFetch(
@@ -414,7 +414,7 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   while (all.tasks.length > 0);
 });
 
-test("only the public Worker's binding is served", { timeout: 60_000 }, async (t) => {
+test("only the earlier public Worker's binding is served", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
   const replies = ["OTHER", "WIDER", "UNKNOWN"].map(async (name) =>
@@ -447,7 +447,7 @@ const refused = {
   ],
   "no JWT": ["ERR_JWS_INVALID", () => "synthetic"],
 };
-test("a token must name the public Worker", { timeout: 60_000 }, async (t) => {
+test("a token must name the earlier public Worker", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.after(() => server.dispose());
   const as = async (token) => {
@@ -482,7 +482,7 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
     ["Task", "synthetic", "open", null],
     ["Transfers", "owner", "find", "a".repeat(64)],
   ];
-  // A token of the public Worker does not open them either.
+  // A token of the earlier public Worker does not open them either.
   const keys = [undefined, "", "d".repeat(64), `${OBJECTS_KEY}0`, OBJECTS_KEY.toUpperCase()];
   keys.push(await issue(audience, ids.MCP_WORKER_ID));
   const answers = called.flatMap((one) => keys.map((key) => ask(key, ...one)));
