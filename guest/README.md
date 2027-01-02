@@ -1,9 +1,9 @@
 # Browser image
 
 The [Dockerfile](Dockerfile) builds the Linux x64 browser component. It includes
-Google Chrome Stable, Xvfb, a D-Bus daemon, CJK fonts, the native browse CLI and
-relay, the matching local Chrome extension, the TigrisFS binary and
-[Selkies](https://github.com/selkies-project/selkies). The
+Google Chrome Stable, Xvfb, a D-Bus daemon, CJK and emoji fonts, the native
+browse CLI and relay, the matching local Chrome extension, the TigrisFS binary
+and [Selkies](https://github.com/selkies-project/selkies). The
 [process supervisor](supervisor/src/main.rs) can start and close one browser
 with its relay. The image has no automatic session entrypoint. The managed CRX
 is supplied at launch.
