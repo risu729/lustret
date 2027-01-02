@@ -4,9 +4,8 @@ On 2027-01-02 UTC, for
 [issue 292](https://github.com/risu729/lustret/issues/292), we measured what a
 page can read in the deployed browser, which setting causes it, and what public
 checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
-browse 0.5.4. Nothing was changed for the measurement. An
-[emoji font](#the-emoji-font) came later. The [files](fixtures/bot-signals/)
-have the probe and the trials of the flags, the input and a form.
+browse 0.5.4. Nothing was changed. The [files](fixtures/bot-signals/) have the
+probe and the trials of the flags, the input and a form.
 
 The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
 the owner's decision of 2026-12-25. Apart from that, one check also flagged how
@@ -38,24 +37,6 @@ microphone and a speaker, Verdana, Georgia and color emoji, and the taskbar
 takes a part of the screen. Its WebGL is drawn in software too.
 `navigator.credentials` is not native there either, because of its password
 managers.
-
-## The emoji font
-
-Since then the image also has Debian's `fonts-noto-color-emoji`. Before, 😀, 🎉,
-flags, ✔ and ❤ were empty boxes. The package is version 2.051, 10.1 MB to
-download and 11 MB unpacked.
-
-A local Chrome for Testing 159.0.8154.112 compared the image's fonts from Debian
-trixie with and without it, through Debian's own fontconfig files:
-
-- `queryLocalFonts()` lists 19 families instead of 18. The new one is
-  `Noto Color Emoji`.
-- The widths of digits, Latin and Japanese text, ©, ® and ™ stay the same in
-  the usual generic families and in Arial, Times New Roman and Courier New.
-  Only text with emoji changes, and text in the CSS family `emoji`.
-- The list fits an ordinary Linux desktop. Debian's packages of KDE Plasma and
-  Budgie, and of GNOME Characters, recommend the same font. A desktop
-  usually has more families, such as DejaVu, so the list is still short.
 
 ## Which setting causes it
 
@@ -175,6 +156,7 @@ setting. So the guest no longer sets it, and the runtime changes the setting
 every script, because the extension keeps the last value and starts with `on`.
 In a local trial with browse 0.5.4, nine scripts in one browser switched it back
 and forth. Each call took 3 or 4 ms, and the setting applied to the next script.
+The script of that trial is not kept here.
 
 ## What public checks say
 
@@ -203,14 +185,15 @@ and forth. Each call took 3 or 4 ms, and the setting applied to the next script.
 
 ## What follows
 
-The owner decided on the [emoji font](#the-emoji-font) and on
+The owner decided to install a
+[color emoji font](https://github.com/risu729/lustret/pull/334) and to offer
 [input like a person's](#input-like-a-persons-on-request). Open are:
 
 - Fonts for Verdana and Georgia. They change a fingerprint, but no check named
   them.
 - WebGL in software, see below.
 
-The flags, `LANG` and the driver give a page nothing that a change would hide.
+The other flags, `LANG` and the driver [can stay](#which-setting-causes-it).
 
 These cannot be solved in a Container:
 

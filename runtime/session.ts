@@ -908,13 +908,9 @@ export function session({
         ...args,
         tab,
         accounts,
-        input: [
-          "execute",
-          script,
-          tab ?? null,
-          ...(accounts ? [accounts] : []),
-          ...(humanInput ? [humanInput] : []),
-        ],
+        // humanInput changes how the script acts and not what it does, so a repeat
+        // with it still has to name an operation whose outcome is unknown.
+        input: ["execute", script, tab ?? null, ...(accounts ? [accounts] : [])],
         limit: stopLimit,
         send: (browser, stopping, target) =>
           browser.run({ script, humanInput, ...target }, stopping),

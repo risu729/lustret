@@ -124,13 +124,27 @@ test("browse moves and types like a person only in a script that asks for it", a
   }
 });
 
-test("no script runs if browse refuses the setting", async () => {
-  const answer = browse(() => ({ content: [text("done")] }));
-  const fixture = setup((name, args) =>
-    name === "settings" ? { content: [], isError: true } : answer(name, args),
-  );
-  await assert.rejects(fixture.run({ script: "1", tab: 7, humanInput: true }), unavailable);
-  assert.ok(!fixture.calls.some(([, args]) => args?.code === "1"));
+test("a refused setting is tried once more, and then no script runs", async () => {
+  for (const [refusals, ran] of [
+    [1, true],
+    [2, false],
+  ] as const) {
+    let asked = 0;
+    const answer = browse(() => ({ content: [text("done")] }));
+    const fixture = setup((name, args) => {
+      if (name !== "settings") return answer(name, args);
+      asked += 1;
+      return { content: [], isError: asked <= refusals };
+    });
+    // oxlint-disable-next-line no-await-in-loop -- One after the other reads better.
+    const outcome = await fixture.run({ script: "1", tab: 7, humanInput: true });
+    assert.deepEqual([asked, outcome.failed, outcome.tabs.length], [2, !ran, 1]);
+    assert.equal(outcome.text, ran ? "done" : "The script did not run. Try it again.");
+    assert.equal(
+      fixture.calls.some(([, args]) => args?.code === "1"),
+      ran,
+    );
+  }
 });
 
 test("an open tab is used again and an error is an ordinary outcome", async () => {

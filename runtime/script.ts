@@ -395,7 +395,11 @@ export async function runScript({
     const before = await readTabs(client);
     const earlier = new Set(before.map(requestOf));
     const captured = new Set(before.filter(({ busy }) => busy).map((one) => one.tab));
-    await pace(client, humanInput);
+    if (!(await pace(client, humanInput))) {
+      const content = [{ type: "text", text: "The script did not run. Try it again." }];
+      const failed = render({ resultType: "complete", content, isError: true });
+      return outcome({ ...failed, tabs: await listTabs(client) });
+    }
     await show(client, target);
     // Nothing was sent to a site yet. Await nothing from here to the listener.
     if (stop.aborted) return outcome({ stopped: true as const, tabs: await listTabs(client) });
@@ -428,11 +432,19 @@ export async function runScript({
 }
 
 // Whether browse moves the pointer and types like a person. Its extension keeps the
-// setting for the next script, and starts with it on, so set it each time.
+// setting for the next script, and starts with it on, so set it each time. Resolves
+// to whether it is set. Only the list of the tabs waits for an extension that has
+// just lost its connection.
 async function pace(client: Client, humanInput: boolean) {
   const set = { humanInput: humanInput ? "on" : "off" };
-  const { isError } = await client.call("settings", { set }).result;
-  check(!isError);
+  const attempt = async () => {
+    const answer = client.call("settings", { set }).result;
+    const given = await Promise.race([answer, later(showLimit)]);
+    return given !== undefined && !given.isError;
+  };
+  if (await attempt()) return true;
+  await readTabs(client);
+  return attempt();
 }
 
 async function openTab(client: Client, given: { url?: string } = {}) {
