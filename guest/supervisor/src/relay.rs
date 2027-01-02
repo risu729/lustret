@@ -32,6 +32,10 @@ pub trait Companion {
 /// How long a program that is ending may still write into what is removed.
 const CLEAN_LIMIT: Duration = Duration::from_secs(3);
 
+/// Every start of a browser waits for the server and the extension. browse listens
+/// after a few milliseconds.
+const START_POLL: Duration = Duration::from_millis(20);
+
 /// Runs browse next to Chrome and pairs its extension for this run only.
 pub struct Relay {
     program: PathBuf,
@@ -91,11 +95,11 @@ impl Relay {
             timeout(POLL, TcpStream::connect(&self.address)).await,
             Ok(Ok(_))
         ) {
-            sleep(POLL).await;
+            sleep(START_POLL).await;
         }
         // Chrome installs the packaged extension shortly after the first start.
         while browser.targets(&origin, end).await?.is_empty() {
-            sleep(POLL).await;
+            sleep(START_POLL).await;
         }
         self.pair(browser, &origin, end).await?;
         browser.close_pages(&origin, end).await?;
