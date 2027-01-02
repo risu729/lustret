@@ -84,6 +84,11 @@ cd mcp && vite build --mode production
 cd ../runtime && vite build --mode production
 """
 
+[tasks."build:runtime"]
+description = "Repeat the last part of `build` for another BROWSER_IMAGE, or without one for a new image."
+dir = "runtime"
+run = "vite build --mode production"
+
 [tasks."check:managed"]
 description = "Download the pinned Pateat release from GitHub and verify its files."
 run = """
