@@ -1,0 +1,15 @@
+{
+  "extends": "@risu729/tsconfigs/bundler",
+  "compilerOptions": {
+    "tsBuildInfoFile": ".build/types/root.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": ["cloudflare.config.ts", "vite.config.ts", "vitest.config.ts"],
+  "references": [
+    { "path": "managed" },
+    { "path": "mcp" },
+    { "path": "mcp/tsconfig.node.json" },
+    { "path": "runtime" },
+    { "path": "tsconfig.test.json" }
+  ]
+}

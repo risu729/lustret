@@ -49,35 +49,19 @@ run = "bun install --frozen-lockfile"
 
 [tasks.ci]
 description = "Run the repository checks used on pull requests."
-depends = [
-  "check",
-  "test",
-  "test-guest",
-  "test-mcp",
-  "test-release",
-  "test-runtime",
-  "check:worker",
-]
+depends = ["check", "test", "test-guest", "test-unit", "check:worker"]
 
-[tasks.test-runtime]
-description = "Test private task transitions against local SQLite."
-run = "node --test runtime/*.test.mjs"
-
-[tasks.test-mcp]
-description = "Test the public tools with the official client and a simulated runtime."
-run = "node --test mcp/*.test.mjs"
-
-[tasks.test-release]
-description = "Test the release script without credentials."
-run = "node --test .github/scripts/*.test.mjs"
+[tasks.test-unit]
+description = "Test the Worker, its tools and pages, the managed release and the scripts without a browser or credentials."
+run = "vitest run --project unit"
 
 [tasks.build]
 description = "Build the Worker for a release, and the browser image unless BROWSER_IMAGE names one."
 run = """
 rm -rf release
-node managed/fetch.mjs release
+node managed/fetch.ts release
 unset GITHUB_TOKEN
-node mcp/desk-files.mjs release
+node mcp/desk-files.ts release
 vite build --mode production
 """
 
@@ -90,7 +74,9 @@ description = "Build the Worker without the browser image and validate its uploa
 # Only keeps the build from making an image.
 env = { BROWSER_IMAGE = "registry.cloudflare.com/none/none@sha256:0000000000000000000000000000000000000000000000000000000000000000" }
 run = """
-tsc -p mcp/page
+tsrs -b
+tsrs -p mcp/page
+tsrs -p mcp/page/tsconfig.test.json
 mise run build
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 """
@@ -107,18 +93,16 @@ depends = ["check:worker"]
 wait_for = ["check:image"]
 run = """
 unset GITHUB_TOKEN
-# A second network for built.mjs.
+# A second network for built.ts.
 NETWORKS="second=20000000-0000-4000-8000-000000000002" vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
-# A failed test can leave a container of its task, which would hold up the end.
-node --test --test-force-exit runtime/built.mjs
+vitest run --project image
 """
 
 [tasks.test-guest]
-description = "Test browser packaging, image inspection and managed releases locally."
+description = "Test the supervisor of the browser image and the inspection of the image."
 run = """
 cargo test --locked --manifest-path guest/supervisor/Cargo.toml
-node --test guest/*.test.mjs managed/*.test.mjs
 python3 -B -m unittest discover -s guest -p "test_*.py"
 """
 

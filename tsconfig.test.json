@@ -1,0 +1,27 @@
+{
+  // The tests of the Worker run in Node. A value that is missing there fails the test,
+  // so these need not prove that each one exists. The names and types of what they
+  // call are checked.
+  "extends": "@risu729/tsconfigs/bundler",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "outDir": ".build/types/test",
+    "rootDir": ".",
+    "types": ["node", "@cloudflare/workers-types"],
+    "strict": false,
+    "exactOptionalPropertyTypes": false,
+    "noUncheckedIndexedAccess": false,
+    "noPropertyAccessFromIndexSignature": false
+  },
+  "include": [
+    "mcp/*.test.ts",
+    "runtime/*.test.ts",
+    "runtime/*.fixture.ts",
+    "runtime/test-*.ts",
+    "runtime/engine.ts",
+    "runtime/built.ts"
+  ],
+  "references": [{ "path": "mcp" }, { "path": "mcp/tsconfig.node.json" }, { "path": "runtime" }]
+}

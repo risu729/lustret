@@ -1,6 +1,6 @@
 # Browser connection while a Durable Object is idle
 
-Run the [browser controller](../../../../runtime/browser-run.mjs) in local
+Run the [browser controller](../../../../runtime/browser-run.ts) in local
 Durable Objects without any client for 205 seconds. The documented eviction
 window is 70 to 140 idle seconds. Objects with an alarm still get one event
 every minute. The guest is synthetic. No Chrome, Container or

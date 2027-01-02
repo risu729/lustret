@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
-import { containerGuest } from "./container.mjs";
+import { containerGuest } from "./container.ts";
 import { container, copies, image } from "./stand-in.mjs";
 
 // Each login starts a family of tokens. A token works once and is replaced. The
@@ -76,15 +76,18 @@ await new Promise((resolve) => {
 const origin = `http://shop.localhost:${site.address().port}`;
 
 let files = [];
-const record = async (reported) => {
-  files = reported;
+const bucket = {
+  wanted: () => [],
+  record: async (reported) => {
+    files = reported;
+  },
 };
 const guest = containerGuest({
   container,
   image,
   connect: async () => {},
   install: async () => {},
-  record,
+  files: bucket,
 });
 let lease;
 async function start(snapshot) {

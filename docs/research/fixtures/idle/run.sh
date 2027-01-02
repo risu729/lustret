@@ -21,9 +21,10 @@ test -x "${node}"
 network=$(readlink /proc/self/ns/net)
 pids=$(readlink /proc/self/ns/pid)
 files=()
-for name in temporary-task operations refusal unnamed test-storage; do
-	files+=(--ro-bind "${sourceRoot}/runtime/${name}.mjs" "/trial/${name}.mjs")
+for name in temporary-task operations refusal unnamed; do
+	files+=(--ro-bind "${sourceRoot}/runtime/${name}.ts" "/trial/${name}.ts")
 done
+files+=(--ro-bind "${sourceRoot}/runtime/test-storage.ts" /trial/test-storage.ts)
 exec timeout -k 8s 240s bwrap \
 	--unshare-net --unshare-user --unshare-pid --unshare-uts --unshare-ipc \
 	--clearenv --new-session --die-with-parent --proc /proc --dev /dev \
@@ -32,7 +33,7 @@ exec timeout -k 8s 240s bwrap \
 	--ro-bind "${chrome}" /opt/google/chrome --ro-bind "${goroot}" /opt/go --ro-bind "${node}" /opt/node \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
 	--perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
-	--tmpfs /trial --ro-bind "${sourceRoot}/docs/research/fixtures/delivery/trial.py" /trial/trial.py \
+	--tmpfs /trial --ro-bind "${sourceRoot}/guest/trial/trial.py" /trial/trial.py \
 	--ro-bind "${sourceRoot}/guest/chrome.lock" /trial/chrome.lock \
 	--ro-bind "${sourceRoot}/guest/supervisor/go.mod" /trial/go/go.mod \
 	--ro-bind "${sourceRoot}/guest/supervisor/main.go" /trial/go/main.go \

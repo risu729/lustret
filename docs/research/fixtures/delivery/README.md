@@ -59,12 +59,13 @@ done
   absent at the five-second observation deadline. The `ms` measurement
   includes browser startup. Keep the final clean restart separate.
 
-[The runner](isolated.sh) binds the inputs and scripts read-only. It clears
-the environment, starts a separate network namespace with only loopback
-and creates private temporary filesystems for the profiles, keys, relay
-state and installation records. [The harness](trial.py) checks isolation
-before starting Chrome and requires normal shutdown. Discard the extracted
-inputs when finished. Keep release binaries and raw test output out of Git.
+[The runner](isolated.sh) binds the inputs and scripts read-only. It clears the
+environment, starts a separate network namespace with only loopback and creates
+private temporary filesystems for the profiles, keys, relay state and
+installation records. [The harness](../../../../guest/trial/trial.py) checks
+isolation before starting Chrome and requires normal shutdown. Discard the
+extracted inputs when finished. Keep release binaries and raw test output out of
+Git.
 
 See the
 [recorded results and limitations](../../delivery-controls.md#installing-and-replacing-extensions).

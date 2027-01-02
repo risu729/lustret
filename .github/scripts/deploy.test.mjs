@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test } from "vitest";
 import { currentImage, deploy, newKey, released, workerId } from "./deploy.mjs";
 
 const env = {
@@ -59,7 +59,7 @@ test("a missing or padded setting stops the release before cf runs", () => {
 function standIn(t, script) {
   const directory = mkdtempSync(join(tmpdir(), "lustret-cf-"));
   const { PATH } = process.env;
-  t.after(() => {
+  t.onTestFinished(() => {
     process.env.PATH = PATH;
     rmSync(directory, { recursive: true });
   });

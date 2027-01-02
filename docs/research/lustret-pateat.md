@@ -40,7 +40,7 @@ sends its requests to the Lustret Worker itself, and the Worker decides whether
 to answer. No grant enters the guest, so the extension has nothing to redeem or
 keep.
 
-The [vault entrypoint](../../runtime/vault.mjs) implements this path. Before
+The [vault entrypoint](../../runtime/vault.ts) implements this path. Before
 each start of Chrome, also after a restore, the task's Durable Object installs
 the pinned release, asks Recludat for the connected account and gives the launch
 a random ID. If Recludat has no account or takes over five seconds, Chrome
@@ -84,7 +84,7 @@ ordinary Chrome. It reads and writes settings and recipes, fills codes sent by
 mail and SMS and may have a new site analysed. The owner knew that whoever takes
 over Lustret then gets passwords and codes. These requests go to the same host,
 and the
-[service entrypoint](../../runtime/service.mjs) passes them on:
+[service entrypoint](../../runtime/service.ts) passes them on:
 
 ```text
 POST http://pateat.invalid/v1/settings     written by the guest
@@ -247,7 +247,7 @@ execute({ tab, accounts: ["81bc..."], script: "await page.reload()" })
 
 [Pateat](https://github.com/risu729/pateat/blob/main/docs/architecture.md#managed-catalog-sessions)
 asks the task's object which items are named and tells it why a tab waits. The
-object [answers both itself](../../runtime/accounts.mjs), so neither reaches
+object [answers both itself](../../runtime/accounts.ts), so neither reaches
 Recludat. The site cannot read them, because nothing of it is written into the
 page.
 
@@ -259,7 +259,7 @@ page.
   item that is now named. An answered question so disappears at once. Notices of
   other tabs stay, because Pateat repeats one only when its page changes.
 - Notices belong to one browser. They name a tab by Chrome's number, which the
-  [test of the built image](../../runtime/built.mjs) compares with the number
+  [test of the built image](../../runtime/built.ts) compares with the number
   from `browse`.
 - The names and usernames of the matching items reach the agent. Passwords,
   codes and items of other sites do not. The item that is the owner's saved
@@ -357,7 +357,7 @@ Automatic adoption requires enforced CI on the exact PR. The owner accepted
 automatic updates and a new signing key for each release on 2026-12-23. The
 [Renovate configuration](../../.github/renovate.json) reads the pin from
 [`managed/pateat.lock`](../../managed/pateat.lock) and merges updates after CI.
-The required CI check [downloads the pinned release](../../managed/fetch.mjs)
+The required CI check [downloads the pinned release](../../managed/fetch.ts)
 and runs the [verifier](../../managed/README.md). Never keep the file without
 that step. The deployed Lustret does not use the release yet.
 
@@ -384,7 +384,7 @@ and checks completion before starting Chrome. Recheck cached bytes on each
 launch. Keep running guests pinned. A Pateat-only update leaves the guest
 image digest alone.
 
-The [private launch helper](../../runtime/managed-package.mjs) and
+The [private launch helper](../../runtime/managed-package.ts) and
 [installer](../../guest/README.md#installing-managed-pateat) now implement the
 local check and bounded transfer. The
 [trials](delivery-controls.md#getting-the-managed-crx-to-the-guest) separate

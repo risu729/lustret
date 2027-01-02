@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { test } from "vitest";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = (name) => join(root, ".github/scripts", name);
@@ -37,7 +37,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "u
 
 test("the checks leave out the image only if nothing of its test has changed", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "lustret-scope-"));
-  t.after(() => rmSync(directory, { recursive: true }));
+  t.onTestFinished(() => rmSync(directory, { recursive: true }));
   const origin = join(directory, "origin");
   const commit = (path) => {
     mkdirSync(dirname(join(origin, path)), { recursive: true });
@@ -66,6 +66,7 @@ test("the checks leave out the image only if nothing of its test has changed", (
   assert.equal(required("HEAD^"), true);
   commit("docs/one.md");
   commit("guest/test_layers.py");
+  commit("managed/fetch.test.ts");
   const last = commit("managed/README.md");
   assert.equal(required("HEAD^"), false);
   // A push of several commits starts before those of the checkout.
@@ -74,19 +75,20 @@ test("the checks leave out the image only if nothing of its test has changed", (
   for (const unknown of ["", "0".repeat(40), "main^{broken"]) assert.equal(required(unknown), true);
   const used = [
     "guest/installed.py",
-    "managed/fetch.mjs",
-    "runtime/worker.mjs",
+    "managed/fetch.ts",
+    "runtime/worker.ts",
     "mcp/page/app.tsx",
     "package.json",
     "bun.lock",
     "bunfig.toml",
     "mise.toml",
     "mise.lock",
+    "vitest.config.ts",
     ".github/workflows/ci.yml",
     ".github/scripts/check-image.sh",
     ".github/scripts/image-scope.sh",
   ];
-  for (const path of [...used, "docs/research/fixtures/delivery/trial.py"]) {
+  for (const path of [...used, "guest/trial/trial.py"]) {
     const before = git(origin, "rev-parse", "HEAD");
     commit(path);
     assert.equal(required(before), true, path);

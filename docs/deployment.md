@@ -12,7 +12,7 @@ a 404. On the first one every path asks for the login, also one that does not
 exist.
 
 Another Worker of the account could bind to its Durable Objects, so they answer
-only calls with a [key](../runtime/caller.mjs) that only this Worker has. Each
+only calls with a [key](../runtime/caller.ts) that only this Worker has. Each
 release makes a new one, and no other place keeps it.
 The entry points for a Container ask for a random key, which only the
 Container's own task knows.
