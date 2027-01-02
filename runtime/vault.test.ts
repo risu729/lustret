@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
+import type { Log } from "../mcp/log.ts";
 import { answerVault, vaultLaunches } from "./vault.ts";
 
 const account = { userId: "user", keyGeneration: "generation", server: "cloud-eu" };
@@ -57,7 +58,7 @@ test("Pateat learns the server of the account as Recludat names it", async () =>
   const response = await answerVault(
     new Request("http://pateat.invalid/vault", {
       method: "POST",
-      headers: { origin: "chrome-extension://synthetic", "content-length": body.length },
+      headers: { origin: "chrome-extension://synthetic", "content-length": String(body.length) },
       body,
     }),
     { extension: "synthetic", ask: (message) => launches.ask(id, message) },
@@ -66,7 +67,7 @@ test("Pateat learns the server of the account as Recludat names it", async () =>
 });
 
 test("an answer that arrives after the browser's end is dropped", async () => {
-  const held = Promise.withResolvers();
+  const held = Promise.withResolvers<object>();
   const launches = vaultLaunches(
     vault({ request: () => held.promise, end: () => Promise.reject(new Error("synthetic")) }),
     silent,
@@ -81,7 +82,7 @@ test("questions about the account never reach the vault", async () => {
   // Also without a usable vault.
   for (const session of [async () => account, async () => null]) {
     const owner = vault({ session });
-    const launches = vaultLaunches(owner, ({ op }) => ({ op }));
+    const launches = vaultLaunches(owner, ({ op }) => ({ op }) as object);
     // oxlint-disable-next-line no-await-in-loop -- One launch after the other is simpler to read.
     const first = await launches.open();
     const questions = [{ op: "accounts" }, { op: "notice" }];
@@ -96,7 +97,7 @@ test("questions about the account never reach the vault", async () => {
 });
 
 test("a scan that opens after the browser's end is closed as well", async () => {
-  const held = Promise.withResolvers();
+  const held = Promise.withResolvers<object>();
   const owner = vault({ request: () => held.promise });
   const launches = vaultLaunches(owner, silent);
   const launch = await launches.open();
@@ -119,7 +120,7 @@ test("a launch without a usable vault starts and gets no answer", async () => {
   ];
   const reasons = [];
   const answers = unusable.map(async (owner, index) => {
-    const log = (message, { reason }) => {
+    const log: Log = (message, { reason } = {}) => {
       reasons[index] = `${message}: ${reason}`;
     };
     const launches = vaultLaunches(owner, silent, { wait: 10, log });
@@ -140,7 +141,10 @@ test("a launch without a usable vault starts and gets no answer", async () => {
 const failing = () => Promise.reject(new Error("synthetic secret"));
 const extension = "abcdefghijklmnop".repeat(2);
 const origin = `chrome-extension://${extension}`;
-function request(url, { method = "POST", body = '{"op":"session"}', ...headers } = {}) {
+function request(
+  url,
+  { method = "POST", body = '{"op":"session"}', ...headers }: Record<string, string> = {},
+) {
   const length = method !== "GET" ? { "content-length": String(body.length) } : {};
   return new Request(url, {
     method,
@@ -156,7 +160,8 @@ test("only the installed extension's own request is passed on", async () => {
     asked.push(body);
     return body.op === "session" ? { answer: "synthetic" } : null;
   };
-  const answer = (...args) => answerVault(request(...args), { extension, ask });
+  const answer = (...args: Parameters<typeof request>) =>
+    answerVault(request(...args), { extension, ask });
   const good = await answer(url);
   assert.equal(good.headers.get("cache-control"), "no-store");
   assert.deepEqual(await good.json(), { answer: "synthetic" });

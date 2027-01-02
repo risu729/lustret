@@ -5,15 +5,21 @@ import { carry, connectSite } from "./network.ts";
 
 const window = 256 << 10;
 
+type Link = Parameters<typeof carry>[1];
 function fail() {
   throw new Error("synthetic");
 }
 const shop = "shop.example.com:443";
-function ask(to, connect, { headers = { upgrade: "websocket" }, ...more } = {}) {
+interface Ask {
+  headers?: HeadersInit;
+  log?: (...line: unknown[]) => void;
+  route?: undefined;
+}
+function ask(to, connect, { headers = { upgrade: "websocket" }, ...more }: Ask = {}) {
   const url = new URL("http://network.lustret.internal/");
   if (to !== null) url.searchParams.set("to", to);
   const request = new Request(url, { headers });
-  return connectSite(request, { route: { connect }, waitUntil: assert.fail, ...more });
+  return connectSite(request, { route: { connect }, waitUntil: () => assert.fail(), ...more });
 }
 const refused = () => ({ opened: Promise.reject(new Error("synthetic")), close: async () => {} });
 
@@ -59,7 +65,11 @@ test("a silent site is given up", async () => {
 });
 
 // Both ends in memory. The site takes a write only when a test lets it.
-function setup({ take = async () => {}, limit } = {}) {
+interface Setup {
+  take?: () => Promise<unknown>;
+  limit?: number;
+}
+function setup({ take = async () => {}, limit }: Setup = {}) {
   const sent = [];
   const written = [];
   const codes = [];
@@ -90,7 +100,7 @@ function setup({ take = async () => {}, limit } = {}) {
     },
   };
   const message = (data) => socket.dispatchEvent(Object.assign(new Event("message"), { data }));
-  const done = carry(socket, connection, limit);
+  const done = carry(socket as unknown as WebSocket, connection as unknown as Link, limit);
   return { sent, written, codes, site, socket, message, done, closed: () => closed };
 }
 const settle = () => delay(20);
@@ -125,7 +135,7 @@ test("a slow guest stops the site at the window", async () => {
 });
 
 test("a guest that ignores the window loses the connection", async () => {
-  const stuck = Promise.withResolvers();
+  const stuck = Promise.withResolvers<void>();
   const link = setup({ take: () => stuck.promise });
   link.message(data(window));
   await settle();
@@ -138,7 +148,7 @@ test("a guest that ignores the window loses the connection", async () => {
 });
 
 test("the guest's last bytes reach the site before the end", async () => {
-  const slow = Promise.withResolvers();
+  const slow = Promise.withResolvers<void>();
   const link = setup({ take: () => slow.promise });
   link.message(data(3));
   link.message(data(4));
@@ -172,7 +182,7 @@ test("a guest cannot widen the window", async () => {
 });
 
 test("many small messages do not pile up", async () => {
-  const stuck = Promise.withResolvers();
+  const stuck = Promise.withResolvers<void>();
   const link = setup({ take: () => stuck.promise });
   for (let i = 0; i < 1024; i++) link.message(data(1));
   await settle();
@@ -201,7 +211,7 @@ test("a site that stops reading is dropped after the guest has left", async () =
 });
 
 test("one isolate holds a limited number of connections", async () => {
-  const opening = Promise.withResolvers();
+  const opening = Promise.withResolvers<void>();
   const connect = () => ({ opened: opening.promise, close: async () => {} });
   const held = Array.from({ length: 200 }, () => ask(shop, connect));
   assert.equal((await ask(shop, assert.fail)).status, 503);

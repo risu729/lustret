@@ -16,11 +16,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { test } from "vitest";
+import { test, type TestContext } from "vitest";
 import { moveProfile, profileLoan } from "./move.ts";
+import { streamOf } from "./test-streams.ts";
 
 // A Container whose guest commands run here, with its own home directory.
-async function guest(t, { change = (_step, process) => process } = {}) {
+interface Changes {
+  change?: (step: string, process: any, argv?: any) => any;
+}
+async function guest(t: TestContext, { change = (_step, process) => process }: Changes = {}) {
   const home = await mkdtemp(join(tmpdir(), "lustret-move-"));
   t.onTestFinished(() => rm(home, { recursive: true, force: true }));
   const started = [];
@@ -59,7 +63,7 @@ async function guest(t, { change = (_step, process) => process } = {}) {
   return { container, home, profile: join(home, "profile"), started, steps };
 }
 
-async function filled(t, options) {
+async function filled(t: TestContext, options?: Changes) {
   const old = await guest(t, options);
   await mkdir(join(old.profile, "Default", "Local Storage"), { recursive: true });
   await chmod(old.profile, 0o700);
@@ -84,15 +88,15 @@ async function cached({ profile }) {
 async function read({ profile }) {
   const names = await readdir(profile, { recursive: true });
   const found = names.toSorted().map(async (name) => {
-    const { mode } = await stat(join(profile, name)).catch(() => ({}));
+    const { mode } = await stat(join(profile, name)).catch(() => ({ mode: undefined }));
     const contents = await readFile(join(profile, name), "utf8").catch(({ code: why }) => why);
     return [name, mode, contents];
   });
   return Promise.all(found);
 }
 
-function lending({ container }, faults = {}) {
-  const loan = profileLoan(container, { instance: "small" });
+function lending({ container }, faults: object = {}) {
+  const loan = profileLoan(container, { instance: "basic" });
   const calls = [];
   return {
     calls,
@@ -111,7 +115,7 @@ function lending({ container }, faults = {}) {
   };
 }
 
-async function move(target, source, options = {}) {
+async function move(target, source, options: Record<string, any> = {}) {
   const { signal = new AbortController().signal, ...more } = options;
   const pending = [];
   const waitUntil = (work) => pending.push(work);
@@ -132,7 +136,7 @@ test("a profile moves with its files, modes and links", async (t) => {
   const target = await guest(t);
   const source = lending(old);
   assert.equal(await move(target, source), true);
-  assert.deepEqual(old.started, [{ containerSnapshot: { id: "old" }, instance: "small" }]);
+  assert.deepEqual(old.started, [{ containerSnapshot: { id: "old" }, instance: "basic" }]);
   assert.deepEqual(await readdir(target.home), ["profile"]);
   const moved = await read(target);
   assert.equal(moved.length, 5);
@@ -168,7 +172,7 @@ test("the caches of Chrome stay behind", async (t) => {
     "unpacked",
     "checked",
   ]);
-  assert(Object.values(times).every((ms) => Number.isSafeInteger(ms) && ms >= 0));
+  assert(Object.values<number>(times).every((ms) => Number.isSafeInteger(ms) && ms >= 0));
 });
 
 test("a large archive comes in parts at once", async (t) => {
@@ -224,7 +228,7 @@ test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
 // tar gets no further until something kills it.
 const hang = (step, process) => {
   if (step !== "tar -C") return process;
-  const ended = Promise.withResolvers();
+  const ended = Promise.withResolvers<void>();
   // The real process must have ended too, or it still writes what the move deletes.
   const kill = (code) => {
     process.kill(code);
@@ -250,7 +254,7 @@ test("one broken part ends the others at once", { timeout: 10_000 }, async (t) =
   first.loanPart = async () => {
     asked += 1;
     if (asked !== 2) return new ReadableStream({});
-    return ReadableStream.from([Promise.reject(new Error("synthetic"))]);
+    return streamOf([Promise.reject(new Error("synthetic"))]);
   };
   const sources = [first, lending(old)];
   const told = [];
@@ -336,7 +340,7 @@ const broken = (step, process) => {
   });
   return { ...process, stdout: process.stdout.pipeThrough(cut) };
 };
-const failures = {
+const failures: Record<string, [Changes, object?, number?]> = {
   "a copy that does not start": [{}, { lend: () => Promise.reject(new Error("synthetic")) }],
   "an old Container that never answers": [{}, { lend: () => new Promise(() => {}) }, 50],
   "a check that never answers": [{}, { checkLoan: () => new Promise(() => {}) }, 500],

@@ -76,9 +76,9 @@ refusals show a need.
 One authority already decides which copy is the saved one. The existing tests
 cover these races:
 
-- [Owner's browsers](../../runtime/browsers.test.mjs): one run holds a profile,
+- [Owner's browsers](../../runtime/browsers.test.ts): one run holds a profile,
   and a late or repeated release cannot affect a later run.
-- [Task session](../../runtime/session.test.mjs): a start from a saved copy that
+- [Task session](../../runtime/session.test.ts): a start from a saved copy that
   fails before the first script keeps the copy. Also a call during
   a save, a failed or endless save, a late start, a lost reply about a profile,
   a crash, and a close during a script or a start. A copy that

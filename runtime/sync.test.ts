@@ -6,7 +6,12 @@ import { syncFiles } from "./sync.ts";
 const textOf = (lines) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
 
 // The program in the guest. Each order waits for an answer of the test.
-function setup({ wanted = [], record = async () => {}, starting = null } = {}) {
+interface Setup {
+  wanted?: string[];
+  record?: (...args: unknown[]) => Promise<unknown>;
+  starting?: Promise<unknown>;
+}
+function setup({ wanted = [], record = async () => {}, starting = null }: Setup = {}) {
   const orders = [];
   const lines = [];
   const recorded = [];
@@ -15,11 +20,11 @@ function setup({ wanted = [], record = async () => {}, starting = null } = {}) {
     async exec(argv) {
       assert.equal(argv.at(-1), "files");
       await starting;
-      const given = Promise.withResolvers();
-      const answer = Promise.withResolvers();
-      const exit = Promise.withResolvers();
+      const given = Promise.withResolvers<object>();
+      const answer = Promise.withResolvers<string>();
+      const exit = Promise.withResolvers<number>();
       exit.promise.catch(() => {});
-      const line = Promise.withResolvers();
+      const line = Promise.withResolvers<string>();
       const order = {
         ended: false,
         // What the program tells while it still works on something else.
@@ -54,7 +59,7 @@ function setup({ wanted = [], record = async () => {}, starting = null } = {}) {
           output.close();
         },
       });
-      return { exitCode: exit.promise, stdin, stdout };
+      return { kill() {}, exitCode: exit.promise, stdin, stdout };
     },
   };
   const files = syncFiles({
@@ -65,7 +70,8 @@ function setup({ wanted = [], record = async () => {}, starting = null } = {}) {
       recorded.push(args);
       await record(...args);
     },
-    log: (message, { error, ...more }) => lines.push([message, error?.message ?? error, more]),
+    log: (message, { error, ...more }: Record<string, any> = {}) =>
+      lines.push([message, error?.message ?? error, more]),
   });
   return { files, lease, lines, orders, recorded, wanted };
 }
@@ -297,7 +303,7 @@ test("a record that fails or hangs costs no file and holds nothing up", async ()
 
 test("a program that starts too late ends at once", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const starting = Promise.withResolvers();
+  const starting = Promise.withResolvers<void>();
   const { files, orders } = setup({ starting: starting.promise });
   const closing = files.close();
   await settle();

@@ -141,7 +141,7 @@ MiB instead of 390. These are single local runs.
 ## How a takeover works
 
 The [runtime](../../runtime/takeover.ts) owns the change of control. The
-[tests of the session](../../runtime/session.test.mjs) cover these steps.
+[tests of the session](../../runtime/session.test.ts) cover these steps.
 
 The owner can open the page of a task at any time and
 [watch](#watching-the-browser). The owner acts only after pressing "Take over".
@@ -381,7 +381,7 @@ the emulated screen of a phone the picture is small, and Selkies shows a button
 for the keyboard in the bottom right corner. Choosing a file for a page and
 downloading one worked in Chromium. Date pickers, a real phone and Safari were
 not tried.
-[The image's test](../../runtime/built.mjs) goes through the Worker to Selkies
+[The image's test](../../runtime/built.ts) goes through the Worker to Selkies
 in the image, compares its files with the record, types into a page, chooses a
 file for one and reads it after the takeover.
 
