@@ -1146,7 +1146,13 @@ test("close ends the task during a script and can be repeated", async (t) => {
   const state = setup(t, { run: never });
   const running = state.execute(state.first);
   await state.reached("run");
-  assert.deepEqual(await state.call("close_session"), { closed: true });
+  // The script gets some time to stop.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const closing = state.call("close_session");
+  await turn();
+  assert.equal(state.lease.aborted, false);
+  t.mock.timers.tick(minute / 2);
+  assert.deepEqual(await closing, { closed: true });
   assert.deepEqual(await running, { refused: "no_task" });
   assert.deepEqual(await state.call("close_session"), { closed: true });
   assert.deepEqual(await state.execute(state.first), { refused: "no_task" });

@@ -145,9 +145,10 @@ the guest holds no storage key.
 - The next browser of the same task gets its files back from the bucket while
   Chrome starts. Its first script waits up to a minute for them. A file that
   failed or came too late stays on the list of the task, and is tried again
-  before the next script if it failed. Chrome can have used its name by then.
-  The older file then becomes `name (1).pdf`. Until it is here, the newer one is
-  not stored, because it would replace the older one in the bucket.
+  before the next script if it failed. Chrome starts only after an empty file
+  without any permission has taken each name, so a new download gets another one
+  and never replaces an older file. A script that opens the name too early gets
+  an error.
 - Once Chrome has ended, the program deletes everything in both folders. There
   is no save without that, so that no copy of the disk has files of a task.
 - A task may write 20 GiB in total. A rename counts again, and so does a part

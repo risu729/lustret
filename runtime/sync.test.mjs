@@ -176,10 +176,8 @@ test("only files that were here can be gone", async () => {
     await storing;
     return recorded.at(-1)[1];
   }
-  // They have not arrived, so their absence means nothing, and a new file must not
-  // take their names.
-  assert.deepEqual(await store(...stored("new")), []);
-  assert.deepEqual(orders.at(-1).store, { hold: ["earlier", "late", "lost"] });
+  // They have not arrived, so their absence means nothing.
+  assert.deepEqual(await store(...stored("new"), ...is("waiting", "out/late")), []);
   // They arrive while the guest already looks.
   const storing = files.store();
   await settle();
@@ -191,7 +189,6 @@ test("only files that were here can be gone", async () => {
   assert.deepEqual(recorded.at(-1)[1], []);
   // The bucket still has the last version of a file that failed.
   assert.deepEqual(await store(...stored("earlier"), ...is("failed", "out/new")), ["lost"]);
-  assert.deepEqual(orders.at(-1).store, { hold: ["late"] });
   assert.deepEqual(await store(...stored("earlier")), ["new"]);
   assert.deepEqual(await store(...is("missing", "out/earlier")), ["earlier"]);
   const { length } = recorded;
@@ -251,6 +248,69 @@ test("after a late end nothing runs in the guest", async (t) => {
   wanted.push("in/1/a");
   await Promise.all([files.store(), files.ready(never)]);
   assert.equal(orders.length, 2);
+});
+
+test("Chrome waits until the names of earlier files are taken", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await setup({ wanted: ["in/1/a"] }).files.named();
+  const { files, lines, orders } = setup({ wanted: ["in/1/a", "out/b", "out/c"] });
+  const named = files.named();
+  assert.equal(await settled(named), false);
+  orders[0].tell(...is("waiting", "out/b", "out/c"));
+  await named;
+  assert.equal(await settled(files.ready(never)), false);
+  assert.deepEqual(lines, []);
+  const other = setup({ wanted: ["out/b"] });
+  const late = other.files.named();
+  await settle();
+  t.mock.timers.tick(10_000);
+  await late;
+  assert.deepEqual(other.lines, [["files not fetched", "Late names", {}]]);
+});
+
+test("a record that fails or hangs costs no file and holds nothing up", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const answers = [
+    () => Promise.reject(new Error("synthetic")),
+    async () => {},
+    () => new Promise(() => {}),
+  ];
+  const { files, lines, orders, recorded, wanted } = setup({
+    wanted: ["out/a"],
+    record: () => answers.shift()(),
+  });
+  await settle();
+  orders[0].answer(is("here", "out/a"));
+  await settle();
+  for (let times = 0; times < 2; times += 1) {
+    const storing = files.store();
+    // oxlint-disable-next-line no-await-in-loop -- One after the other.
+    await settle();
+    orders.at(-1).answer([]);
+    // oxlint-disable-next-line no-await-in-loop -- One after the other.
+    await storing;
+  }
+  assert.deepEqual(recorded, [
+    [[], ["a"]],
+    [[], ["a"]],
+  ]);
+  assert.deepEqual(lines, [["files not stored", "synthetic", {}]]);
+  wanted.pop();
+  const storing = files.store();
+  await settle();
+  orders.at(-1).answer(stored("b"));
+  await settle();
+  t.mock.timers.tick(20_000);
+  await settle();
+  t.mock.timers.tick(10_000);
+  await storing;
+  const closing = files.close();
+  for (const time of [2 * 60_000, 10_000, 10_000]) {
+    // oxlint-disable-next-line no-await-in-loop -- One limit after the other.
+    await settle();
+    t.mock.timers.tick(time);
+  }
+  await closing;
 });
 
 test("a program that starts too late ends at once", async (t) => {

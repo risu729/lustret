@@ -21,6 +21,8 @@ const startLimit = 2 * minute;
 const restoreLimit = 7 * minute;
 const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
+// What browser.keep needs at most.
+const keepLimit = 2.5 * minute;
 // How long a script may take to stop when asked.
 const stopLimit = minute / 2;
 // Ending the owner's screen and the captures of scripts takes seconds.
@@ -722,8 +724,13 @@ export function session({
   // still be on its way to the bucket.
   async function keepFiles(owned) {
     owned.leaving = true;
-    if (owned.operation) requestStop(owned.operation);
-    await owned.browser.keep().catch(ignore);
+    const { operation } = owned;
+    if (operation) {
+      requestStop(operation);
+      // It can still complete a file.
+      await limited(() => operation.work, operation.stopLimit).catch(ignore);
+    }
+    await limited(() => owned.browser.keep(), keepLimit).catch(ignore);
     owned.lease.abort();
   }
 

@@ -183,7 +183,7 @@ impl Trial {
 
     /// The names of what the runtime has now, and how many files failed.
     async fn store(&self) -> (Vec<String>, usize) {
-        let order = serde_json::json!({ "store": { "hold": [] } });
+        let order = serde_json::json!({ "store": {} });
         let lines = self.order(&order).await;
         let with = |state| lines.iter().filter(move |line| line["state"] == state);
         let names = with("stored").map(|line| line["path"].as_str().unwrap()[4..].to_owned());
@@ -232,7 +232,7 @@ async fn stores_only_complete_files() {
         .arg(out.join("pipe"))
         .status();
     assert!(pipe.unwrap().success());
-    let order = serde_json::json!({ "store": { "hold": [] } });
+    let order = serde_json::json!({ "store": {} });
     let want = [("out/empty.txt", ""), ("out/結果 (1).pdf", "synthetic")].map(|(path, data)| {
         let etag = digest(data.as_bytes());
         serde_json::json!({ "path": path, "state": "stored", "bytes": data.len(), "etag": etag })
@@ -357,61 +357,83 @@ async fn gets_what_the_runtime_has() {
             storage.objects.insert(path.into(), data.clone());
         }
     }
-    // Chrome was faster with this name.
-    trial.write("out/b.tar", "newer");
     let paths = ["in/one/請求.txt", "in/two/later.txt", "out/a", "out/b.tar"];
     let order = serde_json::json!({ "fetch": paths });
-    let states = ["here", "missing", "here", "here"];
-    let want: Vec<_> = paths
-        .iter()
-        .zip(states)
-        .map(|(path, state)| serde_json::json!({ "path": path, "state": state }))
-        .collect();
-    // Until the older one is here, the newer one must not replace it.
-    let hold = serde_json::json!({ "store": { "hold": ["b.tar"] } });
-    let waiting = serde_json::json!({ "path": "out/b.tar", "state": "failed" });
-    assert_eq!(trial.order(&hold).await, [waiting]);
-    assert_eq!(trial.log(), Vec::<String>::new());
+    let line = |path, state| serde_json::json!({ "path": path, "state": state });
+    let want = [
+        line(paths[0], "here"),
+        line(paths[1], "missing"),
+        line(paths[2], "waiting"),
+        line(paths[2], "here"),
+        line(paths[3], "waiting"),
+        line(paths[3], "here"),
+    ];
     assert_eq!(trial.order(&order).await, want);
-    assert!(trial.read("in/one/請求.txt").unwrap() == data);
-    assert!(trial.read("out/a").unwrap() == data);
-    assert_eq!(trial.read("out/b.tar").unwrap(), b"newer");
-    assert!(trial.read("out/b (1).tar").unwrap() == data);
-    assert_eq!(trial.read("in/two/later.txt"), None);
-    let mode = fs::metadata(trial.root.path().join("in/one/請求.txt"))
-        .unwrap()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    for path in [paths[0], paths[2], paths[3]] {
+        assert!(trial.read(path).unwrap() == data);
+        let mode = fs::metadata(trial.root.path().join(path)).unwrap().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    assert_eq!(trial.read(paths[1]), None);
+    // The runtime has them already, also after an order that was cut.
     trial.log();
-    // The same order again, as after one that was cut.
-    let again = serde_json::json!({ "fetch": ["out/a"] });
-    assert_eq!(trial.order(&again).await[0]["state"], "here");
-    assert_eq!(trial.read("out/a (1)"), None);
-    // The runtime has the first one already.
-    let names = ["a", "b (1).tar", "b.tar"].map(String::from).to_vec();
+    let again = trial
+        .order(&serde_json::json!({ "fetch": ["out/a"] }))
+        .await;
+    assert_eq!(again.last().unwrap(), &line("out/a", "here"));
+    let names = ["a", "b.tar"].map(String::from).to_vec();
     assert_eq!(trial.store().await, (names, 0));
-    let mut log = trial.log();
-    log.sort();
-    assert_eq!(log, ["PUT out/b%20%281%29.tar", "PUT out/b.tar"]);
+    assert_eq!(trial.log(), Vec::<String>::new());
 }
 
-#[test]
-fn a_taken_name_gets_a_number() {
-    let folder = tempfile::tempdir().unwrap();
-    for (name, want) in [
-        ("a", "a"),
-        ("a", "a (1)"),
-        ("a", "a (2)"),
-        (".a", ".a"),
-        (".a", ".a (1)"),
-        ("a.b.c", "a.b.c"),
-        ("a.b.c", "a.b (1).c"),
-    ] {
-        let partial = tempfile::NamedTempFile::new_in(folder.path()).unwrap();
-        let (_, given) = placed(partial, folder.path(), name).unwrap();
-        assert_eq!(given, want);
-        assert!(folder.path().join(want).exists());
+#[tokio::test]
+async fn a_file_on_its_way_keeps_its_name() {
+    let trial = Trial::new().await;
+    let insert = |path: &str| {
+        let mut storage = trial.storage.lock().unwrap();
+        storage.objects.insert(path.into(), b"older".into());
+    };
+    for path in ["out/a", "out/b", "out/c"] {
+        insert(path);
     }
+    for path in ["out/a", "out/b", "out/c"] {
+        for _ in 0..2 {
+            trial.fail(&format!("GET {path}"), 500);
+        }
+    }
+    let paths = ["out/a", "out/b", "out/c", "out/lost"];
+    let order = serde_json::json!({ "fetch": paths });
+    let lines = trial.order(&order).await;
+    let states: Vec<_> = lines.iter().map(|line| &line["state"]).collect();
+    let failed = ["waiting", "failed"];
+    let want = [failed, failed, failed, ["waiting", "missing"]].concat();
+    assert_eq!(states, want);
+    // Chrome sees that the name is taken, and no script can take it for the file.
+    let path = |name: &str| trial.root.path().join("out").join(name);
+    let taken = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path("a"));
+    assert_eq!(taken.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::metadata(path("a")).unwrap().mode() & 0o777, 0);
+    assert!(!path("lost").exists());
+    // Nothing replaces the older file by accident. What a script does is on purpose.
+    trial.write("other", "newer");
+    fs::rename(trial.root.path().join("other"), path("b")).unwrap();
+    fs::remove_file(path("c")).unwrap();
+    trial.log();
+    let lines = trial.order(&serde_json::json!({ "store": {} })).await;
+    assert_eq!(
+        lines[0],
+        serde_json::json!({ "path": "out/a", "state": "waiting" })
+    );
+    assert_eq!(lines[1]["state"], "stored");
+    assert_eq!((lines.len(), trial.log()), (2, vec!["PUT out/b".into()]));
+    trial
+        .order(&serde_json::json!({ "fetch": ["out/a", "out/b"] }))
+        .await;
+    assert_eq!(trial.read("out/a").unwrap(), b"older");
+    assert_eq!(trial.read("out/b").unwrap(), b"newer");
 }
 
 #[tokio::test]
@@ -431,7 +453,7 @@ async fn a_request_that_stands_still_ends() {
     });
     let before = Instant::now();
     assert!(files.store("a").await.is_err());
-    assert!(files.fetch("out/b").await.is_err());
+    assert!(files.fetch("in/b/b").await.is_err());
     assert!(before.elapsed() >= 4 * patience);
     // One that goes on may take longer in total.
     let moved = Moved::new();
@@ -496,11 +518,11 @@ async fn ends_with_its_input() {
         requests: Semaphore::new(0),
         ..files
     };
-    let input = &b"{\"store\":{\"hold\":[]}}\n"[..];
+    let input = &b"{\"store\":{}}\n"[..];
     let mut output = Vec::new();
     assert!(serve(files, input, &mut output).await.is_err());
     assert_eq!(output, b"");
-    for order in ["", "{}", "{\"other\":{}}", "{\"store\":{}}", "[]"] {
+    for order in ["", "{}", "{\"other\":{}}", "{\"store\":{}", "[]"] {
         let input = tokio::io::join(order.as_bytes(), tokio::io::sink());
         assert!(
             serve(trial.files(), input, &mut output).await.is_err(),

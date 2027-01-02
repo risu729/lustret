@@ -78,13 +78,20 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
     return { ...one, work };
   }
 
+  const { promise: names, resolve: taken } = Promise.withResolvers();
   async function fetchNew() {
     const paths = wanted().filter((path) => !here.has(path) && !asked.has(path));
+    // The guest takes these before it gets the first file.
+    const untaken = new Set(paths.filter((path) => path.startsWith(folder)));
+    if (!untaken.size) taken();
     if (!paths.length || closed) return;
     for (const path of paths) asked.add(path);
     let failed = 0;
     try {
       await run({ fetch: paths }, ({ path, state }) => {
+        untaken.delete(path);
+        if (!untaken.size) taken();
+        if (state === "waiting") return;
         // The client can send a missing upload while this still gets a large file.
         asked.delete(path);
         if (state === "failed") failed += 1;
@@ -95,6 +102,8 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
     } catch (error) {
       note("files not fetched", { error });
       for (const path of paths) asked.delete(path);
+    } finally {
+      taken();
     }
   }
   // An earlier browser of the task can have left files. They should be here before a
@@ -107,24 +116,27 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
   function recordFresh(gone = []) {
     const files = [...fresh.values()].toSorted((a, b) => (a.name < b.name ? -1 : 1));
     fresh.clear();
-    if (files.length || gone.length)
-      recording = recording
-        .then(() => record(files, gone))
-        .catch((error) => note("files not stored", { error }));
+    async function send() {
+      try {
+        const missing = gone.map((path) => path.slice(folder.length));
+        await record(files, missing);
+        for (const path of gone) here.delete(path);
+      } catch (error) {
+        // The next store finds all of it again.
+        note("files not stored", { error });
+      }
+    }
+    if (files.length || gone.length) recording = recording.then(send);
     return recording;
   }
 
   async function store() {
     if (closed) return;
     const before = [...here].filter((path) => path.startsWith(folder));
-    // Chrome can use the name of one that has not arrived yet.
-    const hold = wanted()
-      .filter((path) => path.startsWith(folder) && !here.has(path))
-      .map((path) => path.slice(folder.length));
     const found = new Set();
     let failed = 0;
     try {
-      await run({ store: { hold } }, ({ path, state, bytes, etag }) => {
+      await run({ store: {} }, ({ path, state, bytes, etag }) => {
         // An earlier version of a file that failed is still in the bucket.
         if (state !== "missing") found.add(path);
         if (state === "failed") failed += 1;
@@ -135,8 +147,7 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
       }).work;
       if (failed) note("files not stored", { files: failed, error: true });
       const gone = before.filter((path) => !found.has(path));
-      for (const path of gone) here.delete(path);
-      await recordFresh(gone.map((path) => path.slice(folder.length)));
+      await recordFresh(gone);
     } catch (error) {
       note("files not stored", { error });
       await recordFresh();
@@ -165,6 +176,11 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
   }
 
   return {
+    // Before Chrome, so that no download gets the name of a file that is on its way.
+    async named() {
+      if (!(await within(endLimit, names)))
+        note("files not fetched", { error: new Error("Late names") });
+    },
     // Before a script, so that it finds what the client has uploaded. Nothing waits
     // twice for the same files.
     async ready(stop) {
@@ -177,7 +193,7 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
     // on the list meanwhile.
     async store() {
       if (!late) late = !(await within(storeLimit, startStore())) && storing !== null;
-      if (late) await recordFresh();
+      if (late) await within(endLimit, recordFresh());
     },
     // Call while Chrome still runs, so that only what has just been downloaded can be
     // lost. Nothing of this runs in the guest afterwards.
@@ -189,7 +205,7 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
       const left = [...running];
       for (const { end } of left) end();
       await within(endLimit, Promise.all(left.map(({ ended }) => ended)));
-      await recordFresh();
+      await within(endLimit, recordFresh());
     },
     // Call once Chrome has ended and before a copy of the disk is made. The next task
     // with this profile must not find the files of this one, so a failure counts. It
