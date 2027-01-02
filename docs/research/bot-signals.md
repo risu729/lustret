@@ -5,7 +5,7 @@ On 2027-01-02 UTC, for
 page can read in the deployed browser, which setting causes it, and what public
 checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
 browse 0.5.4. Nothing was changed. The [files](fixtures/bot-signals/) have the
-probe and the trials of the flags and the input.
+probe and the trials of the flags, the input and a form.
 
 The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
 the owner's decision of 2026-12-25. Apart from that, one check also flagged how
@@ -115,14 +115,17 @@ and a password of 12, and pressed the button.
 | `fill` and `click`, as today | 3 of 3 | 0.4 s |
 | Keys 95 ms apart, clicks as today | 3 of 3 | 4.6 s |
 | Pointer on a curve to a point off the center, `fill` as today | 0 of 3 | 1.5 s |
-| Both | 0 of 3 | 5.3 to 6.6 s |
+| Both | 0 of 3 | 5.3, 6.4 and 6.6 s |
 
-So this check judges the pointer, by its path, by the point of the click or by
-both, and not the pace of the keys. Two single runs agree: waiting 1.5 s between
-the steps did not help, and typing with keys at full speed set `superHumanSpeed`
-as well. Two of the runs with both had short pauses between the fields too. In
-all runs the verdict stayed "You are a bot", and the two tests for
+So `suspiciousClientSideBehavior` followed the pointer, by its path, by the
+point of the click or by both, and not the pace of the keys. Waiting 1.5 s
+between the steps did not clear it either, in one run. One run that typed with
+keys at full speed also set `superHumanSpeed`, which `fill` does not. In all
+runs the verdict stayed "You are a bot", and the two tests for
 `navigator.webdriver` stayed true.
+
+The script has no pauses between the fields. Two of the three runs with both had
+some, which explains the 6.4 and 6.6 s.
 
 The imitation held the button and each key for a few milliseconds only, so
 browse's own pacing is closer to a person. A local trial timed that on a page
@@ -132,10 +135,12 @@ with the same fields, with medians of 12 runs without and 6 with it:
 | --- | ---: | ---: |
 | The form | 0.7 s | 7.7 s |
 | One more click | 0.5 s | 1.1 s |
-| `fill` with 132 letters, which browse does not type | 0.2 s | 1.1 s |
+| `fill` with 132 letters. browse types up to 64 and inserts longer texts | 0.2 s | 1.1 s |
 
-One of 5 earlier runs with the pacing did not end within its limit of 20 s,
-where the others took about 17 s. With a limit of 40 s all 6 completed.
+One of 5 earlier runs with the pacing failed, and the cause was not recorded.
+They had more clicks, and a limit of 20 s where the others took about 17 s. All
+6 runs of the shorter script, with a limit of 40 s, completed. The script of
+this timing is not kept here.
 
 ## What public checks say
 
@@ -166,11 +171,12 @@ where the others took about 17 s. With a limit of 40 s all 6 completed.
 
 Proposals, none of them built:
 
-1. Leave the pacing off. It clears one signal of one check, whose verdict stays
-   the same, and every form in every task would take seconds longer. browse has
-   one switch for the pointer and the keys, though only the pointer helped. If a
-   site that the owner needs turns out to judge the pointer, a script can move
-   it there with `page.mouse.move`, as the trial did.
+1. Leave the pacing off. An imitation of it cleared one signal of one check,
+   whose verdict stayed the same, and every form in every task would take
+   seconds longer. browse has one switch for the pointer and the keys, though
+   with `fill` the pointer alone was enough. If a site that the owner needs
+   turns out to judge the pointer, a script can move it with `page.mouse.move`
+   and click that same point with `page.mouse.click`, as the trial did.
 2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
    boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
    change a fingerprint, but no check named them.

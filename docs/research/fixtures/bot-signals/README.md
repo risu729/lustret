@@ -2,7 +2,8 @@
 
 These files belong to the [record of bot signals](../../bot-signals.md). Only
 [the form](form.js) opens another site. [Chrome](chrome.mjs) starts with a
-window, so each run needs an X server. Use an unprivileged user on Linux amd64
+window, so each
+local run needs an X server. Use an unprivileged user on Linux amd64
 with Xvfb, `xvfb-run` and Chrome's shared libraries, and the repository's Node
 version.
 
