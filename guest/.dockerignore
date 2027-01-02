@@ -7,12 +7,16 @@
 !browse.sh
 !selkies.lock
 !selkies.sh
+!cargo-about.lock
+!cargo-about.sh
 !prepare.mjs
 !install.sh
 !bus.conf
 !policies.json
 !supervisor/Cargo.toml
 !supervisor/Cargo.lock
+!supervisor/about.toml
+!supervisor/about.hbs
 !supervisor/src
 !debian.sh
 !install-debian.sh
