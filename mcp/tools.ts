@@ -19,7 +19,11 @@ const limits = {
 };
 
 // JSON Schema cannot express flags, so the patterns have none.
-const uuid = v.pipe(v.string(), v.regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/));
+// An agent reads the text beside a pattern if its argument does not fit.
+const uuid = v.pipe(
+  v.string(),
+  v.regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/, "must be a UUID in lowercase"),
+);
 const bounded = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
 // What an agent reads about one argument.
 const about = <Schema extends v.GenericSchema>(schema: Schema, text: string) =>
@@ -35,17 +39,34 @@ const marks = String.raw`\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200
 const profileName = v.pipe(
   v.string(),
   v.maxLength(64),
-  v.regex(new RegExp(String.raw`^[^\s${marks}](?:[^${marks}]*[^\s${marks}])?$`)),
+  v.regex(
+    new RegExp(String.raw`^[^\s${marks}](?:[^${marks}]*[^\s${marks}])?$`),
+    "must be one line of text without spaces at its ends and without invisible characters",
+  ),
 );
-const networkName = v.pipe(v.string(), v.regex(/^[a-z][a-z0-9]{0,31}$/));
+const networkName = v.pipe(
+  v.string(),
+  v.regex(/^[a-z][a-z0-9]{0,31}$/, "must be a name from networks in list_profiles"),
+);
 const tab = bounded(64);
 // What an agent passes instead of a handle to get another tab.
 export const newTab = "new";
 export const accounts = list(uuid, limits.accounts);
 // A bare host name. The runtime finds the registrable domain.
-const site = v.pipe(v.string(), v.maxLength(253), v.regex(/^[^\s/:@?#\\]+$/));
-// oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
-const fileName = v.pipe(v.string(), v.maxLength(255), v.regex(/^[^/\\\u0000-\u001f\u007f]+$/));
+const site = v.pipe(
+  v.string(),
+  v.maxLength(253),
+  v.regex(/^[^\s/:@?#\\]+$/, "must be a host without a scheme, port or path"),
+);
+const fileName = v.pipe(
+  v.string(),
+  v.maxLength(255),
+  v.regex(
+    // oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
+    /^[^/\\\u0000-\u001f\u007f]+$/,
+    "must be a file name without slashes or control characters",
+  ),
+);
 
 // What a script needs most. The rest of execute is in its description.
 const scriptGuide = [

@@ -625,37 +625,83 @@ test("A long page title does not hide the reply", async (t) => {
   assert.equal(JSON.parse(content[0].text).tabs[0].title, "a".repeat(255) + "\uFFFD");
 });
 
-test("Arguments outside the contract never reach the runtime or come back", async (t) => {
+test("A refused call names the argument and its rule but never a value", async (t) => {
   const notes = vi.spyOn(console, "log").mockImplementation(() => {}).mock;
   const { use, calls } = await connected(t, () => assert.fail("The runtime was called"));
   const secret = "sentinel";
   const run = examples.execute[0];
-  const outside = [
-    ["open_session", { profile: secret.repeat(9) }],
-    ["open_session", { newProfile: "" }],
-    ["open_session", { newProfile: `${secret} ` }],
-    ["open_session", { newProfile: `a\n${secret}` }],
-    ["open_session", { newProfile: `\u202E${secret}` }],
-    ["open_session", { newProfile: `${secret}\u200B` }],
-    ["open_session", { newProfile: secret.repeat(9) }],
-    ["open_session", { owner: secret }],
-    ["open_session", { network: `${secret}=` }],
-    ["execute", { ...run, script: "" }],
-    ["execute", { ...run, script: secret.repeat(10_000) }],
-    ["execute", { ...run, operation: secret }],
-    ["execute", { ...run, keepOpenMinutes: 31 }],
-    ["execute", { ...run, snapshot: secret }],
-    ["status", {}],
-    ["create_upload", { task, name: "../" + secret, bytes: 1 }],
-    ["create_upload", { task, name: secret, bytes: -1 }],
-    ["clear_site_data", { task, operation, site: `https://${secret}.test/` }],
-    ["clear_site_data", { task, operation, site: `user@${secret}.test` }],
+  const long = { ...run, [secret.repeat(9)]: 1 };
+  const many = Array(30).fill(secret);
+  const oneLine =
+    "must be one line of text without spaces at its ends and without invisible characters";
+  const id = "must be a UUID in lowercase";
+  const host = "must be a host without a scheme, port or path";
+  const outside: [string, Record<string, unknown>, string][] = [
+    ["open_session", { profile: secret.repeat(9) }, "profile: must have at most 64 characters"],
+    ["open_session", { profile: "" }, "profile: must have at least 1 character"],
+    ["open_session", { newProfile: "" }, `newProfile: ${oneLine}`],
+    ["open_session", { newProfile: `${secret} ` }, `newProfile: ${oneLine}`],
+    ["open_session", { newProfile: `a\n${secret}` }, `newProfile: ${oneLine}`],
+    ["open_session", { newProfile: `\u202E${secret}` }, `newProfile: ${oneLine}`],
+    ["open_session", { newProfile: `${secret}\u200B` }, `newProfile: ${oneLine}`],
+    [
+      "open_session",
+      { newProfile: secret.repeat(9) },
+      "newProfile: must have at most 64 characters",
+    ],
+    ["open_session", { owner: secret }, "owner: unknown key"],
+    [
+      "open_session",
+      { network: `${secret}=` },
+      "network: must be a name from networks in list_profiles",
+    ],
+    ["execute", { ...run, script: "" }, "script: must have at least 1 character"],
+    [
+      "execute",
+      { ...run, script: secret.repeat(10_000) },
+      "script: must have at most 65536 characters",
+    ],
+    ["execute", { ...run, script: { code: secret } }, "script: must be string"],
+    ["execute", { ...run, operation: secret }, `operation: ${id}`],
+    ["execute", { ...run, keepOpenMinutes: 1 }, "keepOpenMinutes: must be at least 3"],
+    ["execute", { ...run, keepOpenMinutes: 31 }, "keepOpenMinutes: must be at most 30"],
+    ["execute", { ...run, keepOpenMinutes: 3.5 }, "keepOpenMinutes: must be a whole number"],
+    ["execute", { ...run, accounts: [file, secret] }, `accounts.1: ${id}`],
+    [
+      "execute",
+      { ...run, accounts: Array(21).fill(file) },
+      "accounts: must have at most 20 entries",
+    ],
+    [
+      "execute",
+      { ...run, accounts: many },
+      [...many.slice(0, 10).map((_, index) => `accounts.${index}: ${id}`), "and 21 more"].join(
+        "; ",
+      ),
+    ],
+    ["execute", { ...run, snapshot: secret }, "snapshot: unknown key"],
+    ["execute", long, "(invalid name): unknown key"],
+    ["status", {}, "task: missing"],
+    ["status", { task_id: secret }, "task: missing; task_id: unknown key"],
+    [
+      "create_upload",
+      { task, name: "../" + secret, bytes: 1 },
+      "name: must be a file name without slashes or control characters",
+    ],
+    ["create_upload", { task, name: secret, bytes: -1 }, "bytes: must be at least 0"],
+    ["clear_site_data", { task, operation, site: `https://${secret}.test/` }, `site: ${host}`],
+    ["clear_site_data", { task, operation, site: `user@${secret}.test` }, `site: ${host}`],
   ];
   await Promise.all(
-    outside.map(async ([name, args]) => {
-      const result = await use(name, args).catch((error) => ({ isError: true, error: `${error}` }));
-      assert.equal(result.isError, true, name);
-      assert.ok(!JSON.stringify(result).includes(secret));
+    outside.map(async ([name, args, reason]) => {
+      const { isError, content } = await use(name, args);
+      assert.equal(isError, true, name);
+      assert.equal(content.length, 1);
+      assert.equal(
+        content[0].text,
+        `Input validation error: Invalid arguments for tool ${name}: ${reason}`,
+      );
+      assert.ok(!JSON.stringify(content).includes(secret));
     }),
   );
   assert.equal(calls.length, 0);
