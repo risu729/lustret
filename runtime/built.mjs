@@ -145,8 +145,7 @@ async function managed(worker, { crx, receipt }) {
   };
 }
 
-// Node reports a test only once its cleanup has ended. So a step that never ends
-// would hide which test it was, and why, until the limit of the whole job.
+// Names the step of a cleanup that never ends. Vitest itself tells only the test.
 async function within(what, work) {
   const late = Promise.withResolvers();
   const timer = setTimeout(() => late.reject(new Error(`${what} did not come`)), 20_000);
