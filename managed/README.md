@@ -2,8 +2,8 @@
 
 [verifyManaged](verify.mjs) checks local bytes against the
 [managed release design](../docs/research/lustret-pateat.md). Run
-`node --test managed/verify.test.mjs` on Linux with Node 26 and Python
-3.11 or newer at `/usr/bin/python3`. The tests use synthetic releases.
+`node --test managed/verify.test.mjs` with Node 26. The tests use synthetic
+releases.
 
 Pass `verifyManaged({ pin, checksums, zip, crx })` two strings and two
 Buffers. The proposed combined release contract requires the following.
@@ -19,13 +19,22 @@ Buffers. The proposed combined release contract requires the following.
   inspection. It must fit in 25 MiB and have the single RSA-2048 CRX3
   proof emitted by the local Chrome packer. Node verifies the signature
   over the signed header and archive and checks the ID against the key.
-- [The Python helper](manifest.py) reads the signed ZIP from stdin
-  without extracting files. It checks CRCs, paths, duplicate JSON keys,
-  version and the exact MV3 permissions, hosts and Content Security Policy,
-  which allows the vault's private name. It limits static
-  injection to the allowed host patterns and flags across all scripts.
-  Limits are 1,024 entries, 512 characters per path,
-  128 MiB combined uncompressed data and a 64 KiB manifest.
+- [archive.mjs](archive.mjs) reads the signed ZIP in memory without writing
+  files. It accepts only the plain form that Chrome's packer writes: no
+  encryption, comment, extra data or gap, and the same values before a file
+  and in the list at the end. It checks the real size and CRC of each file,
+  the paths, and that no two paths differ only in case.
+- The manifest may have only the fields that managed Pateat uses. The version
+  and the exact MV3 permissions, hosts and Content Security Policy are fixed.
+  The policy allows the vault's private name. Static injection is limited to
+  the allowed host patterns and flags, and every file named in the manifest
+  must be in the archive. A release with a new field fails here until the
+  field has been reviewed and added.
+- Limits are 1,024 entries, 512 characters per path, 128 MiB combined
+  uncompressed data and a 64 KiB manifest.
+
+An error says which of these failed, such as
+`Invalid managed Pateat release: repeated key`.
 
 The call returns a frozen `{ version, id, sha256, size }` or throws.
 `size` is the exact length of the signed CRX in bytes. A fresh
