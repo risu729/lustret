@@ -177,7 +177,7 @@ test("only files that were here can be gone", async () => {
     return recorded.at(-1)[1];
   }
   // They have not arrived, so their absence means nothing.
-  assert.deepEqual(await store(...stored("new"), ...is("waiting", "out/late")), []);
+  assert.deepEqual(await store(...stored("new")), []);
   // They arrive while the guest already looks.
   const storing = files.store();
   await settle();
@@ -248,24 +248,6 @@ test("after a late end nothing runs in the guest", async (t) => {
   wanted.push("in/1/a");
   await Promise.all([files.store(), files.ready(never)]);
   assert.equal(orders.length, 2);
-});
-
-test("Chrome waits until the names of earlier files are taken", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  await setup({ wanted: ["in/1/a"] }).files.named();
-  const { files, lines, orders } = setup({ wanted: ["in/1/a", "out/b", "out/c"] });
-  const named = files.named();
-  assert.equal(await settled(named), false);
-  orders[0].tell(...is("waiting", "out/b", "out/c"));
-  await named;
-  assert.equal(await settled(files.ready(never)), false);
-  assert.deepEqual(lines, []);
-  const other = setup({ wanted: ["out/b"] });
-  const late = other.files.named();
-  await settle();
-  t.mock.timers.tick(10_000);
-  await late;
-  assert.deepEqual(other.lines, [["files not fetched", "Late names", {}]]);
 });
 
 test("a record that fails or hangs costs no file and holds nothing up", async (t) => {

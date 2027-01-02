@@ -46,12 +46,6 @@ function filesystem({ answer = () => [] }) {
       });
       const stdout = new ReadableStream({
         async start(output) {
-          // The names come first.
-          const paths = (await order.promise).fetch ?? [];
-          for (const path of paths)
-            output.enqueue(
-              new TextEncoder().encode(`${JSON.stringify({ path, state: "waiting" })}\n`),
-            );
           output.enqueue(new TextEncoder().encode(await text));
           output.close();
         },
@@ -194,7 +188,7 @@ test("the most memory of a Container is logged once it ends", async () => {
   assert.deepEqual(lines, ["memory used"]);
 });
 
-test("Chrome waits for Pateat and the names of earlier files, and not for the files", async () => {
+test("Chrome waits for Pateat, and neither for the screen nor for earlier files", async () => {
   const installed = Promise.withResolvers();
   const { files, start } = setup({
     install: () => installed.promise,

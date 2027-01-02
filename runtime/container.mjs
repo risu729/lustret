@@ -126,7 +126,7 @@ export function containerGuest({
       // Chrome leaves its file dialogs to Selkies only if that runs already. A
       // browser without it still serves the agent. Chrome starts right after this.
       async function attend() {
-        await Promise.all([installed, screen.ready(), files.named()]);
+        await Promise.all([installed, screen.ready()]);
         signal.throwIfAborted();
         await begin(emptied);
       }

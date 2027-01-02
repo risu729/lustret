@@ -363,9 +363,7 @@ async fn gets_what_the_runtime_has() {
     let want = [
         line(paths[0], "here"),
         line(paths[1], "missing"),
-        line(paths[2], "waiting"),
         line(paths[2], "here"),
-        line(paths[3], "waiting"),
         line(paths[3], "here"),
     ];
     assert_eq!(trial.order(&order).await, want);
@@ -387,53 +385,25 @@ async fn gets_what_the_runtime_has() {
 }
 
 #[tokio::test]
-async fn a_file_on_its_way_keeps_its_name() {
+async fn an_older_file_never_replaces_a_newer_one() {
     let trial = Trial::new().await;
-    let insert = |path: &str| {
+    for path in ["out/a", "out/b"] {
         let mut storage = trial.storage.lock().unwrap();
         storage.objects.insert(path.into(), b"older".into());
-    };
-    for path in ["out/a", "out/b", "out/c"] {
-        insert(path);
     }
-    for path in ["out/a", "out/b", "out/c"] {
-        for _ in 0..2 {
-            trial.fail(&format!("GET {path}"), 500);
-        }
+    trial.write("out/a", "newer");
+    let order = serde_json::json!({ "fetch": ["out/a"] });
+    assert_eq!(trial.order(&order).await[0]["state"], "here");
+    assert_eq!(trial.log(), Vec::<String>::new());
+    // It comes while the older one is on its way.
+    let partial = tempfile::NamedTempFile::new_in(trial.root.path()).unwrap();
+    let target = trial.write("out/b", "newer");
+    assert!(placed(partial, &target).unwrap().is_none());
+    assert_eq!(trial.store().await, (vec!["a".into(), "b".into()], 0));
+    for path in ["out/a", "out/b"] {
+        assert_eq!(trial.read(path).unwrap(), b"newer");
+        assert_eq!(trial.stored(path).unwrap(), b"newer");
     }
-    let paths = ["out/a", "out/b", "out/c", "out/lost"];
-    let order = serde_json::json!({ "fetch": paths });
-    let lines = trial.order(&order).await;
-    let states: Vec<_> = lines.iter().map(|line| &line["state"]).collect();
-    let failed = ["waiting", "failed"];
-    let want = [failed, failed, failed, ["waiting", "missing"]].concat();
-    assert_eq!(states, want);
-    // Chrome sees that the name is taken, and no script can take it for the file.
-    let path = |name: &str| trial.root.path().join("out").join(name);
-    let taken = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path("a"));
-    assert_eq!(taken.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-    assert_eq!(fs::metadata(path("a")).unwrap().mode() & 0o777, 0);
-    assert!(!path("lost").exists());
-    // Nothing replaces the older file by accident. What a script does is on purpose.
-    trial.write("other", "newer");
-    fs::rename(trial.root.path().join("other"), path("b")).unwrap();
-    fs::remove_file(path("c")).unwrap();
-    trial.log();
-    let lines = trial.order(&serde_json::json!({ "store": {} })).await;
-    assert_eq!(
-        lines[0],
-        serde_json::json!({ "path": "out/a", "state": "waiting" })
-    );
-    assert_eq!(lines[1]["state"], "stored");
-    assert_eq!((lines.len(), trial.log()), (2, vec!["PUT out/b".into()]));
-    trial
-        .order(&serde_json::json!({ "fetch": ["out/a", "out/b"] }))
-        .await;
-    assert_eq!(trial.read("out/a").unwrap(), b"older");
-    assert_eq!(trial.read("out/b").unwrap(), b"newer");
 }
 
 #[tokio::test]

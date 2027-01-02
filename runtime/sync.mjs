@@ -78,20 +78,13 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
     return { ...one, work };
   }
 
-  const { promise: names, resolve: taken } = Promise.withResolvers();
   async function fetchNew() {
     const paths = wanted().filter((path) => !here.has(path) && !asked.has(path));
-    // The guest takes these before it gets the first file.
-    const untaken = new Set(paths.filter((path) => path.startsWith(folder)));
-    if (!untaken.size) taken();
     if (!paths.length || closed) return;
     for (const path of paths) asked.add(path);
     let failed = 0;
     try {
       await run({ fetch: paths }, ({ path, state }) => {
-        untaken.delete(path);
-        if (!untaken.size) taken();
-        if (state === "waiting") return;
         // The client can send a missing upload while this still gets a large file.
         asked.delete(path);
         if (state === "failed") failed += 1;
@@ -102,8 +95,6 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
     } catch (error) {
       note("files not fetched", { error });
       for (const path of paths) asked.delete(path);
-    } finally {
-      taken();
     }
   }
   // An earlier browser of the task can have left files. They should be here before a
@@ -176,11 +167,6 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
   }
 
   return {
-    // Before Chrome, so that no download gets the name of a file that is on its way.
-    async named() {
-      if (!(await within(endLimit, names)))
-        note("files not fetched", { error: new Error("Late names") });
-    },
     // Before a script, so that it finds what the client has uploaded. Nothing waits
     // twice for the same files.
     async ready(stop) {

@@ -83,8 +83,6 @@ enum Outcome {
     Here,
     /// The runtime has this version.
     Stored { bytes: u64, etag: String },
-    /// Only its name is here. The runtime still has the file.
-    Waiting,
     /// Nobody has it, or it changes at the moment.
     Missing,
     /// A later order should try again.
@@ -342,18 +340,15 @@ impl Files {
             return Err("unknown folder".into());
         }
         let target = self.root.join(path);
-        // It has arrived before, or a script has replaced or deleted it.
+        // It has arrived before, or a newer one has its name.
         let name = path.strip_prefix("out/");
-        if name.is_some() && !reserved(&target) {
+        if name.is_some() && fs::symlink_metadata(&target).is_ok() {
             return Ok(Outcome::Here);
         }
         let _turn = self.requests.acquire().await?;
         let address: Vec<_> = path.split('/').map(escaped).collect();
         let none = |_: &Moved| Either::Left(Full::default());
         let Some(answer) = self.ask(Method::GET, &address.join("/"), none).await? else {
-            if name.is_some() {
-                fs::remove_file(target)?;
-            }
             return Ok(Outcome::Missing);
         };
         let etag = answer.headers().get(ETAG).ok_or("no version")?;
@@ -367,8 +362,7 @@ impl Files {
             }
         }
         if let Some(name) = name {
-            if reserved(&target) {
-                let file = partial.persist(&target)?;
+            if let Some(file) = placed(partial, &target)? {
                 let version = Version::of(&file.metadata()?);
                 self.remember(name, &Known { version, etag })?;
             }
@@ -379,18 +373,7 @@ impl Files {
         Ok(Outcome::Here)
     }
 
-    /// The first lines tell which names are taken, before anything can wait.
-    fn fetch_all(
-        self: &Arc<Self>,
-        paths: Vec<String>,
-        output: &mut impl Write,
-    ) -> Result<JoinSet<Line>, Failure> {
-        for path in &paths {
-            if path.starts_with("out/") && named(path) && reserve(&self.root.join(path)).is_ok() {
-                let (path, outcome) = (path.clone(), Outcome::Waiting);
-                print(&Line { path, outcome }, output)?;
-            }
-        }
+    fn fetch_all(self: &Arc<Self>, paths: Vec<String>) -> JoinSet<Line> {
         let mut works = JoinSet::new();
         for path in paths {
             let files = Arc::clone(self);
@@ -399,7 +382,7 @@ impl Files {
                 Line { path, outcome }
             });
         }
-        Ok(works)
+        works
     }
 
     fn remember(&self, name: &str, known: &Known) -> Result<(), Failure> {
@@ -416,9 +399,6 @@ impl Files {
     /// Sends a file unless the runtime has this version.
     async fn store(self: &Arc<Self>, name: &str) -> Result<Outcome, Failure> {
         let path = self.root.join("out").join(name);
-        if reserved(&path) {
-            return Ok(Outcome::Waiting);
-        }
         let file = match open(&path) {
             Ok(Some(file)) => file,
             Ok(None) => return Ok(Outcome::Missing),
@@ -553,38 +533,23 @@ fn private(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
-/// Takes the name of a file that is still on its way, so that Chrome chooses
-/// another one for a new download. Nobody can read this, so nobody takes it for
-/// an empty file.
-fn reserve(target: &Path) -> io::Result<()> {
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o000)
-        .open(target);
-    match file {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
-        _ => Ok(()),
+/// Gives a complete file its name. None if another one has that already, which
+/// then is the newer one.
+fn placed(partial: tempfile::NamedTempFile, target: &Path) -> io::Result<Option<File>> {
+    match partial.persist_noclobber(target) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+        Err(error) => Err(error.error),
     }
-}
-
-fn reserved(target: &Path) -> bool {
-    fs::symlink_metadata(target)
-        .is_ok_and(|found| found.is_file() && found.size() == 0 && found.mode() & 0o777 == 0)
-}
-
-fn print(line: &Line, output: &mut impl Write) -> Result<(), Failure> {
-    let mut line = serde_json::to_vec(line)?;
-    line.push(b'\n');
-    output.write_all(&line)?;
-    output.flush()?;
-    Ok(())
 }
 
 /// Prints each line once it is known.
 async fn tell(mut works: JoinSet<Line>, output: &mut impl Write) -> Result<(), Failure> {
     while let Some(line) = works.join_next().await {
-        print(&line?, output)?;
+        let mut line = serde_json::to_vec(&line?)?;
+        line.push(b'\n');
+        output.write_all(&line)?;
+        output.flush()?;
     }
     Ok(())
 }
@@ -603,10 +568,7 @@ async fn serve(
     let work = async {
         let files = Arc::new(files);
         match serde_json::from_slice(&line)? {
-            Order::Fetch(paths) => {
-                let works = files.fetch_all(paths, output)?;
-                tell(works, output).await
-            }
+            Order::Fetch(paths) => tell(files.fetch_all(paths), output).await,
             Order::Store {} => tell(files.store_all()?, output).await,
             Order::Clear {} => Ok(files.clear()?),
         }
