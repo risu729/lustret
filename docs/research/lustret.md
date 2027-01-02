@@ -152,6 +152,12 @@ to change:
   one failure came from the check itself. With the new texts the task was closed
   in 16 conversations instead of 7. No other model or client was tried, and
   small corrections after a review came later.
+- A call with wrong arguments is refused with the name of each one and the rule
+  that it breaks, such as `keepOpenMinutes: must be at least 3` or
+  `task_id: unknown key`. An argument can be a script, so the text never repeats
+  a value. The owner chose this on 2027-01-02. Until then the text was only
+  `Invalid arguments`, and twice in six days the same kind of wrong call came
+  again within a minute.
 - `open_session` takes the name of a [network](../deployment.md#sites). A saved
   profile keeps the last choice, because a site can end a login that moves to
   another address. An unknown name is refused, also if a later release no longer
