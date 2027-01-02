@@ -58,13 +58,15 @@ rm -- "${descriptors}/${id}.json" "${packages}/${digest}.crx"
 
 # Print the line that a server writes once it is ready, and stop the server.
 first_line() {
-	local line output server
+	local line output server result=0
 	# shellcheck disable=SC2312 # A server that fails writes no line.
 	exec {output}< <(exec "${as_guest[@]}" "$@")
 	server="$!"
 	read -r -t 30 -u "${output}" line
 	kill "${server}"
-	wait "${server}" || true
+	wait "${server}" || result="$?"
+	# It ends by itself on the signal, or the signal ends it.
+	((result == 0 || result == 143))
 	printf '%s\n' "${line}"
 }
 
