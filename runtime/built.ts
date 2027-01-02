@@ -424,6 +424,34 @@ return JSON.stringify(attached);`,
   assert.deepEqual(answers, new Set([404, 429]));
 });
 
+// Chrome's own settings page deletes the data. No other test runs the script there.
+test("Chrome deletes the data of one site only", limit, async (t) => {
+  const { use } = await connected(t);
+  const { task, next: first } = await use("open_session", {});
+  const read = `await page.evaluate(() => [document.cookie, localStorage.getItem("kept")])`;
+  const look = (write = "") => `const found = [];
+for (const site of ["shop.example.com", "other.example.net"]) {
+  await page.goto("http://" + site + "/");
+  ${write}
+  found.push(${read});
+}
+return JSON.stringify(found);`;
+  const write = `await page.evaluate(() => {
+  document.cookie = "kept=yes; max-age=9000";
+  localStorage.setItem("kept", "yes");
+});`;
+  const seeded = await use("execute", { task, operation: first, script: look(write) });
+  const data = ["kept=yes", "yes"];
+  assert.deepEqual(JSON.parse(seeded.result.text.split("\n")[0]), [data, data]);
+  const confirm = "example.com";
+  const site = `shop.${confirm}`;
+  const cleared = await use("clear_site_data", { task, operation: seeded.next, site, confirm });
+  assert.equal(cleared.operation.failed, false);
+  const { result } = await use("execute", { task, operation: cleared.next, script: look() });
+  assert.deepEqual(JSON.parse(result.text.split("\n")[0]), [["", null], data]);
+  await use("close_session", { task });
+});
+
 test("Chrome reaches sites by name through the network of its task", limit, async (t) => {
   const { use, update } = await connected(t);
   const { task, next: operation } = await use("open_session", {});
