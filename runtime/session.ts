@@ -903,14 +903,21 @@ export function session({
   }
 
   const tools: { [name in OwnTool]: (args: Given<name>) => Promise<unknown> } = {
-    execute: ({ script, tab, accounts, ...args }) =>
+    execute: ({ script, tab, accounts, humanInput = false, ...args }) =>
       admit({
         ...args,
         tab,
         accounts,
-        input: ["execute", script, tab ?? null, ...(accounts ? [accounts] : [])],
+        input: [
+          "execute",
+          script,
+          tab ?? null,
+          ...(accounts ? [accounts] : []),
+          ...(humanInput ? [humanInput] : []),
+        ],
         limit: stopLimit,
-        send: (browser, stopping, target) => browser.run({ script, ...target }, stopping),
+        send: (browser, stopping, target) =>
+          browser.run({ script, humanInput, ...target }, stopping),
       }),
     async clear_site_data({ site, confirm, ...args }) {
       current();

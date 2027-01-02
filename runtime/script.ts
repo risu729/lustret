@@ -371,6 +371,7 @@ export interface Input {
   script: string;
   tab?: number | null | undefined;
   last?: number[];
+  humanInput?: boolean;
 }
 // Run one script in the browser of this container, exactly once. A lost client
 // rejects. The script may then still have run. tab is the agent's choice. Without
@@ -379,7 +380,7 @@ export interface Input {
 export async function runScript({
   container,
   lease,
-  input: { script, tab, last = [] },
+  input: { script, tab, last = [], humanInput = false },
   stop,
 }: Guest & { input: Input; stop: AbortSignal }): Promise<Outcome | Stopped> {
   return withClient({ container, lease }, async (client): Promise<Outcome | Stopped> => {
@@ -394,6 +395,7 @@ export async function runScript({
     const before = await readTabs(client);
     const earlier = new Set(before.map(requestOf));
     const captured = new Set(before.filter(({ busy }) => busy).map((one) => one.tab));
+    await pace(client, humanInput);
     await show(client, target);
     // Nothing was sent to a site yet. Await nothing from here to the listener.
     if (stop.aborted) return outcome({ stopped: true as const, tabs: await listTabs(client) });
@@ -423,6 +425,14 @@ export async function runScript({
     const used = [...new Set([person.tab, target])];
     return outcome({ ...askedOutcome(person, tabs), used });
   });
+}
+
+// Whether browse moves the pointer and types like a person. Its extension keeps the
+// setting for the next script, and starts with it on, so set it each time.
+async function pace(client: Client, humanInput: boolean) {
+  const set = { humanInput: humanInput ? "on" : "off" };
+  const { isError } = await client.call("settings", { set }).result;
+  check(!isError);
 }
 
 async function openTab(client: Client, given: { url?: string } = {}) {

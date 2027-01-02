@@ -337,12 +337,13 @@ test("opening starts nothing and the first script starts one browser", async (t)
     personNeeded: false,
   });
   assert.equal(reply.result.text, "done");
-  const second = await state.execute(reply.next, { script: "two", tab: reply.tabs[0].tab });
+  const two = { script: "two", tab: reply.tabs[0].tab, humanInput: true };
+  const second = await state.execute(reply.next, two);
   assert.equal(second.tabs[0].tab, reply.tabs[0].tab);
   assert.deepEqual(log, [
     ["start", { kind: "fresh" }],
-    ["run", { script: "one", tab: null, last: [] }],
-    ["run", { script: "two", tab: 1, last: [] }],
+    ["run", { script: "one", humanInput: false, tab: null, last: [] }],
+    ["run", { script: "two", humanInput: true, tab: 1, last: [] }],
   ]);
   assert.equal((await call("status")).browser, "running");
 
@@ -350,6 +351,11 @@ test("opening starts nothing and the first script starts one browser", async (t)
   const replay = await state.execute(first, { script: "one" });
   assert.deepEqual([replay.operation.phase, replay.result], ["completed", null]);
   assert.deepEqual(await state.execute(first, { script: "other" }), { refused: "stale_operation" });
+  assert.equal((await state.execute(second.operation.id, two)).operation.phase, "completed");
+  // The same script with other input is another call.
+  assert.deepEqual(await state.execute(second.operation.id, { ...two, humanInput: false }), {
+    refused: "stale_operation",
+  });
   assert.equal(log.length, 3);
 });
 

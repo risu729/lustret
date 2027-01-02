@@ -180,8 +180,8 @@ for the link click, and the page received no request. With
 `OPENCODE_BROWSER_HUMAN_INPUT=off` all 14 runs completed. The two series
 overlapped on one machine. The setting turns off the
 [input pacing](browser-controls.md#when-a-click-outlasts-the-download), which
-moves the pointer in steps. Lustret therefore turns it off. A site can tell such
-input from a person's more easily.
+moves the pointer in steps. Lustret therefore turned it off. A site can tell
+such input from a person's more easily.
 
 On 2026-12-24 UTC the cause turned out to be in browse 0.5.1. During `execute`
 it did not mark the tab as in use, so it never asked Chrome to treat the tab as
@@ -193,7 +193,8 @@ had stopped proved nothing.
 keeps the tab busy from the start of the script. With the default pacing the
 `mcp` trial then completed in 16 of 16 runs. In the same period 9 of 16 runs
 with 0.5.1 completed, and the others reported the link click as timed out. The
-pacing stays off until a separate change turns it on again.
+pacing is off unless a script
+[asks for it](bot-signals.md#input-like-a-persons-on-request).
 
 ## Running a whole task
 

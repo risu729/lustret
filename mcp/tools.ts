@@ -107,6 +107,12 @@ export const inputs = {
         "The IDs of the accounts to sign in with, from signIn in a reply. The list replaces the earlier one, so repeat the IDs that other sites still need, and applies to every site until the task ends. [] empties it. It does not switch an account that is already signed in. Reload every tab that waits after a change.",
       ),
     ),
+    humanInput: v.optional(
+      about(
+        v.boolean(),
+        "Pass true only after a site has refused this task or taken the browser for a bot. browse then moves the pointer and types like a person in this script. That makes a form about seven seconds slower, and a site can still refuse the browser. It applies to this script only, so pass it again for the next one on that site.",
+      ),
+    ),
     keepOpenMinutes: v.optional(
       about(
         v.pipe(count(30), v.minValue(3)),
