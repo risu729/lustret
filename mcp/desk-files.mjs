@@ -1,5 +1,5 @@
 // Get the files of Selkies' page from the release that guest/selkies.lock pins:
-// node desk-files.mjs <new directory>. The program has them inside and gives them
+// node desk-files.mjs <directory>. The program has them inside and gives them
 // out over HTTP. It runs here without a display, a credential or a site, unlike the
 // one in the guest.
 import { spawn, spawnSync } from "node:child_process";
@@ -93,7 +93,7 @@ async function listening(child, port) {
 }
 
 async function main(directory) {
-  await mkdir(directory);
+  await mkdir(directory, { recursive: true });
   const temporary = await mkdtemp(join(tmpdir(), "lustret-desk-"));
   try {
     const version = await unpack(temporary);
@@ -132,6 +132,6 @@ async function main(directory) {
 
 if (import.meta.main) {
   const [directory, ...rest] = process.argv.slice(2);
-  requireValid(directory && rest.length === 0, "Usage: desk-files.mjs <new directory>");
+  requireValid(directory && rest.length === 0, "Usage: desk-files.mjs <directory>");
   await main(directory);
 }

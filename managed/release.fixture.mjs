@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { crc32, deflateRawSync } from "node:zlib";
 
 // Synthetic Pateat build. No account, extension profile or private key file.
 export const version = "0.1.0";
@@ -24,31 +24,108 @@ export const manifest = {
   },
 };
 
-// Use the standard library to produce real ZIPs with independent CRCs.
-export function archive(bytes, { stored = false, extra = [], background = "void 0;" } = {}) {
-  return execFileSync(
-    "/usr/bin/python3",
-    [
-      "-IBS",
-      "-c",
-      `
-import base64, io, json, sys, zipfile
-data = json.load(sys.stdin)
-out = io.BytesIO()
-mode = zipfile.ZIP_STORED if data["stored"] else zipfile.ZIP_DEFLATED
-with zipfile.ZipFile(out, "w", compression=mode) as z:
-    z.writestr("manifest.json", base64.b64decode(data["manifest"]))
-    z.writestr("background.js", data["background"])
-    for path in ["scripts/login.js", "scripts/passkey.js", *data["extra"]]:
-        z.writestr(path, "void 0;")
-sys.stdout.buffer.write(out.getvalue())
-`,
-    ],
-    {
-      input: JSON.stringify({ manifest: bytes.toString("base64"), stored, extra, background }),
-    },
+const numbers = (...pairs) =>
+  Buffer.concat(
+    pairs.map(([bytes, value]) => {
+      const number = Buffer.alloc(bytes);
+      number.writeUIntLE(value, 0, bytes);
+      return number;
+    }),
   );
+
+// A ZIP as Chrome's packer writes it. A file can claim other values than it has:
+// before and listed replace those in the record before it and in the list at the end.
+export function zip(files) {
+  const [bodies, list] = [[], []];
+  let offset = 0;
+  for (const {
+    name,
+    content = "",
+    stored = false,
+    before = {},
+    listed = {},
+    after = "",
+  } of files) {
+    const bytes = Buffer.from(content);
+    const packed = stored ? bytes : deflateRawSync(bytes);
+    const data = Buffer.concat([packed, Buffer.from(after)]);
+    const facts = {
+      flags: 0x800,
+      method: stored ? 0 : 8,
+      checksum: crc32(bytes),
+      packed: data.length,
+      size: bytes.length,
+      extra: "",
+      comment: "",
+      kind: 0,
+      name,
+      offset,
+    };
+    const shared = ({ flags, method, checksum, packed: length, size: whole, name: path }) =>
+      numbers(
+        [2, flags],
+        [2, method],
+        [4, 0],
+        [4, checksum],
+        [4, length],
+        [4, whole],
+        [2, path.length],
+      );
+    const own = { ...facts, extra: Buffer.from([1, 0, 16, 0, ...Buffer.alloc(16)]), ...before };
+    const body = Buffer.concat([
+      numbers([4, 0x04034b50], [2, 45]),
+      shared(own),
+      numbers([2, own.extra.length]),
+      Buffer.from(own.name),
+      Buffer.from(own.extra),
+      data,
+    ]);
+    const last = { ...facts, ...listed };
+    list.push(
+      numbers([4, 0x02014b50], [2, 0], [2, 20]),
+      shared(last),
+      numbers(
+        [2, last.extra.length],
+        [2, last.comment.length],
+        [4, 0],
+        [2, 0],
+        [2, last.kind << 12],
+      ),
+      numbers([4, last.offset]),
+      Buffer.from(last.name + last.extra + last.comment),
+    );
+    bodies.push(body);
+    offset += body.length;
+  }
+  const listing = Buffer.concat(list);
+  const count = files.length;
+  return Buffer.concat([
+    ...bodies,
+    listing,
+    numbers(
+      [4, 0x06054b50],
+      [4, 0],
+      [2, count],
+      [2, count],
+      [4, listing.length],
+      [4, offset],
+      [2, 0],
+    ),
+  ]);
 }
+
+// The files of a small extension with these bytes as its manifest.
+export const contents = (bytes, { extra = [], background = "void 0;" } = {}) => [
+  { name: "manifest.json", content: bytes },
+  { name: "background.js", content: background },
+  ...["scripts/login.js", "scripts/passkey.js", ...extra].map((name) => ({
+    name,
+    content: name.endsWith("/") ? "" : "void 0;",
+  })),
+];
+
+export const archive = (bytes, { stored = false, ...options } = {}) =>
+  zip(contents(bytes, options).map((file) => Object.assign(file, { stored })));
 
 export function build(changes, options) {
   return archive(Buffer.from(JSON.stringify({ ...manifest, ...changes })), options);
@@ -95,13 +172,20 @@ export function pack(body, { signedId = identifier, signedBody = body } = {}) {
 }
 
 // The files of a release and the pin of its managed extension.
-export function release(bytes, zip, v = version) {
+export function release(bytes, regular, v = version) {
   const sha = digest(bytes);
   return {
     pin: "risu729/pateat v" + v + " " + sha + "\n",
     checksums:
-      digest(zip) + "  pateat-" + v + "-chrome.zip\n" + sha + "  pateat-" + v + "-managed.crx\n",
-    zip,
+      digest(regular) +
+      "  pateat-" +
+      v +
+      "-chrome.zip\n" +
+      sha +
+      "  pateat-" +
+      v +
+      "-managed.crx\n",
+    zip: regular,
     crx: bytes,
   };
 }

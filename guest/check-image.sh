@@ -16,7 +16,6 @@ if [[ ! -x /usr/bin/Xvfb ]]; then
 fi
 script="$(realpath -e -- "$0")"
 guest="$(dirname -- "${script}")"
-fixtures="${guest}/../docs/research/fixtures/delivery"
 image="$(docker image inspect --format '{{.Id}} {{.Os}} {{.Architecture}} {{.Config.User}}' -- "$1")"
 [[ ${image} =~ ^(sha256:[a-f0-9]{64})\ linux\ amd64\ 10001$ ]]
 id="${BASH_REMATCH[1]}"
@@ -38,7 +37,7 @@ if [[ $# == 2 ]]; then
 	for name in bin lib lib64; do
 		ln -s "usr/${name}" "${root}/${name}"
 	done
-	cp "${fixtures}"/{trial,pair}.py "${guest}"/{installed.py,chrome.lock,browse.lock} "${stage}/trial/"
+	cp "${guest}"/{trial/trial.py,trial/pair.py,installed.py,chrome.lock,browse.lock} "${stage}/trial/"
 	# A ReadWritePaths entry at the same path would supersede the tmpfs.
 	private="mode=0700,uid=${EUID},gid=${group}"
 	sudo -n /usr/bin/systemd-run --wait --collect --pipe --service-type=exec \
@@ -74,8 +73,8 @@ timeout -k 5s 75s bwrap \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt \
 	--tmpfs /opt/google/chrome/extensions --perms 0700 --tmpfs /work \
 	--perms 0700 --tmpfs /home/guest \
-	--tmpfs /trial --ro-bind "${fixtures}/trial.py" /trial/trial.py \
-	--ro-bind "${fixtures}/pair.py" /trial/pair.py \
+	--tmpfs /trial --ro-bind "${guest}/trial/trial.py" /trial/trial.py \
+	--ro-bind "${guest}/trial/pair.py" /trial/pair.py \
 	--ro-bind "${guest}/installed.py" /trial/installed.py \
 	--ro-bind "${guest}/chrome.lock" /trial/chrome.lock \
 	--ro-bind "${guest}/browse.lock" /trial/browse.lock --remount-ro /trial \
