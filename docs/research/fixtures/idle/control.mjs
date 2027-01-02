@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { temporaryTask } from "./temporary-task.ts";
-import { nodeStorage } from "./test-storage.mjs";
+import { nodeStorage } from "./test-storage.ts";
 
 const outcome = { failed: false, personNeeded: false };
 

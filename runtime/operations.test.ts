@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { test } from "vitest";
 import { refusals } from "../mcp/tools.ts";
 import { operations } from "./operations.ts";
-import { sqlite } from "./test-storage.mjs";
+import type { Refusal } from "./refusal.ts";
+import { sqlite } from "./test-storage.ts";
 import { unnamedProfile } from "./unnamed.ts";
 
 const scope = Object.freeze({ owner: "one", task: "first", authorization: "current" });
@@ -114,7 +115,7 @@ test("other scopes cannot observe status, affect progress or close the task", (t
       assert.throws(action, denied);
   }
   for (const digest of [false, [], "", "synthetic script", "x".repeat(64), click + "\n"])
-    assert.throws(() => ledger.accept(scope, id, digest), denied);
+    assert.throws(() => ledger.accept(scope, id, digest as string), denied);
   assert.throws(() => ledger.status(scope, id), denied);
   assert.equal(ledger.accept(scope, id, click).accepted, true);
   const other = { ...scope, owner: "other" };
@@ -168,7 +169,7 @@ test("multiple unknowns survive a profile save and restore without exposing raw 
 
 test("an unknown operation repeats only when the caller names the latest one", (t) => {
   const { ledger, id: first, restart } = open(t);
-  const lose = (id, ...rest) => {
+  const lose = (id: string, ...rest: [string, string?]) => {
     assert.equal(ledger.accept(scope, id, ...rest).accepted, true);
     ledger.dispatch(scope, id);
     return ledger.cancel(scope, id).next;
@@ -176,7 +177,7 @@ test("an unknown operation repeats only when the caller names the latest one", (
   assert.throws(() => ledger.accept(scope, first, click, crypto.randomUUID()), denied);
   const second = lose(first, click);
   for (const repeats of [undefined, null, "", second, crypto.randomUUID(), true])
-    assert.throws(() => ledger.accept(scope, second, click, repeats), denied);
+    assert.throws(() => ledger.accept(scope, second, click, repeats as string), denied);
   // The marker must belong to the same normalized operation.
   assert.throws(() => ledger.accept(scope, second, read, first), denied);
   assert.equal(ledger.status(scope).next, second);
@@ -237,7 +238,7 @@ test("status can tell how a completed operation ended after a restart", (t) => {
   ledger.accept(scope, id, click);
   ledger.dispatch(scope, id);
   for (const outcome of [{}, { failed: true }, { failed: 1, personNeeded: 0 }])
-    assert.throws(() => ledger.complete(scope, id, outcome), denied);
+    assert.throws(() => ledger.complete(scope, id, outcome as typeof ended), denied);
   const { next } = ledger.complete(scope, id, { failed: true, personNeeded: false });
   ledger.accept(scope, next, read);
   ledger.dispatch(scope, next);
@@ -257,9 +258,9 @@ test("status can tell how a completed operation ended after a restart", (t) => {
   });
 });
 
-const refused = (reason, action, operation) => {
+const refused = (reason: string, action: () => unknown, operation?: string) => {
   assert(Object.hasOwn(refusals, reason));
-  assert.throws(action, (error) => {
+  assert.throws(action, (error: Refusal) => {
     assert.deepEqual([error.reason, error.operation], [reason, operation]);
     return true;
   });

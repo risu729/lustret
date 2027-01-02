@@ -10,6 +10,6 @@
     "types": ["node", "@cloudflare/workers-types"]
   },
   "include": ["*.ts"],
-  "exclude": ["*.test.ts", "*.fixture.ts"],
+  "exclude": ["*.test.ts", "*.fixture.ts", "test-*.ts", "engine.ts", "built.ts"],
   "references": [{ "path": "../mcp" }, { "path": "../managed" }]
 }

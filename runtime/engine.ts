@@ -35,7 +35,7 @@ export async function engine(path, local) {
   let closed = false;
 
   async function create(incoming, name) {
-    const container = await json(incoming);
+    const container = (await json(incoming)) as { Image: string; HostConfig?: object };
     const { Image: image } = container;
     container.Image = local.get(image) ?? image;
     container.HostConfig = { ...container.HostConfig, SecurityOpt };

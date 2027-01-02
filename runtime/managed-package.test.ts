@@ -3,6 +3,9 @@ import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
 import { openSupervisor } from "./guest.ts";
 import { prepareManaged } from "./managed-package.ts";
+import { streamOf } from "./test-streams.ts";
+
+type Options = Parameters<typeof prepareManaged>[0];
 
 const commandFor = (user) => [
   "/usr/bin/setpriv",
@@ -30,11 +33,19 @@ const fail = () => {
   throw new Error("synthetic internal detail");
 };
 const checkAll = (inputs, check) => Promise.all(inputs.map(check));
-const asset = (body = bytes) => new Response(body, { headers: { "Content-Length": "4" } });
+const asset = (body: BodyInit = bytes) =>
+  new Response(body, { headers: { "Content-Length": "4" } });
 const stalled = (cancel) => new Response(new ReadableStream({ cancel }));
 
 // The guest owns digest and file verification. Simulate only exec and the asset binding.
-function fixture({ status = 3, exit = 0, fetch = asset, sink = {}, launch } = {}) {
+interface Fixture {
+  status?: number | Promise<number>;
+  exit?: number | Promise<number>;
+  fetch?: () => unknown;
+  sink?: UnderlyingSink;
+  launch?: Promise<unknown>;
+}
+function fixture({ status = 3, exit = 0, fetch = asset, sink = {}, launch }: Fixture = {}) {
   const lease = new AbortController();
   const commands = [];
   const requests = [];
@@ -65,8 +76,8 @@ function fixture({ status = 3, exit = 0, fetch = asset, sink = {}, launch } = {}
       return fetch();
     },
   };
-  const run = (input = {}) =>
-    prepareManaged({ release, assets, container, signal: lease.signal, ...input });
+  const given = { release, assets, container, signal: lease.signal } as unknown as Options;
+  const run = (input: Partial<Options> = {}) => prepareManaged({ ...given, ...input });
   return { run, lease, commands, requests, received, stdin };
 }
 
@@ -77,7 +88,7 @@ test("the supervisor has one fixed role, two control pipes and no dynamic argume
       calls.push(call);
       return 1;
     },
-  };
+  } as unknown as Options["container"];
   const lease = new AbortController();
   const { signal } = lease;
   assert.equal(await openSupervisor(container, signal), 1);
@@ -203,7 +214,7 @@ test("short, oversized, trailing and non-byte chunks never get a successful EOF"
       [["text"], []],
     ],
     async ([parts, sent]) => {
-      const f = fixture({ fetch: () => asset(ReadableStream.from(parts)) });
+      const f = fixture({ fetch: () => asset(streamOf(parts)) });
       await assert.rejects(f.run(), denied);
       assert.deepEqual(f.received, [...sent, "abort"]);
       assert.ok(f.commands[1].options.signal.aborted);
@@ -247,7 +258,7 @@ test("a stalled response is cancelled on lease loss or a failed installer", asyn
 });
 
 test("a final write that finishes after cancellation cannot send a successful EOF", async () => {
-  const write = Promise.withResolvers();
+  const write = Promise.withResolvers<void>();
   const f = fixture({ sink: { write: () => write.promise } });
   const running = f.run();
   await turn();
@@ -261,8 +272,8 @@ test("a final write that finishes after cancellation cannot send a successful EO
 });
 
 test("a transfer failure interrupts the guest without waiting for its exit", async () => {
-  const late = Promise.withResolvers();
-  const f = fixture({ sink: { write: fail }, exit: late.promise });
+  const late = Promise.withResolvers<void>();
+  const f = fixture({ sink: { write: fail }, exit: late.promise as Promise<never> });
   await assert.rejects(f.run(), denied);
   assert.ok(f.commands[1].options.signal.aborted);
   late.reject(new Error("late guest failure"));
@@ -271,7 +282,7 @@ test("a transfer failure interrupts the guest without waiting for its exit", asy
 
 for (const stage of ["exit", "close"]) {
   test(`a successful launch waits for the pending ${stage}`, async () => {
-    const gate = Promise.withResolvers();
+    const gate = Promise.withResolvers<any>();
     const f = fixture(
       stage === "exit" ? { exit: gate.promise } : { sink: { close: () => gate.promise } },
     );
@@ -286,7 +297,7 @@ for (const stage of ["exit", "close"]) {
 
 for (const stage of ["status", "fetch", "launch", "exit"]) {
   test(`lease loss during ${stage} rejects before a late success`, async () => {
-    const gate = Promise.withResolvers();
+    const gate = Promise.withResolvers<any>();
     const cancelled = vi.fn();
     const f = fixture(
       stage === "fetch" ? { fetch: () => gate.promise } : { [stage]: gate.promise },

@@ -225,7 +225,7 @@ cost:
 ### Links for the client
 
 `create_upload` and `create_download` return a link with 256 random bits from
-[`transfers.mjs`](../../runtime/transfers.ts). The bytes never pass through the
+[`transfers.ts`](../../runtime/transfers.ts). The bytes never pass through the
 model or the MCP reply. An agent sends or fetches them with any HTTP client, for
 example `curl`. Such a client has no login, so whoever has the link can use it.
 These choices are open to change:

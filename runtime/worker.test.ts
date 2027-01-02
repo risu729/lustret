@@ -10,15 +10,16 @@ import { parseReply } from "../mcp/tools.ts";
 import {
   ids,
   issue,
+  type Local,
   OBJECTS_KEY,
   runtimeId,
   signer,
   signingKeys,
   tokens,
-} from "./signer.fixture.mjs";
+} from "./signer.fixture.ts";
 
 const { outputFiles } = await build({
-  entryPoints: [new URL("worker.fixture.mjs", import.meta.url).pathname],
+  entryPoints: [new URL("worker.fixture.ts", import.meta.url).pathname],
   bundle: true,
   write: false,
   format: "esm",
@@ -39,7 +40,7 @@ const binding = (given) => ({
 
 // log gets every line that the Worker writes. second is whether there is another
 // network than the default one.
-function serve(directory, log = () => {}, second = true) {
+function serve(directory: string, log: (line: string) => void = () => {}, second = true) {
   return new Miniflare({
     cf: false,
     handleStructuredLogs: ({ message }) => log(message),
@@ -82,7 +83,7 @@ function serve(directory, log = () => {}, second = true) {
             handler: (request) => signingKeys(request) ?? assert.fail(request.url),
           },
         },
-      },
+      } as unknown as Local,
       signer,
     ],
   });
@@ -97,8 +98,9 @@ async function storage(t) {
 const sendAs = (server, headers, ...message) =>
   server.dispatchFetch("http://local/", { method: "POST", headers, body: JSON.stringify(message) });
 const send = (server, ...message) => sendAs(server, {}, ...message);
+type Tool = Parameters<typeof parseReply>[0];
 // Every reply must fit the contract with the public side.
-async function call(server, name, args = {}) {
+async function call(server: Miniflare, name: Tool, args: object = {}): Promise<any> {
   const response = await send(server, "OWNER", name, args);
   return parseReply(name, await response.json());
 }
@@ -152,7 +154,7 @@ test("tasks share the kept profiles of one owner", { timeout: 60_000 }, async (t
     [{ profile: "My shop" }, "unknown_profile"],
     [{ profile: crypto.randomUUID() }, "unknown_profile"],
     [{ profile, newProfile: "My shop" }, "two_profiles"],
-  ])
+  ] as [object, string][])
     // oxlint-disable-next-line no-await-in-loop -- Three local requests.
     assert.deepEqual(await call(server, "open_session", args), { refused: why });
   assert.equal((await call(server, "list_profiles")).profiles.length, 2);
@@ -433,7 +435,7 @@ test("only the earlier public Worker's binding is served", { timeout: 60_000 }, 
 });
 
 // Each with the reason in the answer.
-const refused = {
+const refused: Record<string, [string, () => string | Promise<string>]> = {
   "another Worker": ["sub", () => issue(audience, "e".repeat(32))],
   "this Worker itself": ["sub", () => issue(audience, runtimeId)],
   "another audience": ["aud", () => issue(otherAudience, ids.MCP_WORKER_ID)],
@@ -461,7 +463,9 @@ test("a token must name the earlier public Worker", { timeout: 60_000 }, async (
   const listed = JSON.stringify({ networks: ["default", "second"], profiles: [] });
   assert.deepEqual(await as(await issue(audience, ids.MCP_WORKER_ID)), [listed, 404]);
   const answers = await Promise.all(
-    Object.entries(refused).map(async ([name, [, make]]) => [name, await as(await make())]),
+    Object.entries(refused).map(
+      async ([name, [, make]]) => [name, await as(await make())] as const,
+    ),
   );
   for (const [name, answer] of answers)
     assert.deepEqual(answer, [`Unknown caller (${refused[name][0]})`, 500], name);
