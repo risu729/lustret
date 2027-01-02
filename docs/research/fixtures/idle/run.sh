@@ -32,7 +32,7 @@ exec timeout -k 8s 240s bwrap \
 	--ro-bind "${chrome}" /opt/google/chrome --ro-bind "${goroot}" /opt/go --ro-bind "${node}" /opt/node \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
 	--perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
-	--tmpfs /trial --ro-bind "${sourceRoot}/docs/research/fixtures/delivery/trial.py" /trial/trial.py \
+	--tmpfs /trial --ro-bind "${sourceRoot}/guest/trial/trial.py" /trial/trial.py \
 	--ro-bind "${sourceRoot}/guest/chrome.lock" /trial/chrome.lock \
 	--ro-bind "${sourceRoot}/guest/supervisor/go.mod" /trial/go/go.mod \
 	--ro-bind "${sourceRoot}/guest/supervisor/main.go" /trial/go/main.go \
