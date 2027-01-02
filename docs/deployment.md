@@ -148,4 +148,5 @@ bindings. An older release of Pateat needs only its line in `pateat.lock`, but
 never one before 0.11.3: it refuses a catalog page of more than 64 items, which
 Recludat sends since
 [recludat#144](https://github.com/risu729/recludat/pull/144), so Pateat finds no
-account on any site.
+account on any site. One before 0.17.0 refuses the name of Bitwarden's cloud
+that Recludat sends now, and fills nothing either.

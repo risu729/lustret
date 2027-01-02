@@ -14,7 +14,7 @@ function check(token, audience) {
 
 class Operations extends RpcTarget {
   session() {
-    return { userId: "synthetic user", keyGeneration: "synthetic generation", region: "eu" };
+    return { userId: "synthetic user", keyGeneration: "synthetic generation", server: "cloud-eu" };
   }
   request(session, body) {
     calls.push([session, body]);

@@ -665,7 +665,7 @@ return JSON.stringify([own, pages]);`,
   assert.deepEqual(body, {
     op: "scan",
     previous: null,
-    account: { connectionId: "primary", ...account, region: "eu" },
+    account: { connectionId: "primary", ...account, server: "cloud-eu" },
   });
   const headers = { "content-type": "application/json", "content-length": "2" };
   assert.deepEqual(written, ["PUT", "http://pateat.invalid/v1/settings?synthetic", headers, "{}"]);
