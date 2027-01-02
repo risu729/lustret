@@ -28,7 +28,7 @@ class Operations extends RpcTarget {
 
 export class Browser extends WorkerEntrypoint {
   open(token) {
-    check(token, "recludat-vault/browser-v1");
+    check(token, "recludat/browser-v1");
     return new Operations();
   }
 }

@@ -57,12 +57,8 @@ export default defineConfig({
       // that the token names this Worker.
       PATEAT: bindings.json(receipt),
       ASSETS: bindings.assets(),
-      VAULT: bindings.worker({
-        worker: "recludat-vault",
-        exportName: "Browser",
-        props: { consumer: "lustret-runtime", scope: "browser-v1" },
-      }),
-      VAULT_TOKEN: bindings.oidcToken({ audience: "recludat-vault/browser-v1" }),
+      VAULT: bindings.worker({ worker: "recludat", exportName: "Browser" }),
+      VAULT_TOKEN: bindings.oidcToken({ audience: "recludat/browser-v1" }),
       SERVICE: bindings.worker({
         worker: "pateat-api",
         exportName: "ManagedBrowser",
