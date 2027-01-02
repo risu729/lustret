@@ -14,6 +14,11 @@ private routes, traces and real account identifiers out of the repository,
 logs and uploaded artifacts. Do not distribute a Chrome image or its layers
 through public artifacts or shared caches.
 
+Prevent sites from taking Lustret for a bot and blocking it. Whether a site
+forbids automation is no argument against a change for this, by the owner's
+decision of 2027-01-02. Show the owner what such a change costs, with
+measurements, before you merge it.
+
 Keep browser operations separate from vault enrollment and management. Review
 changes to public access, production credentials, paid resources and deployment
 permissions with the owner before enabling them.
