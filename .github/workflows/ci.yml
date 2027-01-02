@@ -53,9 +53,6 @@ jobs:
             tasks+=(::: check:image ::: check:runtime)
           fi
           mise run --continue-on-error "${tasks[@]}"
-      - name: Temporary trial of the release's image test
-        shell: bash
-        run: bash .github/scripts/check-image.sh --built
   security:
     name: Security
     # The CodeQL gate before a production deployment.
