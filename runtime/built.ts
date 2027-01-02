@@ -16,7 +16,7 @@ import { Miniflare } from "miniflare";
 import { build, id, pack, release } from "../managed/release.fixture.ts";
 import { verifyManaged } from "../managed/verify.ts";
 import { docker, engine } from "./engine.ts";
-import { ids, type Local, OBJECTS_KEY, runtimeId, signer, tokens } from "./signer.fixture.ts";
+import { type Local, OBJECTS_KEY, runtimeId, signer, tokens } from "./signer.fixture.ts";
 
 const settings = {
   MCP_HOST: "mcp.example.test",
@@ -24,7 +24,6 @@ const settings = {
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
   FILES_HOST: "files.example.test",
-  ...ids,
   OBJECTS_KEY,
 };
 
