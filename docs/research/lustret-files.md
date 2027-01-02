@@ -156,10 +156,11 @@ the guest holds no storage key.
   is no save without that, so that no copy of the disk has files of a task.
 - A task may write 20 GiB in total. A rename counts again, and so does a part
   that is sent twice. A file that no longer fits is refused before its first
-  part. One task lists 100 files. Others are not stored. Everything in both
+  part. One task lists 100 files, the first ones by name. Others are not stored,
+  and one that was on the list before loses its ID. Everything in both
   folders also has to fit on the disk of the Container, which has 16 GB.
 - A name can have 255 bytes, which is the limit of Linux. That is 85 letters of
-  Japanese.
+  Japanese. Chrome saved no download with a name of more than 244 bytes.
 - The files and all records of a task are deleted a day after it ends. A task
   that nobody ends could go on for a day, so there it takes two days from the
   last save. The parts of an upload that was cut are not files yet. R2 deletes
@@ -199,11 +200,15 @@ no public documentation, so an update of Chrome can drop it. The
 [local run](lustret.md#building-the-worker) covers downloads from a page over
 plain HTTP, but has no HTTPS site.
 
-Chrome can also hold back a file that Safe Browsing calls dangerous. With
-`allow` it did not ask. A `.exe`, `.jar`, `.deb` and `.sh` from loopback
-arrived, but the trials do not show whether Chrome could ask Safe Browsing
-there. A file that is held back is not in `files`, and the owner can confirm it
-on the screen page.
+Chrome still holds back some files that arrived with `allow`. Of 21 types of
+files from an HTTPS page, among them `.exe`, `.jar` and `.deb`, only `.crx` did
+not arrive, also with Safe Browsing off. The trials do not show whether Chrome
+could ask Safe Browsing about the others. A file that is held back is not in
+`files`. The owner can confirm it on the screen page, and the description of
+`execute` tells the agent to ask for that.
+
+The names have to be a little shorter. One of 240 bytes worked twice. With one
+of 244 bytes only the first file was left.
 
 #### The earlier mount
 

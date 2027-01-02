@@ -338,7 +338,9 @@ credentials. The second one also builds the browser image and
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
 starts from that copy. Another task keeps a download in its
-[folder for files](lustret-files.md#the-files-in-the-guest). One reaches a
+[folder for files](lustret-files.md#the-files-in-the-guest). One downloads two
+[files with the same name](lustret-files.md#downloads-with-the-same-name), also
+over plain HTTP. One reaches a
 synthetic site through the [site relay](lustret-files.md#the-site-relay). One
 installs a synthetic extension, which alone reaches a
 [synthetic vault and service](lustret-pateat.md#startup-and-subsequent-reads).
