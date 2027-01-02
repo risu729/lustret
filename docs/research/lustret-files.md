@@ -176,14 +176,14 @@ the log had no failure:
 
 - An upload of 50 MB took 7.6 seconds from a cloud machine. The first script
   gave it to a page.
-- The page then downloaded 300 MB of random bytes, which makes ten parts. The
+- The page then downloaded 300 MB of random bytes, which makes nine parts. The
   script took 12.8 seconds. The whole operation took 27.8, so getting the upload
   and storing the download took 15 at most. The reply listed the file. A client
   fetched it in 21 seconds.
 - A script that saves a screenshot into `out/` took 0.4 seconds in total.
 - After three minutes without use the browser was saved in 8.6 seconds. The next
-  one had all files again, and its first script was done 5.9 seconds after the
-  call.
+  one had both downloads again, and its first script was done 5.9 seconds after
+  the call.
 
 The longest possible request and files above 300 MB have not been measured.
 
