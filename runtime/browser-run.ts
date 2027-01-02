@@ -1,4 +1,5 @@
 import { type Executor, openSupervisor, type Piped } from "./guest.ts";
+import type { Scope } from "./operations.ts";
 
 const shown = "screen\n";
 const started = `${shown}started\n`;
@@ -181,11 +182,12 @@ export async function startBrowser({ container, lease, waitUntil, attend }: Opti
 
 interface Idle<Saved> {
   task: {
-    beginIdleStop(revision: number): number;
-    saved(revision: number, snapshot: string): Saved;
-    status(): unknown;
-    end(): void;
+    beginIdleStop(scope: Scope, revision: number): number;
+    saved(scope: Scope, revision: number, snapshot: string): Saved;
+    status(scope: Scope): unknown;
+    end(scope: Scope): void;
   };
+  scope: Scope;
   revision: number;
   lease: AbortSignal;
   browser: { close(): Promise<void> };
@@ -197,7 +199,7 @@ interface Idle<Saved> {
 // browser's disk while the guest manager is alive. stop resolves only after
 // confirmed guest shutdown and must settle within its own time limit.
 export async function saveIdle<Saved>(idle: Idle<Saved>) {
-  const { task, revision, lease, browser, guest } = idle;
+  const { task, scope, revision, lease, browser, guest } = idle;
   let stopping: Promise<void> | undefined;
   const stop = () => (stopping ??= Promise.try(() => guest.stop()));
 
@@ -205,7 +207,7 @@ export async function saveIdle<Saved>(idle: Idle<Saved>) {
   async function abandon() {
     let ended = true;
     try {
-      task.end();
+      task.end(scope);
     } catch {
       ended = false;
     }
@@ -220,10 +222,10 @@ export async function saveIdle<Saved>(idle: Idle<Saved>) {
 
   let saving: number;
   try {
-    saving = task.beginIdleStop(revision);
+    saving = task.beginIdleStop(scope, revision);
   } catch (error) {
     try {
-      task.status();
+      task.status(scope);
     } catch {
       // The task has expired or ended. Its browser must not keep running.
       await abandon();
@@ -244,7 +246,7 @@ export async function saveIdle<Saved>(idle: Idle<Saved>) {
     await Promise.race([lost.promise, stop()]);
     // Publish in the same turn as this check.
     lease.throwIfAborted();
-    return task.saved(saving, handle);
+    return task.saved(scope, saving, handle);
   } catch (error) {
     await abandon();
     throw new Error("Unsaved temporary profile", { cause: error });

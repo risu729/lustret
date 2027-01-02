@@ -337,7 +337,7 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   t.onTestFinished(() => server.dispose());
   const list = (until) => visit(server, "", until, "/live");
   const page = await list(Date.now() + 60_000);
-  assert.deepEqual(await page.next(), { browsers: 5, profiles: [], tasks: [] });
+  assert.deepEqual(await page.next(), { browsers: 5, profiles: [], tasks: [], stopped: [] });
   page.type("ping");
   assert.equal(await page.next(), "pong");
   const { task, next, profile } = await create(server);

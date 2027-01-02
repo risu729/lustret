@@ -3,13 +3,13 @@ import { test } from "vitest";
 import { unnamedProfile } from "./unnamed.ts";
 
 import { sqlite } from "./test-storage.ts";
-import { taskTables } from "./task-tables.ts";
 
 const day = 86_400_000;
+const scope = Object.freeze({ owner: "alice", task: "one", authorization: "first" });
 const denied = /Unavailable/u;
 
 function fixture(t) {
-  const db = sqlite(t, taskTables);
+  const db = sqlite(t);
   let at = 100;
   return {
     open: () => unnamedProfile(db.open(), () => at),
@@ -21,43 +21,53 @@ function fixture(t) {
 }
 
 function idle(profile) {
-  const revision = profile.start();
-  const saving = profile.beginIdleStop(revision);
-  return profile.saved(saving, "copy");
+  const revision = profile.start(scope);
+  const saving = profile.beginIdleStop(scope, revision);
+  return profile.saved(scope, saving, "copy");
 }
 
-test("a saved copy can be resumed after a restart", (t) => {
+test("resume survives a restart only for the same owner, task and authorization", (t) => {
   const f = fixture(t);
   const revision = idle(f.open());
   const profile = f.open();
-  assert.deepEqual(profile.status(), { phase: "idle", revision, expiresAt: day + 100 });
-  assert.equal(profile.resume(revision).snapshot, "copy");
+  for (const change of [{ owner: "bob" }, { task: "two" }, { authorization: "second" }]) {
+    const other = { ...scope, ...change };
+    for (const action of [
+      () => profile.start(other),
+      () => profile.status(other),
+      () => profile.resume(other, revision),
+      () => profile.end(other),
+    ])
+      assert.throws(action, denied);
+  }
+  assert.deepEqual(profile.status(scope), { phase: "idle", revision, expiresAt: day + 100 });
+  assert.equal(profile.resume(scope, revision).snapshot, "copy");
 });
 
 test("only an admitted operation can keep a task alive, including a resume just before expiry", (t) => {
   const f = fixture(t);
   const profile = f.open();
-  const first = profile.start();
+  const first = profile.start(scope);
   f.time(200);
-  const latest = profile.use(first);
+  const latest = profile.use(scope, first);
   f.time(300);
-  const saving = profile.beginIdleStop(latest);
+  const saving = profile.beginIdleStop(scope, latest);
   f.time(400);
-  const revision = profile.saved(saving, "one");
+  const revision = profile.saved(scope, saving, "one");
   f.time(day + 199);
-  assert.equal(profile.status().expiresAt, day + 200);
-  const restoring = profile.resume(revision);
+  assert.equal(profile.status(scope).expiresAt, day + 200);
+  const restoring = profile.resume(scope, revision);
   assert.equal(restoring.snapshot, "one");
   f.time(day + 350);
-  const active = profile.restored(restoring.revision);
-  assert.deepEqual(profile.status(), {
+  const active = profile.restored(scope, restoring.revision);
+  assert.deepEqual(profile.status(scope), {
     phase: "active",
     revision: active,
     expiresAt: 2 * day + 199,
   });
-  const next = profile.beginIdleStop(active);
-  const saved = profile.saved(next, "two");
-  assert.equal(profile.resume(saved).snapshot, "two");
+  const next = profile.beginIdleStop(scope, active);
+  const saved = profile.saved(scope, next, "two");
+  assert.equal(profile.resume(scope, saved).snapshot, "two");
 });
 
 test("expiry at exactly 24 hours survives an exception, restart and clock rollback", (t) => {
@@ -65,51 +75,51 @@ test("expiry at exactly 24 hours survives an exception, restart and clock rollba
   const profile = f.open();
   const revision = idle(profile);
   f.time(day + 100);
-  assert.throws(() => profile.resume(revision), denied);
+  assert.throws(() => profile.resume(scope, revision), denied);
   assert.equal(f.pointer(), null);
   f.time(101);
   const reopened = f.open();
-  assert.throws(() => reopened.status(), denied);
-  assert.throws(() => reopened.resume(revision), denied);
-  reopened.end();
-  assert.throws(() => reopened.start(), denied);
+  assert.throws(() => reopened.status(scope), denied);
+  assert.throws(() => reopened.resume(scope, revision), denied);
+  reopened.end(scope);
+  assert.throws(() => reopened.start(scope), denied);
 });
 
 test("a delayed save or timer cannot renew an expired task", (t) => {
   const f = fixture(t);
   const profile = f.open();
-  const saving = profile.beginIdleStop(profile.start());
+  const saving = profile.beginIdleStop(scope, profile.start(scope));
   f.time(day + 100);
-  assert.throws(() => profile.saved(saving, "late"), denied);
+  assert.throws(() => profile.saved(scope, saving, "late"), denied);
   assert.equal(f.pointer(), null);
   f.time(102);
-  assert.throws(() => profile.saved(saving, "late"), denied);
+  assert.throws(() => profile.saved(scope, saving, "late"), denied);
 });
 
 test("concurrent callbacks are stale even within one millisecond", (t) => {
   const f = fixture(t);
   const profile = f.open();
-  const first = profile.start();
-  const latest = profile.use(first);
-  assert.throws(() => profile.beginIdleStop(first), denied);
-  assert.throws(() => profile.saved(latest, "no-idle-stop"), denied);
-  const saving = profile.beginIdleStop(latest);
-  assert.throws(() => profile.use(saving), denied);
-  assert.throws(() => profile.resume(saving), denied);
-  const saved = profile.saved(saving, "first");
-  assert.throws(() => profile.saved(saving, "second"), denied);
-  const restoring = profile.resume(saved);
+  const first = profile.start(scope);
+  const latest = profile.use(scope, first);
+  assert.throws(() => profile.beginIdleStop(scope, first), denied);
+  assert.throws(() => profile.saved(scope, latest, "no-idle-stop"), denied);
+  const saving = profile.beginIdleStop(scope, latest);
+  assert.throws(() => profile.use(scope, saving), denied);
+  assert.throws(() => profile.resume(scope, saving), denied);
+  const saved = profile.saved(scope, saving, "first");
+  assert.throws(() => profile.saved(scope, saving, "second"), denied);
+  const restoring = profile.resume(scope, saved);
   assert.equal(restoring.snapshot, "first");
   assert.equal(f.pointer(), null);
   const restarted = f.open();
-  assert.throws(() => restarted.resume(saved), denied);
-  assert.throws(() => restarted.use(restoring.revision), denied);
-  assert.throws(() => restarted.beginIdleStop(restoring.revision), denied);
-  const active = restarted.restored(restoring.revision);
-  assert.throws(() => restarted.restored(restoring.revision), denied);
-  const next = restarted.beginIdleStop(active);
-  assert.throws(() => restarted.saved(saving, "old"), denied);
-  restarted.saved(next, "new");
+  assert.throws(() => restarted.resume(scope, saved), denied);
+  assert.throws(() => restarted.use(scope, restoring.revision), denied);
+  assert.throws(() => restarted.beginIdleStop(scope, restoring.revision), denied);
+  const active = restarted.restored(scope, restoring.revision);
+  assert.throws(() => restarted.restored(scope, restoring.revision), denied);
+  const next = restarted.beginIdleStop(scope, active);
+  assert.throws(() => restarted.saved(scope, saving, "old"), denied);
+  restarted.saved(scope, next, "new");
   assert.equal(f.pointer(), "new");
 });
 
@@ -117,12 +127,14 @@ test("closing before the first command rejects a delayed start, even after resta
   const f = fixture(t);
   const profile = f.open();
   f.time(Number.NaN);
-  profile.end();
+  assert.throws(() => profile.end({ ...scope, owner: "" }), denied);
+  profile.end(scope);
   f.time(100);
   const reopened = f.open();
-  assert.throws(() => reopened.start(), denied);
-  assert.throws(() => reopened.status(), denied);
-  reopened.end();
+  assert.throws(() => reopened.start(scope), denied);
+  assert.throws(() => reopened.status(scope), denied);
+  assert.throws(() => reopened.end({ ...scope, task: "two" }), denied);
+  reopened.end(scope);
   assert.equal(f.pointer(), null);
 });
 
@@ -130,41 +142,44 @@ for (const phase of ["active", "saving", "idle", "restoring"]) {
   test("closing or revoking a task while " + phase + " wins over a late callback", (t) => {
     const f = fixture(t);
     const profile = f.open();
-    let rev = profile.start();
-    if (phase !== "active") rev = profile.beginIdleStop(rev);
-    if (phase === "idle" || phase === "restoring") rev = profile.saved(rev, "copy");
-    if (phase === "restoring") rev = profile.resume(rev).revision;
-    assert.equal(profile.status().phase, phase);
-    profile.end();
+    let rev = profile.start(scope);
+    if (phase !== "active") rev = profile.beginIdleStop(scope, rev);
+    if (phase === "idle" || phase === "restoring") rev = profile.saved(scope, rev, "copy");
+    if (phase === "restoring") rev = profile.resume(scope, rev).revision;
+    assert.equal(profile.status(scope).phase, phase);
+    profile.end(scope);
     const reopened = f.open();
-    reopened.end();
+    reopened.end(scope);
     assert.equal(f.pointer(), null);
     for (const action of [
-      () => reopened.use(rev),
-      () => reopened.beginIdleStop(rev),
-      () => reopened.saved(rev, "late"),
-      () => reopened.resume(rev),
-      () => reopened.restored(rev),
-      () => reopened.start(),
+      () => reopened.use(scope, rev),
+      () => reopened.beginIdleStop(scope, rev),
+      () => reopened.saved(scope, rev, "late"),
+      () => reopened.resume(scope, rev),
+      () => reopened.restored(scope, rev),
+      () => reopened.start(scope),
     ])
       assert.throws(action, denied);
   });
 }
 
-test("a failed clock does not move the task forward or block revocation", (t) => {
+test("invalid input and a failed clock do not move the task forward or block revocation", (t) => {
   const f = fixture(t);
   const profile = f.open();
-  const rev = profile.start();
+  for (const invalid of ["", "s".repeat(257), 2, undefined]) {
+    assert.throws(() => profile.start({ ...scope, task: invalid as string }), denied);
+  }
+  const rev = profile.start(scope);
   for (const at of [99, -1, 0.5, Number.NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
     f.time(at);
-    assert.throws(() => profile.use(rev), denied);
+    assert.throws(() => profile.use(scope, rev), denied);
   }
   f.time(100);
-  const saving = profile.beginIdleStop(rev);
-  assert.throws(() => profile.saved(saving, ""), denied);
-  assert.throws(() => profile.saved(saving, {} as string), denied);
-  assert.equal(profile.status().revision, saving);
+  const saving = profile.beginIdleStop(scope, rev);
+  assert.throws(() => profile.saved(scope, saving, ""), denied);
+  assert.throws(() => profile.saved(scope, saving, {} as string), denied);
+  assert.equal(profile.status(scope).revision, saving);
   f.time(Number.NaN);
-  profile.end();
+  profile.end(scope);
   assert.equal(f.pointer(), null);
 });

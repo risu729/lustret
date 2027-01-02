@@ -3,12 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { TestContext } from "vitest";
-import { migrate, type Step } from "./migrations.ts";
 
 // Run the production statements on disk. Model transactionSync with the same
 // commit-on-return and rollback-on-throw behavior, including on expiry.
-// steps are for the tables of a store that does not make them itself.
-export function sqlite(t: TestContext, steps: Step[] = []) {
+export function sqlite(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "task-"));
   const file = join(root, "task.sqlite");
   let db: DatabaseSync;
@@ -20,7 +18,7 @@ export function sqlite(t: TestContext, steps: Step[] = []) {
   function open() {
     db?.close();
     db = new DatabaseSync(file);
-    return steps.length ? migrate(nodeStorage(db), steps) : nodeStorage(db);
+    return nodeStorage(db);
   }
   return { open, read: (query: string): any[] => db.prepare(query).all() };
 }

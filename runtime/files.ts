@@ -37,6 +37,14 @@ interface Options {
 
 export type TaskFiles = ReturnType<typeof taskFiles>;
 export function taskFiles({ sql, bucket, prefix, issue }: Options) {
+  sql.exec(`CREATE TABLE IF NOT EXISTS files (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL, etag TEXT NOT NULL
+  )`);
+  sql.exec(`CREATE TABLE IF NOT EXISTS files_written (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), bytes INTEGER NOT NULL
+  )`);
+  // Every link that was given out. Its upload may not have come.
+  sql.exec("CREATE TABLE IF NOT EXISTS uploads (path TEXT PRIMARY KEY)");
   const known = () =>
     new Map(
       sql

@@ -303,17 +303,18 @@ owner's scope before consequential actions.
 
 The [private SQLite prototype](../../runtime/operations.ts) serializes one
 operation per task. Status reports the oldest unresolved operation even after
-newer actions. An interruption cancels accepted work and marks dispatched work
-unknown. Identical input with a new ID stays blocked until the coordinator
-verifies the outcome independently or the agent names the latest matching
-unknown operation in `repeats`. Naming it says that the agent checked the page
-and repeats it on purpose. A refusal reports the ID to name. The earlier
-operation stays unknown, even if the repeat succeeds. A previous ID only returns
-status and a result that is still kept. The
+newer actions. Recovery cancels accepted work and marks dispatched work unknown.
+Identical input with a new ID stays blocked until the coordinator verifies the
+outcome independently or the agent names the latest matching unknown operation
+in `repeats`. Naming it says that the agent checked the page and repeats it on
+purpose. A refusal reports the ID to name. The earlier operation stays unknown,
+even if the repeat succeeds. A previous ID only returns status and a result that
+is still kept, even after reconciliation. The
 [restart trial](runtime.md#streamable-http-on-loopback) uses a fixed button and
-a synthetic task. A real coordinator must check the current lease, bind
-normalized inputs and stop the old guest from acting. Neither the storage API
-nor the trial publishes a tool.
+a synthetic task. A real coordinator must supply the authenticated scope, check
+the current lease, bind normalized inputs, stop the old guest from acting and
+restrict who can report reconciliation. Neither the storage API nor the trial
+publishes a tool.
 
 Compare the
 [cancellation results](https://github.com/risu729/handbook/blob/main/research/mcp/cancellation.md)
@@ -547,8 +548,9 @@ an interrupted restore cannot be reconciled, end that task. A crash
 cannot authorize another attempt with the consumed copy.
 
 Explicit close and revocation invalidate the task even before the first
-operation or during a save or restore. At the deadline, refuse access and
-discard the restore reference on the next check. Leave the stored bytes to
+operation or during a save or restore. End it using its original authorization
+generation. At the deadline, refuse access and discard the restore
+reference on the next check. Leave the stored bytes to
 [Cloudflare's normal expiry](https://developers.cloudflare.com/containers/guides/snapshots/#understand-retention),
 30 days after creation or the last restore. No deletion service is required.
 

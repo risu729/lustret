@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { taskFiles, valid } from "./files.ts";
 import { sqlite } from "./test-storage.ts";
-import { taskTables } from "./task-tables.ts";
 
 const prefix = "tasks/one/";
 
 const issue = async ({ key }) => ({ url: key });
 function setup(t) {
-  const { sql } = sqlite(t, taskTables).open();
+  const { sql } = sqlite(t).open();
   const objects = new Map();
   const bucket = {
     head: async (key) => objects.get(key) ?? null,

@@ -8,10 +8,15 @@ import { Refusal } from "./refusal.ts";
 import { keepScreen } from "./screen.ts";
 import { session } from "./session.ts";
 import { sqlite } from "./test-storage.ts";
-import { taskTables } from "./task-tables.ts";
 
 const minute = 60_000;
 const day = 86_400_000;
+const scope = {
+  owner: "synthetic",
+  task: crypto.randomUUID(),
+  authorization: "current",
+  profile: null,
+};
 const page = (id, title = "Synthetic") => ({ id, title });
 const outcome = (extra = {}) => ({
   failed: false,
@@ -97,7 +102,7 @@ function setup(
   t: TestContext,
   { run = () => outcome(), profile = null, pool, wait = turn, ...faults }: Setup = {},
 ): World {
-  const db = sqlite(t, taskTables);
+  const db = sqlite(t);
   const shared: Pool = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
   shared.tasks ??= new Map();
   const id = crypto.randomUUID();
@@ -229,7 +234,6 @@ function setup(
   // A new instance over the same storage, as after a deployment.
   state.reopen = () => {
     state.task = session({
-      task: id,
       storage: stored(),
       guest: guest as unknown as Options["guest"],
       files: files as unknown as Options["files"],
@@ -279,7 +283,7 @@ function setup(
   state.reached = (name) => eventually(() => state.names().includes(name));
   state.reopen();
   shared.tasks.set(id, state);
-  const opened = state.task.open(profile);
+  const opened = state.task.open({ ...scope, task: id, profile });
   // The Worker adds the network.
   v.parse(outputs.open_session, { ...opened, network: "default" });
   state.first = opened.next;
@@ -319,7 +323,7 @@ function gate() {
 test("opening starts nothing and the first script starts one browser", async (t) => {
   const state = setup(t);
   const { task, call, first, log } = state;
-  assert.throws(() => task.open(null));
+  assert.throws(() => task.open(scope));
   const before = await call("status");
   assert.equal(before.browser, "not_started");
   assert.equal(before.next, first);
@@ -438,7 +442,7 @@ test("a result waits for a caller that has given up until the next operation", a
 test("a task that was never opened refuses every call", async (t) => {
   const state = setup(t);
   const empty = session({
-    storage: sqlite(t, taskTables).open(),
+    storage: sqlite(t).open(),
     guest: {},
     browsers: {},
     setAlarm: assert.fail,
@@ -2361,6 +2365,24 @@ test("a script that is faster than the owner's start goes on", async (t) => {
   assert.equal(state.pool.statistics(0).taken, 0);
 });
 
+test("a request of the earlier version keeps its text", async (t) => {
+  const state = setup(t, { run: asking });
+  await state.execute(state.first);
+  await state.until(state.at + 12 * minute);
+  const { sql } = state.db.open();
+  sql.exec(`CREATE TABLE takeover (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), message TEXT, address TEXT,
+    ended INTEGER NOT NULL
+  )`);
+  sql.exec("INSERT INTO takeover SELECT 1, message, address, 0 FROM request");
+  sql.exec("DROP TABLE request");
+  state.reopen();
+  const screen = visit(state);
+  assert.deepEqual(screen.now().request, request);
+  await screen.start();
+  assert.equal(screen.now().hands.lost, address);
+});
+
 test("an owner who stays has an hour", async (t) => {
   const { state, screen } = await takeOver(t);
   const wait = async (left) => {
@@ -2418,24 +2440,24 @@ test("the owner finds a browser that stopped by itself and its last page", async
     .keys()
     .map((id) => ({ task: id }))
     .next().value;
-  const list = () => state.pool.overview().tasks;
-  const states = () => list().map((one) => one.state);
+  const list = () => {
+    const { tasks, stopped } = state.pool.overview();
+    return [tasks.map((one) => one.state), stopped];
+  };
   const { next } = await state.execute(state.first);
   await turn();
-  assert.deepEqual(states(), ["idle"]);
+  assert.deepEqual(list(), [["idle"], []]);
   const until = state.at + day;
   await state.until(state.at + 4 * minute);
   await turn();
-  assert.deepEqual(list(), [
-    { task, profile: null, state: "stopped", running: false, since: null, until },
-  ]);
+  assert.deepEqual(list(), [[], [{ task, profile: null, until }]]);
   const screen = visit(state);
   assert.deepEqual(
     [screen.now().browser, screen.now().startable, screen.now().lost],
     ["stopped", true, site],
   );
   assert.equal((await screen.start()).hands.lost, site);
-  assert.deepEqual(states(), ["owner"]);
+  assert.deepEqual(list(), [["owner"], []]);
 
   // An owner who opened nothing finds the same page after the next stop.
   last = null;
@@ -2458,7 +2480,7 @@ test("the owner finds a browser that stopped by itself and its last page", async
   assert.equal("lost" in screen.now(), false);
   await state.call("close_session");
   await turn();
-  assert.deepEqual(states(), []);
+  assert.deepEqual(list(), [[], []]);
 });
 
 test("no last page stays after the site data is cleared or the task is closed", async (t) => {

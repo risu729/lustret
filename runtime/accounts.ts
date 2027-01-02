@@ -42,6 +42,10 @@ interface Waiting {
 // sign-in of each tab. The vault itself decides nothing here: a name is only a
 // wish, and Pateat checks that the item belongs to the site.
 export function namedAccounts(sql: SqlStorage, clock: () => number) {
+  // One JSON list. It outlives the browser, as the task does.
+  sql.exec(`CREATE TABLE IF NOT EXISTS accounts (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), named TEXT NOT NULL
+  )`);
   // By Chrome's number of the tab, for the current browser only.
   const waiting = new Map<unknown, Waiting>();
   const runs = ({ notice, at }: Waiting) =>
@@ -71,7 +75,7 @@ export function namedAccounts(sql: SqlStorage, clock: () => number) {
       const { notice: given } = output;
       // Only a state that lets the agent choose has accounts.
       const { accounts: offered = [], ...rest } = { accounts: undefined, ...given };
-      // Pateat sends an empty list with some of the other states.
+      // Pateat up to 0.5.0 sends an empty list with other states.
       const chooses = given.state === "choose_account" || given.state === "unknown_account";
       const told = chooses ? given : (rest as Notice);
       // The same login, told again, does not get more time.
@@ -98,4 +102,3 @@ export function namedAccounts(sql: SqlStorage, clock: () => number) {
     },
   };
 }
-export type NamedAccounts = ReturnType<typeof namedAccounts>;

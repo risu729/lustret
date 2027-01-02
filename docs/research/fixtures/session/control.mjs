@@ -6,11 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ownerBrowsers } from "./browsers.ts";
 import { containerGuest } from "./container.ts";
-import { migrate } from "./migrations.ts";
 import { openTabs } from "./script.ts";
 import { session } from "./session.ts";
 import { accepts, container, copies, image, others, quiet, relay, until } from "./stand-in.mjs";
-import { taskTables } from "./task-tables.ts";
 import { nodeStorage } from "./test-storage.ts";
 
 const minute = 60_000;
@@ -66,8 +64,7 @@ function open(name) {
     },
   };
   const opened = session({
-    task: name,
-    storage: migrate(nodeStorage(new DatabaseSync(`/work/${name}.sqlite`)), taskTables),
+    storage: nodeStorage(new DatabaseSync(`/work/${name}.sqlite`)),
     guest: containerGuest({ container, image, prepare: async () => {}, files: kept }),
     files: { list: () => files },
     browsers: {
@@ -80,7 +77,8 @@ function open(name) {
     waitUntil: (work) => work,
     clock: () => at,
   });
-  ({ next } = opened.open("shared"));
+  const scope = { owner: "fixture", task: name, authorization: "current", profile: "shared" };
+  ({ next } = opened.open(scope));
   return opened;
 }
 let task = open("one");

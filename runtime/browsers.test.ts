@@ -70,6 +70,19 @@ test("one run holds a kept profile and gets its last copy once", (t) => {
   assert.deepEqual(fresh.take("6", "work"), { snapshot: "newer" });
 });
 
+test("a run from before tasks were recorded keeps its profile", (t) => {
+  const db = sqlite(t);
+  const { sql } = db.open();
+  sql.exec("CREATE TABLE runs (run TEXT PRIMARY KEY, profile TEXT UNIQUE)");
+  sql.exec("INSERT INTO runs VALUES ('1', 'work')");
+  ownerBrowsers(db.open());
+  const browsers = ownerBrowsers(db.open());
+  browsers.create("work", "For work");
+  assert.deepEqual(browsers.take("2", "work", "two"), { refused: "profile_in_use", holder: null });
+  browsers.release("1", unused);
+  assert.deepEqual(browsers.take("2", "work", "two"), { snapshot: null });
+});
+
 test("profiles are told apart by their IDs only", (t) => {
   const state = setup(t);
   const { browsers } = state;
@@ -268,6 +281,7 @@ test("the overview has every task that the owner can see something of", (t) => {
     browsers: 5,
     profiles: [{ id: "work", name: "For work", lastUsed: 100, keptUntil: null }],
     tasks: [two, { task: "one", profile: "work", state: "working", running: true, ...times }],
+    stopped: [],
   });
   browsers.release("1", saved("copy"));
   assert.equal(browsers.overview().profiles[0].keptUntil, 200 + 29 * day);
@@ -350,27 +364,6 @@ test("the use of each browser and of the owner's time is kept for 30 days", (t) 
   );
 });
 
-test("a use whose end was never recorded goes at the next start", (t) => {
-  const db = sqlite(t);
-  const browsers = ownerBrowsers(db.open(), () => 0);
-  browsers.take("1", null, "one");
-  browsers.take("2", null, "two");
-  const seen = { version: 1, profile: null, running: true, since: 0, until: null } as const;
-  browsers.tell("one", { ...seen, state: "owner" });
-  browsers.tell("two", { ...seen, state: "owner" });
-  db.read("DELETE FROM runs WHERE run = '2'");
-  db.read("DELETE FROM shown_tasks WHERE task = 'two'");
-  ownerBrowsers(db.open(), () => 0);
-  const left = db.read("SELECT kind, task FROM spans ORDER BY id");
-  assert.deepEqual(
-    left.map(({ kind, task }) => [kind, task]),
-    [
-      ["browser", "one"],
-      ["owner", "one"],
-    ],
-  );
-});
-
 test("the overview has the tasks whose browser can start again, until they end", (t) => {
   const state = setup(t, "work");
   const { browsers } = state;
@@ -380,15 +373,41 @@ test("the overview has the tasks whose browser can start again, until they end",
   browsers.tell("two", { ...stopped, profile: null, until: 2000 });
   // Nothing goes on in this one, and nothing can.
   browsers.tell("three", { ...stopped, until: null });
-  const shown = { state: "stopped", running: false, since: null };
-  const one = { task: "one", profile: "work", until: 1000, ...shown };
-  const two = { task: "two", profile: null, until: 2000, ...shown };
-  const list = () => browsers.overview().tasks;
-  assert.deepEqual(list(), [two, one]);
+  const one = { task: "one", profile: "work", until: 1000 };
+  const two = { task: "two", profile: null, until: 2000 };
+  const list = () => browsers.overview().stopped;
+  assert.deepEqual([browsers.overview().tasks, list()], [[], [two, one]]);
   state.at = 1000;
   assert.deepEqual(list(), [two]);
   browsers.tell("two", { ...stopped, version: 2, until: null });
   assert.deepEqual(list(), []);
+});
+
+test("an earlier version can run in between", (t) => {
+  const db = sqlite(t);
+  let at = 100;
+  const reopen = () => ownerBrowsers(db.open(), () => at);
+  let browsers = reopen();
+  browsers.create("work", "For work");
+  const owner = { version: 1, profile: "work", state: "owner", running: true } as const;
+  browsers.take("1", "work", "one");
+  browsers.tell("one", { ...owner, since: 100, until: null });
+  // What it writes: it knows neither the times nor the statistics.
+  const { sql } = db.open();
+  sql.exec("INSERT OR REPLACE INTO shown_tasks VALUES ('one', 2, 200, 'work', 'idle', 0)");
+  sql.exec("DELETE FROM runs");
+  at = 5 * day;
+  browsers = reopen();
+  const [seen] = browsers.overview().tasks;
+  assert.equal(seen, undefined);
+  at = 300;
+  assert.deepEqual(browsers.overview().tasks, [
+    { task: "one", profile: "work", state: "idle", running: false, since: null, until: null },
+  ]);
+  at = 5 * day;
+  // Nobody knows for how long the browser ran and the owner acted.
+  const { uses, taken } = browsers.statistics(0);
+  assert.deepEqual([uses, taken], [[], 0]);
 });
 
 const minutes = (time) => time / 60_000;

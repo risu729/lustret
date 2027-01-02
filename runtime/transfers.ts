@@ -1,5 +1,3 @@
-import { migrate, type Step } from "./migrations.ts";
-
 // Links that move one file between the owner's client and a task. The client
 // may hold no login, so whoever has the link can use it until it expires.
 const lifetime = 10 * 60 * 1000;
@@ -17,19 +15,14 @@ export interface Granted {
   etag?: string | null;
 }
 
-const tables: Step[] = [
-  (sql) => {
-    // etag is the version to download. An upload has none yet.
-    sql.exec(`CREATE TABLE IF NOT EXISTS links (
-      digest TEXT PRIMARY KEY, key TEXT NOT NULL, bytes INTEGER NOT NULL,
-      etag TEXT, expires INTEGER NOT NULL
-    )`);
-  },
-];
-
 // One instance for all tasks. An unknown link must not create an object.
 export function transferLinks(storage: DurableObjectStorage, clock: () => number = Date.now) {
-  const { sql } = migrate(storage, tables);
+  const { sql } = storage;
+  // etag is the version to download. An upload has none yet.
+  sql.exec(`CREATE TABLE IF NOT EXISTS links (
+    digest TEXT PRIMARY KEY, key TEXT NOT NULL, bytes INTEGER NOT NULL,
+    etag TEXT, expires INTEGER NOT NULL
+  )`);
   const expire = () => sql.exec("DELETE FROM links WHERE expires <= ?", clock());
   return {
     async issue({ key, bytes, etag = null }: Granted) {
