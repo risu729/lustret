@@ -104,9 +104,9 @@ adapter → R2 explicitly. The component trials do not establish this path.
 `/files/in` and `/files/out` in the guest are plain folders on the disk of its
 Container. [One program](../../guest/supervisor/src/bin/files/main.rs) carries
 files between them and the bucket. Each
-[order](../../runtime/sync.mjs) starts it anew, and it ends after it. It asks
+[order](../../runtime/sync.ts) starts it anew, and it ends after it. It asks
 a name that only the Container's HTTP intercept knows. The
-[Worker](../../runtime/guest-files.mjs) answers from an R2 binding and
+[Worker](../../runtime/guest-files.ts) answers from an R2 binding and
 puts the prefix of the task before every key. The intercept fixes the task, and
 the guest holds no storage key.
 
@@ -130,7 +130,7 @@ the guest holds no storage key.
   pieces, so its size does not decide how much memory this needs.
 - The program tells what has become of each file as soon as it knows, so one
   large file does not hide the others.
-- The task [records](../../runtime/files.mjs) a file only if the bucket has it
+- The task [records](../../runtime/files.ts) a file only if the bucket has it
   with the size and ETag that the guest reports. A file that changes later gets
   a new ID.
 - After a script the reply waits up to 20 seconds for this. A larger file
@@ -192,7 +192,7 @@ cost:
 ### Links for the client
 
 `create_upload` and `create_download` return a link with 256 random bits from
-[`transfers.mjs`](../../runtime/transfers.mjs). The bytes never pass through the
+[`transfers.ts`](../../runtime/transfers.ts). The bytes never pass through the
 model or the MCP reply. An agent sends or fetches them with any HTTP client, for
 example `curl`. Such a client has no login, so whoever has the link can use it.
 These choices are open to change:
@@ -271,7 +271,7 @@ Chrome uses an HTTP proxy inside its guest for every site. For each connection
 the [proxy](../../guest/supervisor/src/network.rs) opens a WebSocket to a name
 that only the Container's
 [HTTP intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
-knows. The [Worker](../../runtime/network.mjs) passes the destination as
+knows. The [Worker](../../runtime/network.ts) passes the destination as
 Chrome named it to the binding of the
 [network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/)
 that the task uses. TLS stays between Chrome and the site. For plain HTTP the

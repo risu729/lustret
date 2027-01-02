@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { bindings, defineConfig, defineContainer, exports } from "cf/config";
-import { networkBindings } from "./runtime/networks.mjs";
-import * as entrypoint from "./runtime/worker.mjs" with { type: "cf-worker" };
+import { networkBindings } from "./runtime/networks.ts";
+import * as entrypoint from "./runtime/worker.ts" with { type: "cf-worker" };
 
 // A release names the image of the last one here if that is still good. Another
 // image would have to reach each location first, and every saved profile would
@@ -16,7 +16,7 @@ const guest = defineContainer({
   ssh: { enabled: false },
 });
 
-const written = (name: string) =>
+const written = (name: string): Record<string, string | number | string[]> =>
   JSON.parse(readFileSync(new URL(`release/${name}`, import.meta.url), "utf8"));
 // Written by managed/fetch.ts after it has verified the pinned release, and by
 // mcp/desk-files.ts together with the files of Selkies' page.

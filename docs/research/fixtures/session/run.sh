@@ -20,9 +20,10 @@ cargo build --release --locked --manifest-path "${root}/guest/supervisor/Cargo.t
 node=$(node -p 'process.execPath')
 network=$(readlink /proc/self/ns/net)
 files=()
-for name in accounts browser-run browsers container desk guest memory move operations refusal screen script session site storage sync takeover temporary-task test-storage unnamed; do
-	files+=(--ro-bind "${root}/runtime/${name}.mjs" "/trial/${name}.mjs")
+for name in accounts browser-run browsers container desk files guest memory move networks operations refusal screen script session site sync takeover temporary-task transfers unnamed; do
+	files+=(--ro-bind "${root}/runtime/${name}.ts" "/trial/${name}.ts")
 done
+files+=(--ro-bind "${root}/runtime/test-storage.ts" /trial/test-storage.ts)
 exec timeout -k 8s 240s bwrap \
 	--unshare-net --unshare-user --unshare-pid --unshare-uts --unshare-ipc \
 	--clearenv --new-session --die-with-parent --proc /proc --dev /dev \
@@ -33,7 +34,7 @@ exec timeout -k 8s 240s bwrap \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
 	--tmpfs /files --tmpfs /files/in --tmpfs /files/out --tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
 	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules \
-	--ro-bind "${root}/mcp/tools.ts" /mcp/tools.ts --ro-bind "${root}/node_modules" /mcp/node_modules --ro-bind "${here}/${trial}.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
+	--ro-bind "${root}/mcp/log.ts" /mcp/log.ts --ro-bind "${root}/mcp/tools.ts" /mcp/tools.ts --ro-bind "${root}/node_modules" /mcp/node_modules --ro-bind "${here}/${trial}.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
 	--ro-bind "${here}/guest.sh" /trial/guest.sh --ro-bind "${root}/guest" /trial/guest --remount-ro /trial \
 	--chdir /work --setenv HOME /work --setenv PATH /usr/bin:/bin \
 	--setenv LANG C.UTF-8 --setenv TRIAL_PARENT_NETWORK "${network}" \

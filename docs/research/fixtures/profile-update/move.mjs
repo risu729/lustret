@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Miniflare } from "miniflare";
-import { docker, engine } from "../../../../runtime/engine.mjs";
+import { docker, engine } from "../../../../runtime/engine.ts";
 
 const base = process.argv[2];
 const sizes = process.argv.slice(3).map(Number);

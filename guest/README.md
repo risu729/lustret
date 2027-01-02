@@ -10,7 +10,7 @@ is supplied at launch.
 
 ## Running a guest command
 
-The [private launcher](../runtime/guest.mjs) fixes the executable, working
+The [private launcher](../runtime/guest.ts) fixes the executable, working
 directory, role and streams for each Container exec. Chrome's supervisor and the
 browse client use UID and GID 10001. So does the program that carries the
 [files of the task](../docs/research/lustret-files.md#the-files-in-the-guest).
@@ -44,8 +44,8 @@ sandbox, relay, file descriptors and all child processes separately.
 ## Installing managed Pateat
 
 While Chrome is stopped, call
-[`prepareManaged`](../runtime/managed-package.mjs). Its
-[`openInstaller`](../runtime/guest.mjs) call always goes through
+[`prepareManaged`](../runtime/managed-package.ts). Its
+[`openInstaller`](../runtime/guest.ts) call always goes through
 `setpriv` and `role pateat` to start the
 [installer](supervisor/src/bin/pateat/main.rs) as UID and GID 10002.
 Under an exclusive launch lease the controller passes
@@ -72,7 +72,7 @@ cannot select a directory, URL or command.
 
 ## Starting and closing Chrome
 
-Use [`openSupervisor`](../runtime/guest.mjs) to start the supervisor through
+Use [`openSupervisor`](../runtime/guest.ts) to start the supervisor through
 `setpriv` and `role supervisor` as the guest user with private stdin and stdout.
 Start only when the controller owns the lease and has installed the approved
 extensions, set up isolated storage and blocked site traffic pending
@@ -120,7 +120,7 @@ tab stays open.
    sends site traffic to the supervisor's
    [HTTP proxy](supervisor/src/network.rs), which works only with the
    controller's [site relay](../docs/research/lustret-files.md#the-site-relay).
-2. Run one [`openBrowse`](../runtime/guest.mjs) client per script through
+2. Run one [`openBrowse`](../runtime/guest.ts) client per script through
    `role browse`. It speaks MCP on its standard streams and offers `execute`,
    `status` and `tabs`. The role refuses to start it without a running relay.
 3. Between scripts, `clear <id> <domain>` followed by LF
@@ -153,10 +153,10 @@ tab stays open.
    Its caller bounds startup through the lease.
 7. Require `closed <id>` with the same ID as the last line of output
    **and** exit code zero. Output from before this request cannot name its
-   ID. The [browser controller](../runtime/browser-run.mjs) enforces this.
+   ID. The [browser controller](../runtime/browser-run.ts) enforces this.
    Lost input before the command triggers an attempted close and a failure.
    A signal, timeout or abnormal exit cannot authorize saving. Discard the
-   guest on failure and keep its [named profile](../runtime/browsers.mjs) until
+   guest on failure and keep its [named profile](../runtime/browsers.ts) until
    shutdown is confirmed. Successful Chrome exit alone says nothing about
    remaining guest processes, mounts or the contents of a snapshot.
 

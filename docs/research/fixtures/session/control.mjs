@@ -4,12 +4,12 @@ import { cpSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ownerBrowsers } from "./browsers.mjs";
-import { containerGuest } from "./container.mjs";
-import { openTabs } from "./script.mjs";
-import { session } from "./session.mjs";
+import { ownerBrowsers } from "./browsers.ts";
+import { containerGuest } from "./container.ts";
+import { openTabs } from "./script.ts";
+import { session } from "./session.ts";
 import { accepts, container, copies, image, others, quiet, relay, until } from "./stand-in.mjs";
-import { nodeStorage } from "./test-storage.mjs";
+import { nodeStorage } from "./test-storage.ts";
 
 const minute = 60_000;
 const page = `<!doctype html><title>Local project</title>
