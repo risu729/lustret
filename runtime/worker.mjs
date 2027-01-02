@@ -461,7 +461,7 @@ export class Network extends ContainerEntrypoint {
 async function checkPublic({ env, ctx: { props } }, token) {
   if (props.consumer !== consumer || props.scope !== authorization)
     throw new Error("Unknown consumer");
-  await checkCaller(env, "MCP_WORKER_ID", token);
+  await checkCaller(env, token);
 }
 
 // The private side of the RUNTIME binding.
