@@ -8,9 +8,11 @@ shared libraries, and the repository's Node version.
 
 - [The probe](probe.js) reads what a page can read about its browser. Serve this
   directory on localhost and open [the page](page.html) to see the result in an
-  ordinary Chrome. In Lustret, put the text of the probe into a `script` element
-  of a page with HTTPS. A script of `page.evaluate` runs beside the page and
-  does not see what extensions changed in it.
+  ordinary Chrome. In Lustret, use `page.evaluate` to add two `script` elements
+  to a page with HTTPS: the text of the probe, and one that calls `probe()` and
+  writes the JSON into the page, as [the page](page.html) does. Then read that
+  text. A function of `page.evaluate` itself runs beside the page and does not
+  see what extensions changed in it.
 - [The flags](flags.mjs) start Chrome once per flag of the guest and compare
   what the page reports. The page sends its report itself, so no debugging
   client disturbs it. It prints the differences and `PASS`.

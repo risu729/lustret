@@ -4,12 +4,13 @@ On 2027-01-02 UTC, for
 [issue 292](https://github.com/risu729/lustret/issues/292), we measured what a
 page can read in the deployed browser, which setting causes it, and what public
 checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
-browse 0.5.4. Nothing was changed. The [files](fixtures/bot-signals/) repeat the
-local parts.
+browse 0.5.4. Nothing was changed. The [files](fixtures/bot-signals/) have the
+probe and the trials of the flags and the input.
 
 The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
-the owner's decision. Of the rest, the speed and the path of the input is the
-only part that a check named and that a setting can change.
+the owner's decision of 2026-12-25. Apart from that, one check also flagged how
+the browser behaves in a form. The pacing of the input could change that, which
+is not tested.
 
 ## What a page sees
 
@@ -28,10 +29,18 @@ The probe ran in new tasks on `https://example.com`, in the page's own world.
 | Language | `en-US, en, ja-JP, ja`, format `en-US`, time zone Asia/Tokyo | Consistent with a traveler or an expatriate |
 | Extensions | `navigator.credentials.get` and `create` and two functions of `PublicKeyCredential` are not native code, because Pateat answers passkey requests there | Yes, as with other password managers that offer passkeys |
 
+The same probe in the owner's everyday Chrome on Windows differs in these
+points. `navigator.webdriver` is `false`, there are WebGL, a camera, a
+microphone and a speaker, Verdana, Georgia and color emoji, and the taskbar
+takes a part of the screen. Its WebGL is drawn in software too.
+`navigator.credentials` is not native there either, because of its password
+managers.
+
 ## Which setting causes it
 
 A local Chrome for Testing of the same version started once per flag and
-reported to a page without any debugging client.
+reported to a page without any debugging client. "Nothing" means that no value
+of the probe changed.
 
 | Flag or variable | What a page notices |
 | --- | --- |
@@ -39,12 +48,13 @@ reported to a page without any debugging client.
 | `--accept-lang` | The languages, as intended |
 | `--deny-permission-prompts` | A request for notifications is denied at once instead of waiting for a person. Before a request, every state reads `prompt` as in any Chrome |
 | `--disable-back-forward-cache` | A page that the tab returns to loads again |
-| `--silent-debugger-extension-api` | Nothing |
+| `--silent-debugger-extension-api` | Nothing alone. Without it Chrome shows a bar while an extension debugs a tab. In a separate trial the page then lost 57 pixels of height and got a `resize` |
 | `--disable-optimization-guide-model-downloads-for-benchmarking` | Nothing |
 | `LANG=C.UTF-8` instead of `en_US.UTF-8` | Nothing |
 
-So these flags can stay. Removing the last three would change nothing for a
-site. The supervisor needs the pipe.
+So these flags can stay. Removing one would gain little or nothing, and without
+`--silent-debugger-extension-api` Lustret would be easier to notice. The
+supervisor needs the pipe.
 
 ## The DevTools protocol
 
@@ -106,8 +116,10 @@ Sign-in by Pateat does not use browse, so this setting does not reach it.
 - A token is not yet an accepted sign-in. Only the site's server learns what
   Turnstile thinks of it, and the site may refuse it.
 - Nobody ticked the box. Only a person may.
-- An ordinary desktop Chrome has not been compared yet. Until then it is open
-  whether the managed box lets that pass without a tick.
+- For comparison, the owner's everyday Chrome 161 on Windows opened the first
+  check and was called human, with all 22 tests false. Extensions drove that tab
+  too. Both Turnstile pages were still checking after 8 seconds there, so it is
+  open whether an ordinary Chrome passes the managed box without a tick.
 - The score of Google's
   [reCAPTCHA demo](https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php)
   was useless, because its project was over its free quota.
@@ -117,7 +129,8 @@ Sign-in by Pateat does not use browse, so this setting does not reach it.
 Proposals, none of them built:
 
 1. Turn the pacing on, unless the two seconds per form hurt more. Measure a real
-   task first.
+   task first, and repeat the check with the form, because nobody has tested
+   whether that helps.
 2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
    boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
    change a fingerprint, but no check named them.
@@ -127,8 +140,10 @@ These cannot be solved in a Container:
 
 - `navigator.webdriver`, as long as the supervisor uses the pipe and the owner
   keeps the decision.
-- WebGL from a real graphics card. Chrome without one offers no WebGL at all
-  here, so a site that needs it does not work, bot or not.
+- WebGL from a real graphics card. Today there is none at all, so a site that
+  needs it does not work, bot or not. With `--use-angle=swiftshader` and
+  `--enable-unsafe-swiftshader` a local Chrome offered WebGL in software. That
+  is untested in the guest, and the name of the renderer shows it.
 - Linux, the missing devices and the address of the exit.
 
 Consider a browser on a real machine for a site only if all of these hold:
@@ -136,9 +151,9 @@ Consider a browser on a real machine for a site only if all of these hold:
 1. The owner needs the site, and it refuses Lustret twice on different days.
 2. It also refuses on another
    [network](network.md#how-sites-receive-lustrets-exit) of `open_session`, so
-   the address is not the reason.
+   this one address is less likely the reason.
 3. It also refuses after a person acted on the [takeover page](takeover.md), or
-   it needs WebGL.
+   it needs WebGL from a graphics card.
 4. The same account works there in an ordinary Chrome.
 
 Do not open a site again and again to find out. Each refusal can make the next

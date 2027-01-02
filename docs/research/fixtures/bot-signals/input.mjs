@@ -3,7 +3,7 @@
 /* oxlint-disable no-await-in-loop -- One browser and one step at a time. */
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +12,9 @@ import { promisify } from "node:util";
 import { start } from "./chrome.mjs";
 
 const run = promisify(execFile);
-const [chrome, extension, browse, rounds = "8"] = process.argv.slice(2);
+const [chrome, directory, browse, rounds = "8"] = process.argv.slice(2);
+// Chrome derives the ID of the extension from the real path.
+const extension = await realpath(directory);
 
 // The page logs what arrives and counts the clicks that reach the button.
 const html = `<!doctype html><title>Input</title>
@@ -82,9 +84,10 @@ for (const pacing of ["off", "on"]) {
   const relay = spawn(browse, ["serve"], { env: environment, stdio: "ignore" });
   await sleep(1000);
   const pair = spawn(browse, ["pair", "--wait-seconds", "15"], { env: environment });
-  const line = await new Promise((resolve) =>
-    pair.stdout.once("data", (data) => resolve(String(data))),
-  );
+  const line = await new Promise((resolve, reject) => {
+    pair.stdout.once("data", (data) => resolve(String(data)));
+    pair.once("exit", () => reject(new Error("No pairing code")));
+  });
   const code = /^Pairing code: ([\w-]+)/u.exec(line)[1].replaceAll("-", "");
   await browser.open(`chrome-extension://${id}/welcome.html#code=${code}`);
   const status = await new Promise((resolve) => pair.once("exit", resolve));
