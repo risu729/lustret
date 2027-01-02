@@ -1,9 +1,10 @@
-// The Worker with a synthetic guest, and a caller for its binding.
+// The Worker with a synthetic guest, and a caller of its operations.
 import { keepScreen } from "./screen.ts";
 import { ask, header, makeGuest } from "./caller.ts";
+import { runtimeOf } from "./public.ts";
 import * as worker from "./worker.ts";
 
-export { Files, Network, Runtime, Transfers } from "./worker.ts";
+export { Files, Network, Transfers } from "./worker.ts";
 
 export class Browsers extends worker.Browsers {
   reset() {
@@ -81,25 +82,22 @@ export class Task extends worker.Task {
 }
 
 export default {
-  async fetch(request, env, { exports }) {
+  async fetch(request, env, ctx) {
+    const { exports } = ctx;
+    const runtime = runtimeOf(env, ctx);
     const { pathname, search } = new URL(request.url);
-    // What the earlier public Worker adds, unless a test leaves it out or makes its own.
-    const token = async () => {
-      const given = request.headers.get(header);
-      return given === "none" ? null : (given ?? (await env.TOKEN.getToken()));
-    };
     if (pathname !== "/") {
-      const [, name, ...path] = pathname.split("/");
       const { method, body } = request;
       const sent = ["upgrade", "x-upload-path"].filter((one) => request.headers.has(one));
-      const passed = sent.map((one) => [one, request.headers.get(one)]);
-      const added = await token();
-      if (added) passed.push([header, added]);
-      return env[name].fetch(`https://runtime.internal/${path.join("/")}${search}`, {
+      const headers = Object.fromEntries(sent.map((one) => [one, request.headers.get(one)]));
+      const inner = new Request(`https://runtime.internal${pathname}${search}`, {
         method,
-        headers: Object.fromEntries(passed),
+        headers,
         body,
       });
+      const [, kind, task] = pathname.split("/");
+      if (kind === "live") return await runtime.tasks(inner);
+      return await (kind === "task" ? runtime.task(task, inner) : runtime.file(inner));
     }
     const [binding, name, args] = await request.json();
     const { Browsers: shared, Task: tasks } = exports;
@@ -124,7 +122,7 @@ export default {
         if (args === "fetch") return await object.fetch("https://runtime.internal/live?until=0");
         return Response.json(await object.ask(args, ...rest));
       }
-      return Response.json(await env[binding].call(name, args, (await token()) ?? undefined));
+      return Response.json(await runtime.call(binding, name));
     } catch (error) {
       return new Response(error.message, { status: 500 });
     }

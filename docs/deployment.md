@@ -55,8 +55,7 @@ The [release script](../.github/scripts/deploy.mjs) runs
 `cf deploy --no-provision` for the Worker with its image. A resource that is
 missing stops the release, so these must exist beforehand:
 
-- the Worker, created without a version, and for now the
-  [earlier one](#the-earlier-public-worker)
+- the Worker, created without a version
 - the R2 bucket `lustret-files`, with a rule that deletes old files
 - the Access application of the tools' host
 - the entry points of Recludat and of Pateat's server for
@@ -76,21 +75,6 @@ would keep the old code for up to five minutes, while the others have the new
 one. Two versions have different keys for the objects, so they refuse each
 other. Never split the traffic between two versions.
 
-### The earlier public Worker
-
-Until 2027-01 the Worker `lustret-mcp` had both hosts and passed each call on
-through a service binding. No release changes it any more. Its last version
-works until the infrastructure repository has moved both hosts to
-`lustret-runtime`, because the entry point `Runtime` still answers it: it sends
-an
-[OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
-that Cloudflare signed for it, and `Runtime` checks the Worker ID in that. To
-undo the move, attach the hosts to `lustret-mcp` again. Its copy of Selkies'
-page and of the tools' replies stays as it is, so change neither before the
-move. Once the hosts have moved for good, remove `Runtime` together with the
-setting `MCP_WORKER_ID`, whose value each release looks up, and only then
-`lustret-mcp`.
-
 [Logs](logs.md) tells where to look when a task failed.
 
 ## Settings
@@ -108,10 +92,9 @@ settings again.
 | `OWNER_SUBJECT` | The only user |
 | `NETWORKS` | More networks for `open_session`, such as `first=<ID> second=<ID>`. Can be empty. Used by the build |
 
-The release also sends the account ID, the ID of `lustret-mcp`, which it reads
-from Cloudflare, and the new key for the objects.
+The release also sends the new key for the objects.
 
-The token can edit both Workers, write Containers in the account and bind
+The token can edit the Worker, write Containers in the account and bind
 Workers to any network of the account. Cloudflare has no narrower permission for
 the last two. It cannot change the routes of the two hosts.
 
