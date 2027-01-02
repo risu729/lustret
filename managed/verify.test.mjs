@@ -121,6 +121,11 @@ test("ordinary, probe and unreviewed extension grants cannot replace the managed
     { content_scripts: [login, { ...passkey, matches: ["file:///*"] }] },
     { content_scripts: [{ ...login, match_about_blank: true }] },
     { content_scripts: [{ ...login, match_origin_as_fallback: true }] },
+    { content_scripts: [{ ...login, matches: [] }] },
+    { content_scripts: [{ ...login, js: [] }] },
+    { content_scripts: [{ ...login, all_frames: "true" }] },
+    { content_scripts: [{ ...login, run_at: "other" }] },
+    { content_scripts: [{ ...login, world: "USER_SCRIPT" }] },
     { manifest_version: "3" },
     { description: { text: "other" } },
     { default_locale: "en" },
@@ -137,6 +142,16 @@ test("ordinary, probe and unreviewed extension grants cannot replace the managed
   ])
     assert.throws(() => verifyManaged(release(pack(build(patch)))), JSON.stringify(patch));
 });
+
+const plain = contents(Buffer.from(JSON.stringify(manifest)));
+// The release with one more file, or with other claims about its last one.
+const claiming = (claims) => zipOf([...plain, { name: "last.js", content: "void 0;", ...claims }]);
+const refused = (bytes, reason) =>
+  assert.throws(
+    () => verifyManaged(release(pack(bytes))),
+    ({ message }) => message === `Invalid managed Pateat release: ${reason}`,
+    reason,
+  );
 
 test("reviewed WXT declarations, directory names and entry limits apply together", () => {
   const shape = {
@@ -161,8 +176,12 @@ test("reviewed WXT declarations, directory names and entry limits apply together
   const assets = Array.from({ length: 1017 }, (_, index) => "assets/" + index + ".js");
   const extra = ["assets/", "_locales/en/", "_locales/en/messages.json", ...assets];
   assert.equal(verifyManaged(release(pack(build(shape, { extra })))).id, id);
-  for (const paths of [[...extra, "extra.js"], ["Manifest.json"], ["scripts"], ["unexpected.pem"]])
-    assert.throws(() => verifyManaged(release(pack(build(shape, { extra: paths })))));
+  const other = {
+    action: { default_icon: "assets/0.js" },
+    commands: { "fill-card": { description: "Fill" } },
+  };
+  assert.equal(verifyManaged(release(pack(build(other, { extra })))).id, id);
+  refused(build(shape, { extra: [...extra, "extra.js"] }), "number of files");
 });
 
 test("the signed manifest is bounded, unique and valid UTF-8 JSON", () => {
@@ -185,16 +204,6 @@ test("the signed manifest is bounded, unique and valid UTF-8 JSON", () => {
   ])
     assert.throws(() => verifyManaged(release(pack(archive(bytes)))));
 });
-
-const plain = contents(Buffer.from(JSON.stringify(manifest)));
-// The release with one more file, or with other claims about its last one.
-const claiming = (claims) => zipOf([...plain, { name: "last.js", content: "void 0;", ...claims }]);
-const refused = (bytes, reason) =>
-  assert.throws(
-    () => verifyManaged(release(pack(bytes))),
-    ({ message }) => message === `Invalid managed Pateat release: ${reason}`,
-    reason,
-  );
 
 test("a file has exactly the size and the checksum that both of its records name", () => {
   assert.equal(verifyManaged(release(pack(claiming({})))).id, id);
@@ -232,9 +241,33 @@ test("nothing in the archive is left for another reader to interpret", () => {
   refused(claiming({ listed: { kind: 0o12 } }), "kind of file");
   refused(claiming({ name: "last/", listed: { kind: 0o10 } }), "kind of file");
   refused(claiming({ name: "last/" }), "directory with content");
-  for (const name of ["../last.js", "/last.js", "a//b.js", "a\\b.js", "last.", "MANIFEST.json"])
+  const long = `${"a/".repeat(255)}b`;
+  assert.equal(verifyManaged(release(pack(claiming({ name: `${long}c` })))).id, id);
+  refused(claiming({ name: `${long}cd` }), "long path");
+  for (const name of [
+    "../last.js",
+    "/last.js",
+    "a//b.js",
+    "a\\b.js",
+    "last.",
+    "MANIFEST.json",
+    "key.pem",
+  ])
     refused(claiming({ name }), "path");
-  refused(claiming({ name: "background.js/last.js" }), "file as directory");
+  for (const name of ["background.js/last.js", "Background.js/last.js"])
+    refused(claiming({ name }), "file as directory");
+  const changed = (at, value) => {
+    const bytes = Buffer.from(whole);
+    bytes.writeUInt16LE(value, whole.length - at);
+    return bytes;
+  };
+  refused(changed(2, 1), "ZIP end");
+  for (const at of [18, 16, 14]) refused(changed(at, 1), "ZIP in parts");
+  // One file fewer in the count leaves the last one unlisted.
+  const fewer = changed(14, 4);
+  fewer.writeUInt16LE(4, whole.length - 12);
+  refused(fewer, "unlisted data");
+  refused(claiming({ stored: true, content: "PK\x06\x07" }), "second list");
   refused(zipOf([{ name: "last.js" }]), "no manifest");
   refused(zipOf([]), "number of files");
 });

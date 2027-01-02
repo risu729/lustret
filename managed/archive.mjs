@@ -33,6 +33,8 @@ function listing(bytes) {
   requireValid(disk === 0 && start === 0 && here === count, "ZIP in parts");
   requireValid(count > 0 && count <= limits.entries, "number of files");
   requireValid(offset + size === last && found.readUInt16LE(20) === 0, "ZIP end");
+  // Some readers look this far back for a second list with 64-bit sizes.
+  requireValid(!bytes.subarray(-0xffff - 64).includes("PK\x06\x07"), "second list");
   return { count, offset, last };
 }
 
@@ -157,10 +159,14 @@ function manifestFields(version, files) {
       isText(locale) && /^\w{2,8}$/u.test(locale) && isFile(`_locales/${locale}/messages.json`),
     minimum_chrome_version: (least) => isText(least) && /^\d{1,5}(?:\.\d{1,5}){0,3}$/u.test(least),
     icons,
-    action: shape({ default_title: isText, default_icon: icons, default_popup: isFile }),
+    action: shape({
+      default_title: isText,
+      default_icon: (icon) => isFile(icon) || icons(icon),
+      default_popup: isFile,
+    }),
     options_ui: shape({ page: isFile, open_in_tab: isFlag }, ["page"]),
     commands: mapOf(
-      /^\w{1,64}$/u,
+      /^[\w-]{1,64}$/u,
       shape({ description: isText, suggested_key: mapOf(/^[a-z]{1,16}$/u, isText) }),
     ),
     background: shape({ service_worker: isFile, type: exactly("module") }, ["service_worker"]),
