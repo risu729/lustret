@@ -68,10 +68,10 @@ Any other request for the vault, a refusal by Recludat and a failure all end
 with an empty 403. Pateat's
 [document](https://github.com/risu729/pateat/blob/main/docs/architecture.md#managed-catalog-sessions)
 lists the bodies. The object answers `session` itself with the account of the
-launch and either its Bitwarden cloud `region` or its Vaultwarden `server`. It
-also answers the questions about [the agent's choice](#choosing-an-account). It
-passes the others to Recludat with the account of the launch, so that the guest
-cannot name another one.
+launch and its `server`, which is `cloud-us`, `cloud-eu` or the origin of a
+Vaultwarden server. It also answers the questions about
+[the agent's choice](#choosing-an-account). It passes the others to Recludat
+with the account of the launch, so that the guest cannot name another one.
 
 An earlier version of this proposal used HTTPS. Chrome sends every request to
 the [guest's proxy](../../guest/supervisor/src/network.rs), which would then
