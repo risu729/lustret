@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::{ExitCode, Stdio};
 use std::time::Duration;
 
-use supervisor::bus;
+use supervisor::{bus, screen};
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 };
@@ -59,7 +59,7 @@ fn program(path: &str) -> Command {
 /// answers the file dialogs. Models that Chrome downloads for itself would arrive
 /// among the files of the task. For its back button Chrome would keep pages
 /// that a tab has left in memory for up to ten minutes.
-fn chrome(screen: &str) -> Command {
+fn chrome() -> Command {
     let mut command = program(CHROME);
     command.args([
         "--no-first-run",
@@ -75,7 +75,7 @@ fn chrome(screen: &str) -> Command {
     command.arg(format!("--proxy-server=http://{}", network::ADDRESS));
     command.arg("about:blank");
     command
-        .env("DISPLAY", format!(":{screen}"))
+        .env("DISPLAY", screen::DISPLAY)
         .env("TZ", "Asia/Tokyo");
     command.env(bus::VARIABLE, bus::ADDRESS);
     command
@@ -151,21 +151,20 @@ async fn run(interrupt: &CancellationToken) -> Option<bool> {
     if !unlocked(profile) {
         return None;
     }
+    let product = product()?;
     let limit = Duration::from_secs(15);
-    let screen = helper::open(helper::xvfb(), interrupt, limit, helper::is_screen).await;
-    let (screen, number) = screen?;
+    let screen = helper::open(helper::xvfb(), interrupt, limit, helper::is_screen).await?;
     let bus = helper::open(helper::session_bus(), interrupt, limit, helper::is_bus).await;
-    let Some((bus, _)) = bus else {
+    let Some(bus) = bus else {
         screen.stop().await;
         return None;
     };
-    let mut relay = Relay::new(vec![bus, screen]);
+    let mut relay = Relay::new(vec![bus, screen], interrupt.clone());
     let mut input = BufReader::with_capacity(512, tokio::io::stdin());
     let mut output = tokio::io::stdout();
     let closed = attended(interrupt, &mut input, &mut output).await && {
-        let product = product()?;
         let run = Run {
-            command: chrome(&number),
+            command: chrome(),
             profile,
             product: &product,
             limit,
@@ -228,7 +227,7 @@ mod tests {
     #[test]
     fn starts_chrome_with_fixed_arguments() {
         // Inspect only. Never start the installed browser in a test.
-        let command = chrome("7");
+        let command = chrome();
         let command = command.as_std();
         assert_eq!(command.get_program(), "/opt/google/chrome/chrome");
         let want = [
@@ -248,7 +247,7 @@ mod tests {
         assert_eq!(command.get_current_dir(), Some(Path::new("/home/guest")));
         let want = [
             ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/lustret-bus"),
-            ("DISPLAY", ":7"),
+            ("DISPLAY", ":0"),
             ("HOME", "/home/guest"),
             ("LANG", "C.UTF-8"),
             ("PATH", "/usr/bin:/bin"),

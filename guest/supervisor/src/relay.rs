@@ -5,6 +5,7 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use supervisor::browse;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -23,10 +24,13 @@ pub trait Companion {
     /// Waits for its unexpected end.
     async fn gone(&self);
     async fn stop(&self) -> bool;
-    /// Removes what the driver's scripts left outside the profile. Nothing that
-    /// can write there may still run then.
+    /// Removes what the driver's scripts left outside the profile. A program that
+    /// can write there may be on its way out then, but no new one may start.
     async fn clean(&self) -> bool;
 }
+
+/// How long a program that is ending may still write into what is removed.
+const CLEAN_LIMIT: Duration = Duration::from_secs(3);
 
 /// Runs browse next to Chrome and pairs its extension for this run only.
 pub struct Relay {
@@ -38,10 +42,11 @@ pub struct Relay {
     environment: Vec<(&'static str, String)>,
     server: Option<Process>,
     helpers: Vec<Process>,
+    interrupt: CancellationToken,
 }
 
 impl Relay {
-    pub fn new(helpers: Vec<Process>) -> Self {
+    pub fn new(helpers: Vec<Process>, interrupt: CancellationToken) -> Self {
         let id = browse::extension();
         Self {
             program: browse::PROGRAM.into(),
@@ -52,6 +57,7 @@ impl Relay {
             id,
             server: None,
             helpers,
+            interrupt,
         }
     }
 
@@ -72,16 +78,15 @@ impl Relay {
         }
     }
 
-    async fn started(&mut self, browser: &mut Browser, end: Instant) -> Result<(), Lost> {
-        let origin = format!("chrome-extension://{}/", self.id.as_ref().ok_or(Lost)?);
+    fn serve(&self) -> io::Result<Process> {
         // An existing directory belongs to a run that nobody confirmed as closed.
-        DirBuilder::new()
-            .mode(0o700)
-            .create(&self.state)
-            .map_err(|_| Lost)?;
-        // An interruption ends Chrome, and then this one is stopped.
-        let server = Process::start(self.command(&["serve"]), &CancellationToken::new());
-        self.server = Some(server.map_err(|_| Lost)?);
+        DirBuilder::new().mode(0o700).create(&self.state)?;
+        Process::start(self.command(&["serve"]), &self.interrupt)
+    }
+
+    /// Needs the running server.
+    async fn paired(&self, browser: &mut Browser, end: Instant) -> Result<(), Lost> {
+        let origin = format!("chrome-extension://{}/", self.id.as_ref().ok_or(Lost)?);
         while !matches!(
             timeout(POLL, TcpStream::connect(&self.address)).await,
             Ok(Ok(_))
@@ -159,10 +164,16 @@ fn remove_own(directory: &Path) -> io::Result<()> {
 
 impl Companion for Relay {
     async fn connect(&mut self, browser: &mut Browser, end: Instant) -> bool {
-        matches!(
-            timeout_at(end, self.started(browser, end)).await,
-            Ok(Ok(()))
-        )
+        let Ok(server) = self.serve() else {
+            return false;
+        };
+        self.server = Some(server);
+        // Without the server or Chrome the rest would only wait for its end.
+        tokio::select! {
+            () = self.interrupt.cancelled() => false,
+            () = self.gone() => false,
+            paired = timeout_at(end, self.paired(browser, end)) => matches!(paired, Ok(Ok(()))),
+        }
     }
 
     async fn gone(&self) {
@@ -182,7 +193,16 @@ impl Companion for Relay {
 
     async fn clean(&self) -> bool {
         self.stop_helpers().await;
-        remove_own(&self.scratch).is_ok()
+        // Selkies can outlive the controller's wait for it, and writes here until
+        // it notices that its screen has gone.
+        let end = Instant::now() + CLEAN_LIMIT;
+        while remove_own(&self.scratch).is_err() {
+            if Instant::now() > end {
+                return false;
+            }
+            sleep(POLL).await;
+        }
+        true
     }
 }
 
@@ -206,9 +226,12 @@ mod tests {
 test "$HOME" = "$STATE" && test "$(pwd)" = "$STATE" || exit 9
 case "$1:$MODE" in
 serve:dies) exit 0 ;;
+serve:ends) until test -e paired; do sleep 0.05; done ;;
 serve:*) exec sleep 30 ;;
 pair:silent) exit 0 ;;
 pair:refused) echo "Pairing code: AB-12"; exit 3 ;;
+pair:waits) echo "Pairing code: AB-12"; exec sleep 30 ;;
+pair:ends) echo "Pairing code: AB-12"; echo >paired ;;
 pair:*) echo "Pairing code: AB-12" ;;
 esac
 "#;
@@ -240,6 +263,31 @@ esac
         (browser, seen)
     }
 
+    /// A relay on a synthetic browse, with everything it writes in the directory.
+    fn relay(directory: &Path, address: String, mode: &str) -> Relay {
+        let program = directory.join("browse");
+        fs::write(&program, SCRIPT).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let state = directory.join("state");
+        let own = state.to_str().unwrap().to_owned();
+        Relay {
+            program,
+            address,
+            state,
+            scratch: directory.join("scratch"),
+            id: (mode != "unknown").then(|| ID.to_owned()),
+            environment: vec![
+                ("PATH", "/usr/bin:/bin".to_owned()),
+                ("HOME", own.clone()),
+                ("STATE", own),
+                ("MODE", mode.to_owned()),
+            ],
+            server: None,
+            helpers: Vec::new(),
+            interrupt: CancellationToken::new(),
+        }
+    }
+
     #[tokio::test]
     async fn pairs_the_extension() {
         for (mode, want) in [
@@ -248,35 +296,18 @@ esac
             ("closed", true),
             ("silent", false),
             ("refused", false),
-            ("dies", true),
+            // The server ends after the pairing.
+            ("ends", true),
             ("deaf", false),
             ("stale", false),
             ("unknown", false),
         ] {
             println!("{mode}");
             let directory = tempfile::tempdir().unwrap();
-            let state = directory.path().join("state");
-            let program = directory.path().join("browse");
-            fs::write(&program, SCRIPT).unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap().to_string();
-            let own = state.to_str().unwrap().to_owned();
-            let mut relay = Relay {
-                program,
-                address,
-                state: state.clone(),
-                scratch: PathBuf::new(),
-                id: (mode != "unknown").then(|| ID.to_owned()),
-                environment: vec![
-                    ("PATH", "/usr/bin:/bin".to_owned()),
-                    ("HOME", own.clone()),
-                    ("STATE", own),
-                    ("MODE", mode.to_owned()),
-                ],
-                server: None,
-                helpers: Vec::new(),
-            };
+            let mut relay = relay(directory.path(), address, mode);
+            let state = relay.state.clone();
             let listener = (mode != "deaf").then_some(listener);
             if mode == "stale" {
                 fs::create_dir(&state).unwrap();
@@ -284,7 +315,7 @@ esac
             let (mut browser, seen) = chrome(mode == "closed");
             let end = Instant::now() + Duration::from_secs(1);
             assert_eq!(relay.connect(&mut browser, end).await, want);
-            if mode == "dies" {
+            if mode == "ends" {
                 timeout(Duration::from_secs(1), relay.gone()).await.unwrap();
             }
             if mode == "pairs" {
@@ -295,7 +326,10 @@ esac
                     ("Target.createTarget", json!({ "url": page })),
                     ("Target.getTargets", json!(null)),
                     ("Target.closeTarget", json!({ "targetId": "P" })),
-                    ("Target.getTargets", json!(null)),
+                    (
+                        "Target.getTargets",
+                        json!({ "filter": [{ "type": "page" }] }),
+                    ),
                     ("Browser.getWindowForTarget", json!({ "targetId": "B" })),
                     (
                         "Browser.setWindowBounds",
@@ -313,6 +347,60 @@ esac
                 assert!(server.exited().await.is_some());
             }
             drop(listener);
+        }
+    }
+
+    /// Nothing may wait for the whole limit once the run has failed.
+    #[tokio::test]
+    async fn gives_up_without_its_server_or_its_run() {
+        for (mode, interrupted, listens) in [
+            ("dies", false, true),
+            ("dies", false, false),
+            ("deaf", true, false),
+            ("waits", true, true),
+        ] {
+            println!("{mode} {interrupted} {listens}");
+            let directory = tempfile::tempdir().unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap().to_string();
+            let listener = listens.then_some(listener);
+            let mut relay = relay(directory.path(), address, mode);
+            let interrupt = relay.interrupt.clone();
+            let (mut browser, _) = chrome(false);
+            let end = Instant::now() + Duration::from_secs(60);
+            let connect = relay.connect(&mut browser, end);
+            let interruption = async {
+                sleep(Duration::from_millis(300)).await;
+                if interrupted {
+                    interrupt.cancel();
+                }
+            };
+            let both = async { tokio::join!(connect, interruption).0 };
+            assert!(!timeout(Duration::from_secs(5), both).await.unwrap());
+            assert!(relay.stop().await);
+            drop(listener);
+        }
+    }
+
+    /// A program that still writes can make the first deletion fail. A directory
+    /// that comes late stands for it, because that race has no fixed outcome.
+    #[tokio::test]
+    async fn cleans_again_after_a_failure() {
+        for comes in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let relay = relay(directory.path(), String::new(), "unused");
+            let late = async {
+                sleep(3 * POLL).await;
+                if comes {
+                    fs::create_dir(&relay.scratch).unwrap();
+                    fs::write(relay.scratch.join("left"), "").unwrap();
+                }
+            };
+            let both = async { tokio::join!(relay.clean(), late).0 };
+            assert_eq!(timeout(2 * CLEAN_LIMIT, both).await.unwrap(), comes);
+            if comes {
+                assert_eq!(fs::read_dir(&relay.scratch).unwrap().count(), 0);
+            }
         }
     }
 
