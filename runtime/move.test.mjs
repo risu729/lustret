@@ -225,7 +225,12 @@ test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
 const hang = (step, process) => {
   if (step !== "tar -C") return process;
   const ended = Promise.withResolvers();
-  return { ...process, exitCode: ended.promise, kill: () => ended.resolve(137) };
+  // The real process must have ended too, or it still writes what the move deletes.
+  const kill = (code) => {
+    process.kill(code);
+    ended.resolve(process.exitCode.then(() => 137));
+  };
+  return { ...process, exitCode: ended.promise, kill };
 };
 test("a copy whose unpacking takes too long says so", { timeout: 10_000 }, async (t) => {
   const target = await guest(t, { change: hang });

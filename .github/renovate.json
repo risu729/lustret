@@ -3,6 +3,12 @@
   "extends": ["github>risu729/renovate-config#5.0.0"],
   "packageRules": [
     {
+      "description": "The browser image and the tools build the supervisor with one version.",
+      "matchPackageNames": ["rust"],
+      "matchManagers": ["dockerfile", "mise"],
+      "groupName": "rust"
+    },
+    {
       "matchManagers": ["custom.regex"],
       "matchDatasources": ["deb"],
       "matchPackageNames": ["google-chrome-stable"],

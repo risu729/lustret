@@ -25,8 +25,8 @@ function setup(t) {
       return {};
     },
   };
-  const send = (link, method = "GET", body) =>
-    transfer(
+  const send = async (link, method = "GET", body) => {
+    const answer = await transfer(
       new Request(`https://files.example.test/${link}`, {
         method,
         body,
@@ -34,6 +34,10 @@ function setup(t) {
       }),
       { bucket, find: links.find },
     );
+    assert.equal(answer.headers.get("cache-control"), "no-store");
+    assert.equal(answer.headers.get("x-content-type-options"), "nosniff");
+    return answer;
+  };
   return { bucket, db, links, objects, send, state };
 }
 
