@@ -35,7 +35,7 @@ task should keep its logins.
 ## Development
 
 Install [mise](https://mise.jdx.dev/), Git, curl and Python 3.11 or newer
-at `/usr/bin/python3` on Linux.
+on Linux.
 Review the [tool configuration](mise.toml) before trusting it.
 
 ```sh

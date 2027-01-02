@@ -1,0 +1,164 @@
+# What tells a site that Lustret is a bot
+
+On 2027-01-02 UTC, for
+[issue 292](https://github.com/risu729/lustret/issues/292), we measured what a
+page can read in the deployed browser, which setting causes it, and what public
+checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
+browse 0.5.4. Nothing was changed. The [files](fixtures/bot-signals/) have the
+probe and the trials of the flags and the input.
+
+The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
+the owner's decision of 2026-12-25. Apart from that, one check also flagged how
+the browser behaves in a form. The pacing of the input could change that, which
+is not tested.
+
+## What a page sees
+
+The probe ran in new tasks on `https://example.com`, in the page's own world.
+
+| Area | In Lustret | Noticeable |
+| --- | --- | --- |
+| Automation | `navigator.webdriver` is `true`. No global variable of a driver | Yes, decided |
+| DevTools protocol | No trace, except while a script [captures the console](#the-devtools-protocol) | No |
+| Input | One pointer event, exactly in the center, pressed for 3 ms. `fill` sends no key events | [Yes](#input) |
+| Graphics | No WebGL, no WebGL 2 and no WebGPU adapter | Yes |
+| Fonts | Liberation for Arial, Times New Roman and Courier New, and Noto CJK. No color emoji, no Verdana, no Georgia | Yes |
+| Devices | No camera, microphone or speaker in the list. 19 voices | Yes |
+| Window | 1919 × 1079 on a screen of 1920 × 1080 whose free area is the whole screen, so there is no taskbar | A little |
+| System | Linux x86_64, 2 cores, 4 GB. User agent and client hints agree | Linux is rare, but consistent |
+| Language | `en-US, en, ja-JP, ja`, format `en-US`, time zone Asia/Tokyo | Consistent with a traveler or an expatriate |
+| Extensions | `navigator.credentials.get` and `create` and two functions of `PublicKeyCredential` are not native code, because Pateat answers passkey requests there | Yes, as with other password managers that offer passkeys |
+
+The same probe in the owner's everyday Chrome on Windows differs in these
+points. `navigator.webdriver` is `false`, there are WebGL, a camera, a
+microphone and a speaker, Verdana, Georgia and color emoji, and the taskbar
+takes a part of the screen. Its WebGL is drawn in software too.
+`navigator.credentials` is not native there either, because of its password
+managers.
+
+## Which setting causes it
+
+A local Chrome for Testing of the same version started once per flag and
+reported to a page without any debugging client. "Nothing" means that no value
+of the probe changed.
+
+| Flag or variable | What a page notices |
+| --- | --- |
+| `--remote-debugging-pipe` | `navigator.webdriver` becomes `true` |
+| `--accept-lang` | The languages, as intended |
+| `--deny-permission-prompts` | A request for notifications is denied at once instead of waiting for a person. Before a request, every state reads `prompt` as in any Chrome |
+| `--disable-back-forward-cache` | A page that the tab returns to loads again |
+| `--silent-debugger-extension-api` | Nothing alone. Without it Chrome shows a bar while an extension debugs a tab. In a separate trial the page then lost 57 pixels of height and got a `resize` |
+| `--disable-optimization-guide-model-downloads-for-benchmarking` | Nothing |
+| `LANG=C.UTF-8` instead of `en_US.UTF-8` | Nothing |
+
+So these flags can stay. Removing one would gain little or nothing, and without
+`--silent-debugger-extension-api` Lustret would be easier to notice. The
+supervisor needs the pipe.
+
+## The DevTools protocol
+
+Known checks log an object and notice when V8 describes it to a client that has
+sent `Runtime.enable`. Three published variants
+([1](https://castle.io/blog/why-a-classic-cdp-bot-detection-signal-suddenly-stopped-working-and-nobody-noticed),
+[2](https://dev.to/shuicici/v8s-official-devtools-fingerprint-patch-has-two-live-bypasses-heres-why-the-spec-is-to-blame-5gdn)),
+with a getter for `stack` on the error, the same on its prototype, and a proxy
+with an `ownKeys` trap, no longer react in this version, not even to a client
+that did enable it. A fourth one does: an error whose prototype is a proxy
+counts how often `name` is read.
+
+| Browser | Reads of `name` per logged error |
+| --- | ---: |
+| Chrome without a client, also with the pipe | 1 |
+| Playwright, which enables the domain | 3 |
+| Lustret, after clicks, typing and `evaluate` | 1 |
+| Lustret, while `browse.console` captures | 3 |
+| Lustret, after the capture stopped | 1 |
+
+browse sends `Runtime.enable` only in its
+[console capture](https://github.com/anomalyco/browse/blob/v0.5.4/rust/crates/browse-cdp/src/console.rs)
+and runs its own code in an isolated world. Another driver would bring nothing
+here. A later tool that captures the console must do so only on request.
+
+## Input
+
+`OPENCODE_BROWSER_HUMAN_INPUT=off` is in the guest because about half of the
+clicks never ended with browse 0.5.1. That had
+[another cause](runtime.md#clicks-that-never-ended), which 0.5.2 fixed. A local
+trial with 0.5.4 clicked a button, filled a field with five letters and typed
+six more, 20 times per setting. All 40 runs completed, and each click arrived
+once. Medians:
+
+| | Off, as today | On |
+| --- | ---: | ---: |
+| Pointer events before the press | 1 | 21 |
+| Distance from the center of the button | 0 px | 12.5 px |
+| Time that the button is down | 2.6 ms | 111 ms |
+| Letters that arrive as keys | 6 of 11 | 11 of 11 |
+| Time that a key is down | 1.2 ms | 64 ms |
+| From one key to the next | 2 ms | 100 ms |
+| Whole run, with the start of the client and the page | 0.6 s | 2.8 s |
+
+Sign-in by Pateat does not use browse, so this setting does not reach it.
+
+## What public checks say
+
+| Check | Exit | Result |
+| --- | --- | --- |
+| [Are you a bot?](https://deviceandbrowserinfo.com/are_you_a_bot) | `default` | A bot. Of 22 tests only the two for `navigator.webdriver` are true. Those for the DevTools protocol, WebGL, client hints and headless Chrome are false |
+| [The same with a form](https://deviceandbrowserinfo.com/are_you_a_bot_interactions) | `default` | A bot. `suspiciousClientSideBehavior` is true as well |
+| [Turnstile, not interactive](https://peet.ws/turnstile-test/non-interactive.html) | Each of the three, twice | A token by itself in 6 of 6 |
+| [Turnstile, managed](https://peet.ws/turnstile-test/managed.html) | Each of the three, twice | The box asks for a tick in 6 of 6, no token |
+
+- **Turnstile treated Lustret like an ordinary Chrome here.** The owner's
+  everyday Chrome 161 on Windows got the same two results, once each: a token
+  by itself on the first page, and the box that asks for a tick on the managed
+  one. So that box alone is no sign of a bot. Other sites can set Turnstile up
+  differently.
+- The three exits gave the same results too. The address of `default` belongs to
+  Cloudflare's network, and the two others leave elsewhere.
+- A token is not yet an accepted sign-in. Only the site's server learns what
+  Turnstile thinks of it, and the site may refuse it.
+- Nobody ticked the box. Only a person may.
+- The first check called the owner's Chrome human, with all 22 tests false, also
+  while an extension drove the tab.
+- The score of Google's
+  [reCAPTCHA demo](https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php)
+  was useless, because its project was over its free quota.
+
+## What follows
+
+Proposals, none of them built:
+
+1. Turn the pacing on, unless the two seconds per form hurt more. Measure a real
+   task first, and repeat the check with the form, because nobody has tested
+   whether that helps.
+2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
+   boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
+   change a fingerprint, but no check named them.
+3. Leave the flags, `LANG` and the driver as they are.
+
+These cannot be solved in a Container:
+
+- `navigator.webdriver`, as long as the supervisor uses the pipe and the owner
+  keeps the decision.
+- WebGL from a real graphics card. Today there is none at all, so a site that
+  needs it does not work, bot or not. With `--use-angle=swiftshader` and
+  `--enable-unsafe-swiftshader` a local Chrome offered WebGL in software. That
+  is untested in the guest, and the name of the renderer shows it.
+- Linux, the missing devices and the address of the exit.
+
+Consider a browser on a real machine for a site only if all of these hold:
+
+1. The owner needs the site, and it refuses Lustret twice on different days.
+2. It also refuses on another
+   [network](network.md#how-sites-receive-lustrets-exit) of `open_session`, so
+   this one address is less likely the reason.
+3. It also refuses after a person acted on the [takeover page](takeover.md), or
+   it needs WebGL from a graphics card.
+4. The same account works there in an ordinary Chrome.
+
+Do not open a site again and again to find out. Each refusal can make the next
+one more likely.
+
+[Browser research](./)
