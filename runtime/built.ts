@@ -416,6 +416,46 @@ return JSON.stringify(attached);`,
   assert.deepEqual(answers, new Set([404, 429]));
 });
 
+test("downloads with the same name stay apart, also over plain HTTP", limit, async (t) => {
+  const { use } = await connected(t);
+  const { task, next } = await use("open_session", {});
+  // Nobody clicks here, so Chrome could also hold back all but the first one.
+  let { files } = await use("execute", {
+    task,
+    operation: next,
+    script: `await page.goto("http://shop.example.com/");
+await page.evaluate(() => {
+  const save = (address, name) => {
+    const link = document.createElement("a");
+    Object.assign(link, { href: address, download: name });
+    link.click();
+  };
+  for (const text of ["a", "bc"]) save(URL.createObjectURL(new Blob([text])), "report.txt");
+});
+for (let count = 0; count < 2; count += 1) {
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "/save/receipt.pdf";
+    link.click();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+}`,
+  });
+  for (let left = 20; files.length < 4 && left > 0; left -= 1) {
+    // oxlint-disable-next-line no-await-in-loop -- Ask again until they are there.
+    ({ files } = await use("status", { task }));
+  }
+  assert.deepEqual(files.map(({ name }) => name).toSorted(), [
+    "receipt (1).pdf",
+    "receipt.pdf",
+    "report (1).txt",
+    "report.txt",
+  ]);
+  const sizes = files.filter(({ name }) => name.startsWith("report")).map(({ bytes }) => bytes);
+  assert.deepEqual(sizes.toSorted(), [1, 2]);
+  await use("close_session", { task });
+});
+
 test("Chrome reaches sites by name through the network of its task", limit, async (t) => {
   const { use, update } = await connected(t);
   const { task, next: operation } = await use("open_session", {});

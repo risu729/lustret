@@ -6,7 +6,6 @@ use std::os::fd::OwnedFd;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use supervisor::share;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::pipe;
 use tokio::time::{Instant, timeout_at};
@@ -224,9 +223,12 @@ impl Browser {
             .map(|Version { product }| product)
     }
 
-    /// Puts every download where the runtime looks for it.
+    /// Lets a page start several downloads. Otherwise Chrome asks after the first
+    /// one, and the flag for prompts answers no. A policy names their folder.
+    /// With a path in this command, Chrome would replace a file of the same name
+    /// instead of choosing another name.
     pub async fn keep_downloads(&mut self, end: Instant) -> Result<(), Lost> {
-        let params = json!({ "behavior": "allow", "downloadPath": share::OUTPUT });
+        let params = json!({ "behavior": "default" });
         self.order("Browser.setDownloadBehavior", params, end).await
     }
 
