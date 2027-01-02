@@ -9,6 +9,7 @@ import { taskFiles } from "./files.ts";
 import type { Part } from "./guest.ts";
 import { guestFiles } from "./guest-files.ts";
 import { prepareManaged } from "./managed-package.ts";
+import { migrate } from "./migrations.ts";
 import { loanLimit } from "./move.ts";
 import { connectSite } from "./network.ts";
 import { routeOf, standard } from "./networks.ts";
@@ -23,11 +24,10 @@ import {
 import { runtimeOf } from "./public.ts";
 import { answerService, isService, type Service } from "./service.ts";
 import { session } from "./session.ts";
+import { taskTables } from "./task-tables.ts";
 import { type Granted, transferLinks } from "./transfers.ts";
 import { answerVault, type Vault, vaultLaunches } from "./vault.ts";
 
-const authorization = "owner-v1";
-const owner = "owner";
 const prefixOf = (task: string) => `tasks/${task}/`;
 // Two CPUs, because Chrome draws without a GPU and half a CPU made pages slow. Memory
 // costs whatever a Container has, used or not. Its disk is as large as before, because
@@ -190,8 +190,9 @@ export class Task extends OwnObject {
   #name = nameOfTask(this.ctx);
   #objects = exportsOf(this.ctx);
   #log = logger({ task: this.#name });
+  #storage = migrate(this.ctx.storage, taskTables);
   #files = taskFiles({
-    sql: this.ctx.storage.sql,
+    sql: this.#storage.sql,
     bucket: this.env.FILES,
     prefix: prefixOf(this.#name),
     issue: async (file) => {
@@ -205,8 +206,9 @@ export class Task extends OwnObject {
     },
   });
   #session = session({
+    task: this.#name,
     files: this.#files,
-    storage: this.ctx.storage,
+    storage: this.#storage,
     guest: this[makeGuest](),
     // A stub that has failed once never works again, so use each for one call.
     browsers: {
@@ -296,7 +298,7 @@ export class Task extends OwnObject {
   }
   [operations]: TaskOperations = {
     open: (profile, network) => {
-      const opened = this.#session.open({ owner, task: this.#name, authorization, profile });
+      const opened = this.#session.open(profile);
       // Each browser of this task uses it, whatever a later task chooses.
       this.ctx.storage.kv.put("network", network);
       this.#session.startEarly();

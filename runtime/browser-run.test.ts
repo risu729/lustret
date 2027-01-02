@@ -4,6 +4,7 @@ import { test, type TestContext, vi } from "vitest";
 import { saveIdle, startBrowser } from "./browser-run.ts";
 import { temporaryTask } from "./temporary-task.ts";
 import { sqlite } from "./test-storage.ts";
+import { taskTables } from "./task-tables.ts";
 
 const ended = { failed: false, personNeeded: false };
 const encode = (text) => new TextEncoder().encode(text);
@@ -393,19 +394,18 @@ test("Chrome starts only after the screen is attended", async () => {
   await assert.rejects(waiting, unavailable);
 });
 
-const scope = Object.freeze({ owner: "owner", task: "task", authorization: "generation-1" });
 const digest = "a".repeat(64);
 
 async function idleTask(t: TestContext, options?: Fixture) {
-  const { open } = sqlite(t);
+  const { open } = sqlite(t, taskTables);
   let at = 1_000;
   const advance = (milliseconds) => {
     at += milliseconds;
   };
   const task = temporaryTask(open(), () => at);
-  const { next } = task.open(scope);
-  const { profile } = task.admit(scope, next, digest);
-  const { revision } = task.dispatch(scope, next, profile.revision).profile;
+  const { next } = task.open();
+  const { profile } = task.admit(next, digest);
+  const { revision } = task.dispatch(next, profile.revision).profile;
   const guest = fixture(options);
   const browser = await guest.started();
   const steps = [];
@@ -421,7 +421,6 @@ async function idleTask(t: TestContext, options?: Fixture) {
   const save = (changes = {}) =>
     saveIdle({
       task,
-      scope,
       revision,
       lease: guest.lease.signal,
       browser,
@@ -438,11 +437,11 @@ test("a confirmed idle stop publishes the snapshot for one resume", async (t) =>
   // An operation is still outstanding. Nothing may touch the browser.
   await assert.rejects(save(), { message: "Unavailable temporary task" });
   assert.equal(guest.written.length, 0);
-  const after = task.complete(scope, next, ended);
+  const after = task.complete(next, ended);
   await save();
   assert.deepEqual(steps, ["snapshot", "stop"]);
-  assert.equal(task.status(scope).profile.phase, "idle");
-  const admitted = task.admit(scope, after.next, digest);
+  assert.equal(task.status().profile.phase, "idle");
+  const admitted = task.admit(after.next, digest);
   assert.deepEqual("launch" in admitted && admitted.launch, {
     kind: "restore",
     snapshot: "saved-handle",
@@ -459,10 +458,10 @@ for (const [name, options, changes, expected] of [
 ] as [string, Fixture, object, string[]][]) {
   test(`${name} ends the task without a saved profile`, async (t) => {
     const { task, next, save, steps } = await idleTask(t, options);
-    task.complete(scope, next, ended);
+    task.complete(next, ended);
     await assert.rejects(save(changes), unsaved);
     assert.deepEqual(steps, expected);
-    assert.throws(() => task.status(scope), closed);
+    assert.throws(() => task.status(), closed);
   });
 }
 
@@ -470,15 +469,15 @@ const unstopped = { name: "Error", message: "Unconfirmed guest shutdown" };
 
 test("a failed guest stop ends the task and reaches the caller", async (t) => {
   const { task, next, save } = await idleTask(t);
-  task.complete(scope, next, ended);
+  task.complete(next, ended);
   await assert.rejects(save({ stop: fail }), unstopped);
-  assert.throws(() => task.status(scope), closed);
+  assert.throws(() => task.status(), closed);
 });
 
 for (const step of ["snapshot", "stop"]) {
   test(`a lease lost during ${step} discards the profile`, async (t) => {
     const { task, next, save, steps, guest } = await idleTask(t);
-    task.complete(scope, next, ended);
+    task.complete(next, ended);
     const entered = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
     const saving = save({
@@ -494,7 +493,7 @@ for (const step of ["snapshot", "stop"]) {
     guest.lease.abort();
     await turn();
     // Access ends before the slow guest answers. It is stopped only once.
-    assert.throws(() => task.status(scope), closed);
+    assert.throws(() => task.status(), closed);
     finish.resolve();
     await assert.rejects(saving, unsaved);
     assert.deepEqual(steps, ["snapshot", "stop"]);
@@ -503,19 +502,19 @@ for (const step of ["snapshot", "stop"]) {
 
 test("an idle stop without a lease never asks Chrome to close", async (t) => {
   const { task, next, save, steps, guest } = await idleTask(t);
-  task.complete(scope, next, ended);
+  task.complete(next, ended);
   guest.lease.abort();
   await assert.rejects(save(), unsaved);
   assert.deepEqual(steps, ["stop"]);
   assert.equal(guest.written.length, 0);
-  assert.throws(() => task.status(scope), closed);
+  assert.throws(() => task.status(), closed);
 });
 
 // On either side of the publication.
 for (const delay of [0, 1, 2, 3, 4, 5, 6]) {
   test(`no profile is published if the lease ends ${delay} microtasks after the stop`, async (t) => {
     const { task, next, save, guest } = await idleTask(t);
-    task.complete(scope, next, ended);
+    task.complete(next, ended);
     const { saved } = task;
     let published = 0;
     let late = false;
@@ -548,7 +547,7 @@ for (const delay of [0, 1, 2, 3, 4, 5, 6]) {
 
 test("a storage failure still stops the guest", async (t) => {
   const { task, next, save, steps } = await idleTask(t);
-  task.complete(scope, next, ended);
+  task.complete(next, ended);
   const { end } = task;
   task.end = () => {
     throw new Error("synthetic storage");
@@ -556,13 +555,13 @@ test("a storage failure still stops the guest", async (t) => {
   await assert.rejects(save({ snapshot: fail }), { message: "Unended temporary task" });
   assert.deepEqual(steps, ["stop"]);
   // Nothing was published. The caller can still end the task.
-  assert.equal(task.status(scope).profile.phase, "saving");
-  end(scope);
+  assert.equal(task.status().profile.phase, "saving");
+  end();
 });
 
 test("an idle stop after the deadline stops the guest", async (t) => {
   const { task, next, save, steps, guest, advance } = await idleTask(t);
-  task.complete(scope, next, ended);
+  task.complete(next, ended);
   advance(24 * 60 * 60 * 1000);
   await assert.rejects(save(), unsaved);
   assert.deepEqual(steps, ["stop"]);
@@ -571,16 +570,16 @@ test("an idle stop after the deadline stops the guest", async (t) => {
 
 test("ending the task during the save wins over the finished snapshot", async (t) => {
   const { task, next, save, steps } = await idleTask(t);
-  task.complete(scope, next, ended);
+  task.complete(next, ended);
   await assert.rejects(
     save({
       async stop() {
         steps.push("stop");
-        task.end(scope);
+        task.end();
       },
     }),
     unsaved,
   );
   assert.deepEqual(steps, ["snapshot", "stop"]);
-  assert.throws(() => task.status(scope), closed);
+  assert.throws(() => task.status(), closed);
 });
