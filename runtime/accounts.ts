@@ -75,7 +75,7 @@ export function namedAccounts(sql: SqlStorage, clock: () => number) {
       const { notice: given } = output;
       // Only a state that lets the agent choose has accounts.
       const { accounts: offered = [], ...rest } = { accounts: undefined, ...given };
-      // Pateat up to 0.5.0 sends an empty list with other states.
+      // Pateat sends an empty list with some of the other states.
       const chooses = given.state === "choose_account" || given.state === "unknown_account";
       const told = chooses ? given : (rest as Notice);
       // The same login, told again, does not get more time.
