@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { answerVault, vaultLaunches } from "./vault.mjs";
+import { answerVault, vaultLaunches } from "./vault.ts";
 
 const account = { userId: "user", keyGeneration: "generation", server: "cloud-eu" };
 const scan = { op: "scan", previous: null };

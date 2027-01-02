@@ -1,4 +1,4 @@
-import { guestFiles } from "./guest-files.mjs";
+import { guestFiles } from "./guest-files.ts";
 
 // One task's files with a budget of `x-budget` bytes, as the guest sees them.
 export default {

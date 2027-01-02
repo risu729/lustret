@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
-import { openSupervisor } from "./guest.mjs";
-import { prepareManaged } from "./managed-package.mjs";
+import { openSupervisor } from "./guest.ts";
+import { prepareManaged } from "./managed-package.ts";
 
 const commandFor = (user) => [
   "/usr/bin/setpriv",

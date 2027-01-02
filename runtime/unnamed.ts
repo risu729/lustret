@@ -1,25 +1,42 @@
-import { admitIf } from "./refusal.mjs";
+import type { Scope, Store } from "./operations.ts";
+import { admitIf } from "./refusal.ts";
 
 // Private task storage. The caller must authenticate the owner, resolve the
 // original task and load its current authorization generation before each call.
 // Never accept the clock, scope, snapshot ID or lifecycle events from a tool.
 const lifetime = 24 * 60 * 60 * 1000;
 
-function valid(value) {
+function valid(value: unknown) {
   return typeof value === "string" && value.length > 0 && value.length <= 256;
 }
 
-function requireState(ok) {
+function requireState(ok: unknown): asserts ok {
   if (!ok) throw new Error("Unavailable temporary profile");
 }
 
-function summary(row) {
+type Phase = "active" | "saving" | "idle" | "restoring" | "closed";
+type Row = {
+  phase: Phase;
+  revision: number;
+  last_used: number;
+  snapshot: string | null;
+};
+export interface Summary {
+  phase: Phase;
+  revision: number;
+  expiresAt: number;
+}
+
+/** Before the first browser and after the end there is no more than the phase. */
+export type State = Summary | { phase: "new" | "closed"; revision?: never; expiresAt?: never };
+
+function summary(row: Row): Summary {
   return { phase: row.phase, revision: row.revision, expiresAt: row.last_used + lifetime };
 }
 
 // Use one SQLite-backed storage instance per task. This table has a single
 // row for an unnamed profile and never stores Chrome data or credentials.
-export function unnamedProfile(storage, clock = Date.now) {
+export function unnamedProfile(storage: Store, clock: () => number = Date.now) {
   const { sql } = storage;
   sql.exec(`CREATE TABLE IF NOT EXISTS unnamed_profile (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -36,10 +53,10 @@ export function unnamedProfile(storage, clock = Date.now) {
     return at;
   }
 
-  function read({ owner, task, authorization }) {
+  function read({ owner, task, authorization }: Scope) {
     requireState(valid(owner) && valid(task) && valid(authorization));
     const [row] = sql
-      .exec(
+      .exec<Row>(
         "SELECT * FROM unnamed_profile WHERE owner = ? AND task = ? AND authorization = ?",
         owner,
         task,
@@ -52,7 +69,7 @@ export function unnamedProfile(storage, clock = Date.now) {
 
   // The revision changes even for two actions in the same millisecond. Only
   // the task coordinator holds it. Delayed callbacks cannot save a later run.
-  function next(row, phase, used, snapshot = null) {
+  function next(row: Row, phase: Phase, used: number, snapshot: string | null = null) {
     const revision = row.revision + 1;
     requireState(Number.isSafeInteger(revision));
     sql.exec(
@@ -65,7 +82,7 @@ export function unnamedProfile(storage, clock = Date.now) {
     return revision;
   }
 
-  function checked(scope, apply) {
+  function checked<Result>(scope: Scope, apply: (row: Row, at: number) => Result) {
     const row = read(scope);
     if (row.phase === "closed") return null;
     const at = now();
@@ -78,14 +95,19 @@ export function unnamedProfile(storage, clock = Date.now) {
     return apply(row, at);
   }
 
-  function current(scope, apply) {
+  function current<Result>(scope: Scope, apply: (row: Row, at: number) => Result) {
     const result = storage.transactionSync(() => checked(scope, apply));
     // Throwing inside transactionSync would roll back the expiry.
     requireState(result !== null);
     return result;
   }
 
-  function transition(scope, revision, phase, apply) {
+  function transition<Result>(
+    scope: Scope,
+    revision: number,
+    phase: Phase,
+    apply: (row: Row, at: number) => Result,
+  ) {
     return current(scope, (row, at) => {
       requireState(row.revision === revision && row.phase === phase);
       return apply(row, at);
@@ -95,7 +117,7 @@ export function unnamedProfile(storage, clock = Date.now) {
   return {
     // Call only on a newly admitted browser operation. Task status, polling
     // and container background work never count as use.
-    start({ owner, task, authorization }) {
+    start({ owner, task, authorization }: Scope) {
       requireState(valid(owner) && valid(task) && valid(authorization));
       return storage.transactionSync(() => {
         requireState(!sql.exec("SELECT 1 FROM unnamed_profile").toArray().length);
@@ -111,28 +133,28 @@ export function unnamedProfile(storage, clock = Date.now) {
     },
     // Private reconciliation after a restart needs the revision, never a
     // snapshot handle. A read must not renew a task or mark a guest ready.
-    status(scope) {
+    status(scope: Scope) {
       return current(scope, summary);
     },
     // The task coordinator must tell a never-started browser from a terminal
     // one and commit expiry across both tables before it rejects a command.
-    inspect(scope) {
+    inspect(scope: Scope): State {
       return storage.transactionSync(() => {
         if (!sql.exec("SELECT 1 FROM unnamed_profile").toArray().length) return { phase: "new" };
         return checked(scope, summary) ?? { phase: "closed" };
       });
     },
-    use(scope, revision) {
+    use(scope: Scope, revision: number) {
       return transition(scope, revision, "active", (row, at) => next(row, "active", at));
     },
     // Only a quiescent idle stop may enter the snapshot path. Close and
     // revocation must use end(), including during a save.
-    beginIdleStop(scope, revision) {
+    beginIdleStop(scope: Scope, revision: number) {
       return transition(scope, revision, "active", (row) => next(row, "saving", row.last_used));
     },
     // Report only a verified snapshot after clean Chrome shutdown and
     // confirmed guest stop. A delayed save cannot extend the deadline.
-    saved(scope, revision, snapshot) {
+    saved(scope: Scope, revision: number, snapshot: string) {
       requireState(valid(snapshot));
       return transition(scope, revision, "saving", (row) =>
         next(row, "idle", row.last_used, snapshot),
@@ -140,27 +162,32 @@ export function unnamedProfile(storage, clock = Date.now) {
     },
     // Consume the pointer before restoring. A crash cannot make this copy
     // available for another attempt. The next run needs a fresh idle save.
-    resume(scope, revision) {
-      return transition(scope, revision, "idle", (row, at) => ({
-        snapshot: row.snapshot,
-        revision: next(row, "restoring", at),
-      }));
+    resume(scope: Scope, revision: number) {
+      return transition(scope, revision, "idle", (row, at) => {
+        const { snapshot } = row;
+        requireState(snapshot !== null);
+        return { snapshot, revision: next(row, "restoring", at) };
+      });
     },
     // A fresh, admitted browser command starts the restore. Its completion
     // alone never extends the deadline. Recheck before enabling traffic.
-    restored(scope, revision) {
+    restored(scope: Scope, revision: number) {
       return transition(scope, revision, "restoring", (row) => next(row, "active", row.last_used));
     },
     // The restore has failed before anything ran, so its copy waits again, until
     // the same time as before.
-    postponed(scope, revision, { snapshot, expiresAt }) {
+    postponed(
+      scope: Scope,
+      revision: number,
+      { snapshot, expiresAt }: { snapshot: string; expiresAt: number },
+    ) {
       requireState(valid(snapshot));
       return transition(scope, revision, "restoring", (row) =>
         next(row, "idle", expiresAt - lifetime, snapshot),
       );
     },
     // The same for the first start of a browser.
-    forget(scope, revision) {
+    forget(scope: Scope, revision: number) {
       return transition(scope, revision, "active", () => {
         requireState(revision === 1);
         sql.exec("DELETE FROM unnamed_profile");
@@ -168,7 +195,7 @@ export function unnamedProfile(storage, clock = Date.now) {
     },
     // An authoritative task end always wins over a stale timer or save.
     // Keep the tombstone so an old task cannot call start() a second time.
-    end(scope) {
+    end(scope: Scope) {
       return storage.transactionSync(() => {
         // A close can arrive before the first admitted command reaches us.
         // The task authority has already resolved the original scope.

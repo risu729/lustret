@@ -1,24 +1,32 @@
-import { openSupervisor } from "./guest.mjs";
+import { type Executor, openSupervisor, type Piped } from "./guest.ts";
+import type { Scope } from "./operations.ts";
 
 const shown = "screen\n";
 const started = `${shown}started\n`;
 // The guest supervisor gives Chrome 15 seconds to stop. Allow for the exec.
 const closeLimit = 30_000;
 
-function check(ok) {
+function check(ok: unknown): asserts ok {
   if (!ok) throw new Error("Unconfirmed browser exit");
 }
 
 const ignore = () => {};
-const clearAnswers = (id) => [`cleared ${id}\n`, `failed ${id}\n`];
+const clearAnswers = (id: string) => [`cleared ${id}\n`, `failed ${id}\n`];
 
 // An aborted exec can still deliver its process. Nobody will use it.
-function discard(guest) {
+function discard(guest: Piped) {
   guest.exitCode.catch(ignore);
   guest.stdout.cancel().catch(ignore);
   guest.stdin.abort().catch(ignore);
 }
 
+export type BrowserRun = Awaited<ReturnType<typeof startBrowser>>;
+interface Options {
+  container: Executor;
+  lease: AbortSignal;
+  waitUntil: (work: Promise<unknown>) => void;
+  attend: () => Promise<void>;
+}
 // Own the pipes of one Chrome run from startup to exit. Call under an
 // exclusive launch lease after installing the approved extensions. The
 // lease signal ends the run on lease loss or a missed startup deadline. attend
@@ -31,15 +39,15 @@ function discard(guest) {
 // a host failure still ends the connection. No code can rebuild the returned
 // handle, so the new instance must call restarted on the task and stop the
 // guest.
-export async function startBrowser({ container, lease, waitUntil, attend }) {
+export async function startBrowser({ container, lease, waitUntil, attend }: Options) {
   const run = new AbortController();
   const signal = AbortSignal.any([lease, run.signal]);
-  const aborted = Promise.withResolvers();
+  const aborted = Promise.withResolvers<never>();
   aborted.promise.catch(ignore);
   const interrupt = () => aborted.reject(new Error("Interrupted browser run"));
   signal.addEventListener("abort", interrupt, { once: true });
 
-  const ready = Promise.withResolvers();
+  const ready = Promise.withResolvers<string>();
   ready.promise.catch(ignore);
   // Every transcript that this side allows now, and who waits for its end.
   let allowed = [shown];
@@ -48,7 +56,7 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
 
   // Output must always be a prefix of what this side has asked for. An early
   // or foreign acknowledgement fails here, however late it is read.
-  async function read(stdout) {
+  async function read(stdout: ReadableStream<Uint8Array>) {
     const decoder = new TextDecoder("utf-8", { fatal: true });
     for await (const chunk of stdout) {
       received += decoder.decode(chunk, { stream: true });
@@ -95,14 +103,14 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
   let asked = false;
   // The caller sends one request at a time and none after close.
   // answers gives the possible next outputs for the ID of the request.
-  async function ask(verb, answers, ...args) {
+  async function ask(verb: string, answers: (id: string) => string[], ...args: string[]) {
     const { input } = await running;
     signal.throwIfAborted();
     check(!asked && allowed.length === 1 && received === allowed[0]);
     asked = true;
     const id = crypto.randomUUID();
     allowed = answers(id).map((answer) => received + answer);
-    const answer = new Promise((resolve) => {
+    const answer = new Promise<string>((resolve) => {
       answered = resolve;
     });
     await input.write(new TextEncoder().encode(`${[verb, id, ...args].join(" ")}\n`));
@@ -115,7 +123,7 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
 
   // Delete one site's data. Resolve to whether Chrome confirmed the deletion. The
   // supervisor limits each step. If it gives up, the run ends.
-  async function clear(domain) {
+  async function clear(domain: string) {
     const { answer } = await ask("clear", clearAnswers, domain);
     const [cleared] = allowed;
     const text = await Promise.race([lost, answer]);
@@ -130,7 +138,7 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
     closing = true;
     // The run's own signal ends with the exit. Its input may settle later or
     // never, so the limit and the lease must end this exchange themselves.
-    const refused = Promise.withResolvers();
+    const refused = Promise.withResolvers<never>();
     refused.promise.catch(ignore);
     const refuse = () => refused.reject(new Error("Interrupted browser exit"));
     const late = setTimeout(refuse, closeLimit);
@@ -160,7 +168,7 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
     const { input } = await running;
     await Promise.race([lost, attend()]);
     allowed = [started];
-    const open = new Promise((resolve) => {
+    const open = new Promise<string>((resolve) => {
       answered = resolve;
     });
     await input.write(new TextEncoder().encode("open\n"));
@@ -172,13 +180,27 @@ export async function startBrowser({ container, lease, waitUntil, attend }) {
   return { clear, close, ended, hold };
 }
 
+interface Idle<Saved> {
+  task: {
+    beginIdleStop(scope: Scope, revision: number): number;
+    saved(scope: Scope, revision: number, snapshot: string): Saved;
+    status(scope: Scope): unknown;
+    end(scope: Scope): void;
+  };
+  scope: Scope;
+  revision: number;
+  lease: AbortSignal;
+  browser: { close(): Promise<void> };
+  guest: { snapshot(): Promise<string>; stop(): Promise<void> };
+}
 // Stop an idle temporary task and publish its profile for the same task.
 // Only the coordinator decides that the task is idle. It supplies the lease
 // of the browser run and the guest operations. snapshot captures the stopped
 // browser's disk while the guest manager is alive. stop resolves only after
 // confirmed guest shutdown and must settle within its own time limit.
-export async function saveIdle({ task, scope, revision, lease, browser, guest }) {
-  let stopping;
+export async function saveIdle<Saved>(idle: Idle<Saved>) {
+  const { task, scope, revision, lease, browser, guest } = idle;
+  let stopping: Promise<void> | undefined;
   const stop = () => (stopping ??= Promise.try(() => guest.stop()));
 
   // Retire access before waiting for the guest. Always try both.
@@ -198,7 +220,7 @@ export async function saveIdle({ task, scope, revision, lease, browser, guest })
     if (!ended) throw new Error("Unended temporary task");
   }
 
-  let saving;
+  let saving: number;
   try {
     saving = task.beginIdleStop(scope, revision);
   } catch (error) {
@@ -213,7 +235,7 @@ export async function saveIdle({ task, scope, revision, lease, browser, guest })
     throw error;
   }
 
-  const lost = Promise.withResolvers();
+  const lost = Promise.withResolvers<never>();
   lost.promise.catch(ignore);
   const revoke = () => lost.reject(new Error("Lost browser lease"));
   lease.addEventListener("abort", revoke, { once: true });

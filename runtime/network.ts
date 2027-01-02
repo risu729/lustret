@@ -1,3 +1,5 @@
+import type { Log } from "../mcp/log.ts";
+
 // Site connections of a guest. Its proxy opens a WebSocket for each and names
 // the host. TLS stays between Chrome and the site.
 // The proxy is guest/supervisor/src/tunnel.rs. It uses the same window.
@@ -10,15 +12,21 @@ const messages = 1024;
 let current = 0;
 const ignore = () => {};
 
+type Connection = Pick<Socket, "opened" | "readable" | "writable" | "close">;
+/** A way to the sites. */
+export interface Route {
+  connect(address: string): Connection;
+}
+
 // Copy bytes both ways until either side ends. A binary message holds data. A
 // text message holds the number of bytes that its sender has passed on.
-export async function carry(socket, connection, limit = patience) {
+export async function carry(socket: WebSocket, connection: Connection, limit = patience) {
   const writer = connection.writable.getWriter();
   const ended = new AbortController();
   let waiting = 0;
   let queued = 0;
   let sent = 0;
-  let blocked = null;
+  let blocked: (PromiseWithResolvers<void> & { size: number }) | null = null;
   let closing = false;
   let code = 1000;
   // The guest's last bytes may still be on their way to the site. Do not wait
@@ -26,8 +34,8 @@ export async function carry(socket, connection, limit = patience) {
   const finish = async () => {
     if (closing) return;
     closing = true;
-    const late = Promise.withResolvers();
-    const timer = setTimeout(late.resolve, limit);
+    const late = Promise.withResolvers<void>();
+    const timer = setTimeout(() => late.resolve(), limit);
     await Promise.race([writer.close().catch(ignore), late.promise]);
     clearTimeout(timer);
     ended.abort();
@@ -42,14 +50,14 @@ export async function carry(socket, connection, limit = patience) {
         const count = /^[1-9]\d{0,6}$/u.test(data) ? Number(data) : Infinity;
         if (count > sent) throw new Error("Wrong count");
         sent -= count;
-        if (sent + blocked?.size <= window) blocked.resolve();
+        if (blocked && sent + blocked.size <= window) blocked.resolve();
         return;
       }
-      const { byteLength } = data;
+      const { byteLength } = data as ArrayBuffer;
       waiting += byteLength;
       queued++;
       if (!byteLength || waiting > window || queued > messages) throw new Error("Window exceeded");
-      await writer.write(new Uint8Array(data));
+      await writer.write(new Uint8Array(data as ArrayBuffer));
       waiting -= byteLength;
       queued--;
       socket.send(String(byteLength));
@@ -60,11 +68,11 @@ export async function carry(socket, connection, limit = patience) {
   });
   socket.addEventListener("close", finish);
   socket.addEventListener("error", finish);
-  const guest = new WritableStream({
+  const guest = new WritableStream<Uint8Array>({
     async write(chunk) {
       const size = chunk.byteLength;
       if (sent + size > window) {
-        blocked = { ...Promise.withResolvers(), size };
+        blocked = { ...Promise.withResolvers<void>(), size };
         await blocked.promise;
         blocked = null;
         ended.signal.throwIfAborted();
@@ -80,8 +88,8 @@ export async function carry(socket, connection, limit = patience) {
   await finish();
 }
 
-async function opened(connection, signal) {
-  const { promise, reject } = Promise.withResolvers();
+async function opened(connection: Connection, signal: AbortSignal) {
+  const { promise, reject } = Promise.withResolvers<never>();
   const expire = () => reject(signal.reason);
   signal.addEventListener("abort", expire, { once: true });
   try {
@@ -91,6 +99,11 @@ async function opened(connection, signal) {
   }
 }
 
+interface Options {
+  route: Route | undefined;
+  waitUntil: (work: Promise<unknown>) => void;
+  log?: Log;
+}
 // Answer one request of the guest's proxy. Only a connected site gets a
 // WebSocket, so Chrome can tell an unreachable site from a connected one.
 //
@@ -98,7 +111,7 @@ async function opened(connection, signal) {
 // account's hostname routes and refuses private addresses. Nothing here does.
 //
 // log notes why a site was not reached, but never which one.
-export async function connectSite(request, { route, waitUntil, log = ignore }) {
+export async function connectSite(request: Request, { route, waitUntil, log = ignore }: Options) {
   if (request.headers.get("upgrade") !== "websocket") return new Response(null, { status: 426 });
   if (!route) {
     log("site not reached", { reason: "no route", error: true });
@@ -112,7 +125,7 @@ export async function connectSite(request, { route, waitUntil, log = ignore }) {
   const leave = () => {
     current--;
   };
-  let connection;
+  let connection: Connection | undefined;
   try {
     connection = route.connect(new URL(request.url).searchParams.get("to") ?? "");
     await opened(connection, AbortSignal.timeout(patience));
@@ -122,7 +135,7 @@ export async function connectSite(request, { route, waitUntil, log = ignore }) {
     log("site not reached", { reason: "connection" });
     return new Response(null, { status: 502 });
   }
-  const [client, server] = Object.values(new WebSocketPair());
+  const { 0: client, 1: server } = new WebSocketPair();
   server.binaryType = "arraybuffer";
   server.accept();
   waitUntil(carry(server, connection).finally(leave));

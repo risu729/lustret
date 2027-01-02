@@ -1,4 +1,6 @@
-import { inputOf } from "./desk.mjs";
+import { inputOf, type Message } from "./desk.ts";
+import type { Page } from "./session.ts";
+import type { Acted, Stopped, Tabs } from "./script.ts";
 
 const minute = 60_000;
 // Without any of these a forgotten page would keep a paid browser open. The
@@ -12,6 +14,39 @@ const prepareLimit = 2 * minute;
 
 const ignore = () => {};
 
+interface Options {
+  clock: () => number;
+  changed: () => void;
+  finished: (page: Page | null, reason: Ending) => void;
+  asked: boolean;
+  address: string | null;
+}
+/** How a takeover has ended, or why it could not start. */
+export type Ending =
+  | "returned"
+  | "late"
+  | "lost"
+  | "failed"
+  | "closed"
+  | "stopped"
+  | "raced"
+  | { refused: string; use?: string; freeAt?: string | null };
+/** What a takeover needs of the browser of a task. */
+export interface Taken {
+  screen: {
+    retire(): void;
+    ready(): Promise<boolean>;
+    renew(): Promise<void>;
+    stop(): Promise<void>;
+  };
+  open(url: string): Promise<unknown>;
+  quiet(): Promise<Tabs>;
+}
+interface Hand {
+  id: string;
+  link: AbortController;
+}
+export type Takeover = ReturnType<typeof takeover>;
 // The time in which the owner acts in the browser of a task instead of the
 // agent. The owner uses the screen of the browser through Selkies, and nothing
 // of that is logged or stored. changed is called when the page of the owner has
@@ -23,38 +58,38 @@ const ignore = () => {};
 //
 // A lost connection never fails the browser. The owner's page connects again and
 // goes on.
-export function takeover({ clock, changed, finished, asked, address }) {
-  let page = null;
+export function takeover({ clock, changed, finished, asked, address }: Options) {
+  let page: Page | null = null;
   // What the page that acts has. Another page that takes over gets a new one, so
   // nothing that is left of the first page can act.
-  let hand = null;
+  let hand: Hand | null = null;
   const grab = () => {
     hand?.link.abort();
     hand = { id: crypto.randomUUID(), link: new AbortController() };
   };
-  let open = null;
+  let open: ((url: string) => void) | null = null;
   let opened = false;
   // The screen that ends with this takeover.
-  let screen = null;
+  let screen: Taken["screen"] | null = null;
   let acted = false;
   // The page warns its owner before the agent can read that.
   let typed = false;
   // The owner has sent a file, and how many requests about files still run.
   let sent = false;
   let moving = 0;
-  let preparedAt = null;
-  let startedAt = null;
-  let usedAt;
-  let leftAt;
-  let result = null;
+  let preparedAt: number | null = null;
+  let startedAt: number | null = null;
+  let usedAt = 0;
+  let leftAt = 0;
+  let result: Ending | null = null;
   let lost = address;
-  const over = Promise.withResolvers();
+  const over = Promise.withResolvers<void>();
   const used = () => {
     usedAt = clock();
   };
   const ready = () => startedAt !== null && result === null;
 
-  function finish(reason) {
+  function finish(reason: Ending) {
     if (result) return;
     result = reason;
     screen?.retire();
@@ -65,9 +100,9 @@ export function takeover({ clock, changed, finished, asked, address }) {
   }
   const fail = () => finish(acted ? "lost" : "failed");
   // When the browser goes back by itself if nothing else happens.
-  const ending = () =>
+  const ending = (from: number) =>
     Math.min(
-      startedAt + wholeLimit,
+      from + wholeLimit,
       moving ? Infinity : usedAt + unusedLimit,
       page ? Infinity : leftAt + awayLimit,
     );
@@ -77,22 +112,22 @@ export function takeover({ clock, changed, finished, asked, address }) {
     finish,
     over: () => result !== null,
     // What only the page that acts has to know.
-    state: () => ({ ready: ready(), typed, sent, lost, hand: hand.id }),
+    state: () => ({ ready: ready(), typed, sent, lost, hand: hand?.id }),
     away: () => page === null,
-    ending: () => (ready() ? ending() : null),
-    holds: (other) => other === page,
-    attach(next) {
+    ending: () => (startedAt !== null && ready() ? ending(startedAt) : null),
+    holds: (other: Page) => other === page,
+    attach(next: Page) {
       if (next === page) return;
       grab();
       page = next;
       changed();
     },
     // The same page has connected again.
-    resume(next, id) {
-      if (result === null && hand.id === id) page = next;
+    resume(next: Page, id: string) {
+      if (result === null && hand?.id === id) page = next;
       changed();
     },
-    detach(other) {
+    detach(other: Page) {
       if (other !== page) return;
       page = null;
       leftAt = clock();
@@ -101,22 +136,23 @@ export function takeover({ clock, changed, finished, asked, address }) {
     // Returns whether the lost page opens again.
     open() {
       if (!ready() || !lost) return false;
+      const url = lost;
       lost = null;
       usedAt = clock();
-      open();
+      open?.(url);
       changed();
       return true;
     },
     // One new connection of the page that acts to Selkies. heard returns whether
     // a message may pass. moves starts a request about files and returns what to
     // call once Selkies has taken it.
-    join(id) {
-      if (!ready() || hand.id !== id) return null;
+    join(id: string) {
+      if (!ready() || hand?.id !== id) return null;
       const { signal } = hand.link;
       return {
         closing: signal,
         used,
-        moves({ acts, sends }) {
+        moves({ acts, sends }: { acts: boolean; sends: boolean }) {
           moving += 1;
           acted ||= acts;
           if (sends && !sent) {
@@ -128,7 +164,7 @@ export function takeover({ clock, changed, finished, asked, address }) {
             used();
           };
         },
-        heard(message) {
+        heard(message: Message) {
           if (signal.aborted) return false;
           const input = inputOf(message);
           if (!input) return true;
@@ -145,15 +181,15 @@ export function takeover({ clock, changed, finished, asked, address }) {
     // Selkies is gone for good.
     fail: () => ready() && fail(),
     // Returns whether the browser should have come to rest by now.
-    check(now) {
+    check(now: number) {
       if (result) return true;
       if (startedAt === null) return preparedAt !== null && now - preparedAt >= prepareLimit;
-      if (now < ending()) return false;
+      if (now < ending(startedAt)) return false;
       finish("late");
       return true;
     },
     // Takes the place of a script. Resolves once the browser is ready for one.
-    async run(browser, stopping) {
+    async run(browser: Taken, stopping: AbortSignal): Promise<Acted | Stopped> {
       stopping.addEventListener("abort", () => finish("closed"), { once: true });
       if (stopping.aborted) finish("closed");
       preparedAt = clock();
@@ -165,9 +201,9 @@ export function takeover({ clock, changed, finished, asked, address }) {
         startedAt = clock();
         usedAt = startedAt;
         leftAt = startedAt;
-        open = () => {
+        open = (url) => {
           opened = true;
-          return browser.open(address).catch(ignore);
+          browser.open(url).catch(ignore);
         };
         changed();
       }

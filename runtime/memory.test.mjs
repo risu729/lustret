@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { test, vi } from "vitest";
-import { watchMemory } from "./memory.mjs";
+import { watchMemory } from "./memory.ts";
 
 // Everything that a synthetic Container needs to be watched.
 function watched(exec) {

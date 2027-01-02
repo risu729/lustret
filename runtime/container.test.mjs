@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
-import { containerGuest } from "./container.mjs";
+import { containerGuest } from "./container.ts";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const image = `registry.example/browser@${digest}`;

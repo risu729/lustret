@@ -1,15 +1,20 @@
-import { openInstaller } from "./guest.mjs";
-import { packageReceipt } from "../managed/receipt.ts";
+import { type Executor, openInstaller } from "./guest.ts";
+import { packageReceipt, type UncheckedReceipt } from "../managed/receipt.ts";
 
 const path = "https://assets.invalid/pateat-managed.crx";
 
-function check(ok) {
+function check(ok: unknown): asserts ok {
   if (!ok) throw new Error("Unavailable managed package");
 }
 
 // Bound the bytes sent to exec even if there is no Content-Length. Only
 // signal EOF after an exact transfer. The guest checks the pinned digest.
-async function transfer(body, stdin, size, signal) {
+async function transfer(
+  body: ReadableStream<Uint8Array>,
+  stdin: WritableStream<Uint8Array>,
+  size: number,
+  signal: AbortSignal,
+) {
   const sink = stdin.getWriter();
   let remaining = size;
   try {
@@ -37,17 +42,23 @@ async function transfer(body, stdin, size, signal) {
   }
 }
 
+interface Options {
+  assets: { fetch(request: Request): Promise<Response> };
+  container: Executor;
+  release: UncheckedReceipt;
+  signal: AbortSignal;
+}
 // Call once under an exclusive launch lease before Chrome starts. The
 // trusted controller supplies the build receipt and a signal covering both
 // lease loss and the startup deadline. Never accept these inputs from a tool.
-export async function prepareManaged({ assets, container, release, signal }) {
+export async function prepareManaged({ assets, container, release, signal }: Options) {
   const lifetime = new AbortController();
-  const aborted = Promise.withResolvers();
+  const aborted = Promise.withResolvers<never>();
   const interrupt = () => {
     lifetime.abort();
     aborted.reject(new Error("Interrupted launch"));
   };
-  let body;
+  let body: Response["body"] = null;
   function discardBody() {
     if (body && !body.locked) void body.cancel().catch(() => {});
   }
@@ -55,7 +66,8 @@ export async function prepareManaged({ assets, container, release, signal }) {
   async function prepare() {
     const { version, id, sha256, size } = packageReceipt(release);
     const args = [version, id, sha256, String(size)];
-    const exec = (mode) => openInstaller(container, mode, args, lifetime.signal);
+    const exec = (mode: "check" | "install") =>
+      openInstaller(container, mode, args, lifetime.signal);
 
     const probe = await exec("check");
     const status = await probe.exitCode;
@@ -86,6 +98,7 @@ export async function prepareManaged({ assets, container, release, signal }) {
     );
 
     const installation = await exec("install");
+    check(installation.stdin);
     const success = installation.exitCode.then((code) => check(code === 0));
     await Promise.all([success, transfer(body, installation.stdin, size, lifetime.signal)]);
   }

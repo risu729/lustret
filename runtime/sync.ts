@@ -1,7 +1,9 @@
 // Carry the files of the task between the disk of its Container and the bucket.
 // Chrome and every script use plain local folders, so nothing of this can hold
 // them up.
-import { openFiles } from "./guest.mjs";
+import type { Log } from "../mcp/log.ts";
+import type { Stored } from "./files.ts";
+import { type Executor, openFiles } from "./guest.ts";
 
 const fetchLimit = 60_000;
 const storeLimit = 20_000;
@@ -12,8 +14,8 @@ const ignore = () => {};
 const folder = "out/";
 
 // Whether work has ended in time. stop ends the wait as well.
-async function within(limit, work, stop = null) {
-  const late = Promise.withResolvers();
+async function within(limit: number, work: Promise<unknown>, stop: AbortSignal | null = null) {
+  const late = Promise.withResolvers<false>();
   const end = () => late.resolve(false);
   const timer = setTimeout(end, limit);
   if (stop?.aborted) end();
@@ -26,33 +28,50 @@ async function within(limit, work, stop = null) {
   }
 }
 
-async function* linesOf(stream) {
+async function* linesOf(stream: ReadableStream<Uint8Array>) {
   let rest = "";
   for await (const text of stream.pipeThrough(new TextDecoderStream())) {
     const lines = (rest + text).split("\n");
-    rest = lines.pop();
+    rest = lines.pop() ?? "";
     yield* lines;
   }
 }
 
+interface Options {
+  container: Executor;
+  signal: AbortSignal;
+  wanted: () => string[];
+  record: (files: Stored[], gone: string[]) => Promise<void>;
+  log?: Log;
+}
+type Order = { fetch: string[] } | { store: object } | { clear: object };
+interface Settled {
+  path: string;
+  state: "here" | "missing" | "failed" | "stored";
+  bytes: number;
+  etag: string;
+}
+type Settle = (file: Settled) => void;
+// What the guest does in one run, and what it tells of each file.
+//
 // wanted gives the paths of every file that the task should find here. record gets
 // the name, size and version of every file that the bucket has confirmed to the
 // guest, and the names of those that are gone. log notes what can cost a file.
-export function syncFiles({ container, signal, wanted, record, log = ignore }) {
+export function syncFiles({ container, signal, wanted, record, log = ignore }: Options) {
   // What has been here in this Container, and what is on its way.
-  const here = new Set();
-  const asked = new Set();
-  const running = new Set();
+  const here = new Set<string>();
+  const asked = new Set<string>();
+  const running = new Set<{ ended: Promise<void>; end: () => void }>();
   // Nothing may run in the guest any more, except what deletes the files.
   let closed = false;
   // The end of the browser is no failure of its files.
-  function note(message, more) {
+  function note(message: string, more: Parameters<Log>[1]) {
     if (!signal.aborted) log(message, more);
   }
 
   // settled gets each file as soon as the guest knows what has become of it. The
   // guest gives up once stopped resolves.
-  async function give(order, settled, stopped) {
+  async function give(order: Order, settled: Settle, stopped: Promise<void>) {
     const { stdin, stdout, exitCode } = await openFiles(container, signal);
     const input = stdin.getWriter();
     input.closed.catch(ignore);
@@ -69,10 +88,10 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
       end();
     }
   }
-  function run(order, settled = ignore) {
-    const stop = Promise.withResolvers();
+  function run(order: Order, settled: Settle = ignore) {
+    const stop = Promise.withResolvers<void>();
     const work = give(order, settled, stop.promise);
-    const one = { ended: work.catch(ignore), end: stop.resolve };
+    const one = { ended: work.catch(ignore), end: () => stop.resolve() };
     running.add(one);
     one.ended.then(() => running.delete(one));
     return { ...one, work };
@@ -99,12 +118,12 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
   }
   // An earlier browser of the task can have left files. They should be here before a
   // script looks for them.
-  let earlier = fetchNew();
+  let earlier: Promise<void> | null = fetchNew();
 
   // What the guest has stored and the task does not know yet, by name.
-  const fresh = new Map();
+  const fresh = new Map<string, Stored>();
   let recording = Promise.resolve();
-  function recordFresh(gone = []) {
+  function recordFresh(gone: string[] = []) {
     const files = [...fresh.values()].toSorted((a, b) => (a.name < b.name ? -1 : 1));
     fresh.clear();
     async function send() {
@@ -124,7 +143,7 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
   async function store() {
     if (closed) return;
     const before = [...here].filter((path) => path.startsWith(folder));
-    const found = new Set();
+    const found = new Set<string>();
     let failed = 0;
     try {
       await run({ store: {} }, ({ path, state, bytes, etag }) => {
@@ -145,7 +164,7 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
     }
   }
   // One at a time. A second one would send the same files again.
-  let storing = null;
+  let storing: Promise<void> | null = null;
   let late = false;
   function startStore() {
     storing ??= store().finally(() => {
@@ -169,7 +188,7 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
   return {
     // Before a script, so that it finds what the client has uploaded. Nothing waits
     // twice for the same files.
-    async ready(stop) {
+    async ready(stop: AbortSignal) {
       const works = Promise.all([earlier, fetchNew()]);
       earlier = null;
       if (!(await within(fetchLimit, works, stop)) && !stop.aborted)

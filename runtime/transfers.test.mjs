@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { sqlite } from "./test-storage.mjs";
-import { transfer, transferLinks } from "./transfers.mjs";
+import { transfer, transferLinks } from "./transfers.ts";
 
 const minute = 60_000;
 

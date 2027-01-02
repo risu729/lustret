@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { lastPage, runScript } from "./script.mjs";
+import { lastPage, runScript } from "./script.ts";
 
 const front = "await page.bringToFront()";
 const unavailable = /Unavailable browser client/u;

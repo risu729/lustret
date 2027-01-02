@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { taskFiles, valid } from "./files.mjs";
+import { taskFiles, valid } from "./files.ts";
 import { sqlite } from "./test-storage.mjs";
 
 const prefix = "tasks/one/";

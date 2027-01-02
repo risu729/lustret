@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { startBrowser } from "./runtime/browser-run.mjs";
+import { startBrowser } from "./runtime/browser-run.ts";
 
 const minute = 60_000;
 

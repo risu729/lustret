@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { ownerBrowsers } from "./browsers.mjs";
+import { ownerBrowsers } from "./browsers.ts";
 import { sqlite } from "./test-storage.mjs";
 
 const day = 86_400_000;
