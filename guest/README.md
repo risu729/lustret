@@ -218,7 +218,7 @@ through public artifacts. No account or cloud credential is required.
 - [selkies.lock](selkies.lock) pins the
   [Selkies release](https://github.com/selkies-project/selkies/releases) and the
   SHA-256 of its Linux x64 wheel, from which [selkies.sh](selkies.sh) takes the
-  one program and its license (MPL-2.0). The build of the public Worker takes
+  one program and its license (MPL-2.0). The build of the Worker takes
   the files of Selkies' page [out of the same wheel](../mcp/desk-files.mjs), so
   both always have one version.
 - [Packing](pack.sh) uses Chrome as an unprivileged user in a stage with
@@ -244,14 +244,14 @@ bash guest/check-updates.sh lustret-browser:test
 On success, `current` means skip the OS rebuild and `updates` means a
 clean build is needed, even if the base digest is unchanged. The
 [simulation](https://manpages.debian.org/trixie/apt/apt-get.8.en.html)
-covers all installed packages, including transitive dependencies.
-It permits new dependencies and rejects removals and held upgrades.
-A nonzero exit is an error and says nothing about the image. A
-[release](../docs/deployment.md) then builds another one.
-CI runs the same probe after the isolated browser check, using the same
-image ID. A freshly built image must report `current`. If an update lands
-during the build, rerun it. The probe does not schedule a build or publish
-anything.
+covers all installed packages, including transitive dependencies. It permits new
+dependencies and rejects removals and held upgrades. A nonzero exit is an error
+and says nothing about the image. A [release](../docs/deployment.md) then builds
+another one. CI runs the same probe after the isolated browser check, using the
+same image ID. The build itself requires `current` from the indexes that it
+used. If an update lands after that, or another mirror has it already, the probe
+reports `updates` for a fresh image. CI accepts that. The probe does not
+schedule a build or publish anything.
 
 The runtime build and probe fetch Debian indexes over HTTPS. The
 disposable download stage bootstraps `ca-certificates` from the base
@@ -281,7 +281,7 @@ can accompany files added in its own layer. Reject it if it hides an earlier
 browser entry, using manifest order even when the layers arrive out of order.
 This avoids running a file hidden by a later layer. The check copies the
 selected files to a temporary directory and uses the
-[shared delivery trial](../docs/research/fixtures/delivery/) in a fresh network
+[shared delivery trial](trial/) in a fresh network
 namespace. The host provides the libraries. Chrome and the relay use the image's
 executables, wrapper, CRX and installation descriptor. The test checks first
 pairing and reconnection after a clean restart. Pairing state and the test

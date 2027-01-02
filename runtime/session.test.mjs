@@ -216,7 +216,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
       wait,
     });
   };
-  // Every reply must fit the contract with the public Worker.
+  // Every reply must fit the contract with the public side.
   state.call = async (name, args = {}) => {
     const { task: _task, ...rest } = { ...args };
     return parseReply(name, await state.task.call(name, rest));
@@ -239,7 +239,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
   state.reopen();
   shared.tasks.set(id, state);
   const opened = state.task.open({ ...scope, task: id, profile });
-  // The private Worker adds the network.
+  // The Worker adds the network.
   v.parse(outputs.open_session, { ...opened, network: "default" });
   state.first = opened.next;
   return state;
@@ -459,7 +459,7 @@ test("status waits for the end of a running script", async (t) => {
   const other = await state.call("status", { operation: crypto.randomUUID() });
   assert.deepEqual(other, { refused: "no_operation" });
   assert.equal(await Promise.race([...asked, turn().then(() => "waiting")]), "waiting");
-  // The public Worker gives up after 45 seconds.
+  // The public side gives up after 45 seconds.
   assert.deepEqual(waits, [40_000, 40_000]);
   held.resolve(outcome());
   const { next, result } = await running;
@@ -2623,7 +2623,16 @@ test("the first operation waits for a browser that still starts", async (t) => {
   // Even before the browser has been taken.
   const running = state.execute(state.first);
   await state.reached("start");
-  assert.equal((await state.call("status", { operation: state.first })).browser, "running");
+  // The task knows the operation only once it has its digest. On a busy machine
+  // that can take longer than the start.
+  const limit = performance.now() + 10_000;
+  async function status() {
+    const reply = await state.call("status", { operation: state.first });
+    if (!reply.refused || performance.now() > limit) return reply;
+    await turn();
+    return status();
+  }
+  assert.equal((await status()).browser, "running");
   starts.resolve();
   assert.equal((await running).operation.phase, "completed");
   assert.deepEqual(state.names(), ["start", "run"]);

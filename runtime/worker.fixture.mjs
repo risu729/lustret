@@ -1,4 +1,4 @@
-// The private Worker with a synthetic guest, and a caller for its binding.
+// The Worker with a synthetic guest, and a caller for its binding.
 import { keepScreen } from "./screen.mjs";
 import { ask, header, makeGuest } from "./caller.mjs";
 import * as worker from "./worker.mjs";
@@ -82,7 +82,7 @@ export class Task extends worker.Task {
 export default {
   async fetch(request, env, { exports }) {
     const { pathname, search } = new URL(request.url);
-    // What the public Worker adds, unless a test leaves it out or makes its own.
+    // What the earlier public Worker adds, unless a test leaves it out or makes its own.
     const token = async () => {
       const given = request.headers.get(header);
       return given === "none" ? null : (given ?? (await env.TOKEN.getToken()));

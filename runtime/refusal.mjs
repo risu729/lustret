@@ -1,4 +1,4 @@
-// Why the runtime did not admit a call. The public Worker turns the reason
+// Why the runtime did not admit a call. The public side (mcp/server.mjs) turns the reason
 // into a sentence for the agent. Nothing ran because of a refused call.
 export class Refusal extends Error {
   constructor(reason, { operation, holder, cause } = {}) {

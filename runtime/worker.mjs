@@ -1,5 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { logger } from "../mcp/log.mjs";
+import { createApp } from "../mcp/server.mjs";
 import { ownerBrowsers } from "./browsers.mjs";
 import {
   ask,
@@ -23,9 +24,6 @@ import { session } from "./session.mjs";
 import { transfer, transferLinks } from "./transfers.mjs";
 import { answerVault, vaultLaunches } from "./vault.mjs";
 
-// The only caller is the public Worker, which has checked the owner. Its token
-// says who it is, and its binding carries these values.
-const consumer = "lustret-mcp";
 const authorization = "owner-v1";
 const owner = "owner";
 const prefixOf = (task) => `tasks/${task}/`;
@@ -458,37 +456,14 @@ export class Network extends ContainerEntrypoint {
   }
 }
 
-async function checkPublic({ env, ctx: { props } }, token) {
-  if (props.consumer !== consumer || props.scope !== authorization)
-    throw new Error("Unknown consumer");
-  await checkCaller(env, token);
-}
-
-// The private side of the RUNTIME binding.
-export class Runtime extends WorkerEntrypoint {
-  async call(name, args, token) {
-    await checkPublic(this, token);
-    const startedAt = Date.now();
-    const log = logger({ tool: name, ...(args.task && { task: args.task }) });
-    try {
-      const reply = await this.#answer(name, args);
-      const { refused } = reply;
-      log("tool called", {
-        ms: Date.now() - startedAt,
-        ...(refused && { refused }),
-        ...(name === "open_session" && !refused && { task: reply.task }),
-      });
-      return reply;
-    } catch (error) {
-      log("tool failed", { ms: Date.now() - startedAt, error });
-      throw error;
-    }
-  }
-  async #answer(name, args) {
-    const { Browsers: shared, Task: tasks } = this.ctx.exports;
+// What the owner asks of the tasks. Whoever calls it has checked the login, or that a
+// link to a file has the form of one.
+const runtimeOf = (env, { exports }) => {
+  async function answer(name, args) {
+    const { Browsers: shared, Task: tasks } = exports;
     if (name === "open_session") {
       const known = sharedOf(shared);
-      const networks = networksOf(this.env);
+      const networks = networksOf(env);
       const { newProfile, network: chosen = null } = args;
       let { profile = null } = args;
       let network = chosen ?? standard;
@@ -496,9 +471,9 @@ export class Runtime extends WorkerEntrypoint {
       if (newProfile !== undefined) {
         if (profile !== null) return { refused: "two_profiles" };
         profile = crypto.randomUUID();
-        await ask(this.env, known, "create", profile, newProfile, network);
+        await ask(env, known, "create", profile, newProfile, network);
       } else if (profile !== null) {
-        network = await ask(this.env, known, "open", profile, chosen);
+        network = await ask(env, known, "open", profile, chosen);
         if (network === null) return { refused: "unknown_profile" };
         // Another exit than the usual one could cost the logins, so never replace it.
         if (!networks.includes(network)) return { refused: "unknown_network" };
@@ -507,30 +482,67 @@ export class Runtime extends WorkerEntrypoint {
       // if it can. Without a hint that is where the agent's own servers are, far from
       // the sites.
       const task = tasks.getByName(crypto.randomUUID(), { locationHint: home });
-      const opened = await ask(this.env, task, "open", profile, network);
+      const opened = await ask(env, task, "open", profile, network);
       return { ...opened, network, ...(profile !== null && { profile }) };
     }
     if (name === "list_profiles") {
-      const listed = await ask(this.env, sharedOf(shared), "list");
-      return { networks: networksOf(this.env), ...listed };
+      const listed = await ask(env, sharedOf(shared), "list");
+      return { networks: networksOf(env), ...listed };
     }
     const { task, ...rest } = args;
-    return ask(this.env, tasks.getByName(task), "call", name, rest);
+    return ask(env, tasks.getByName(task), "call", name, rest);
   }
-  // The public Worker passes on requests for links without a login, and the
-  // WebSockets of the owner's page after it has checked the login.
+  return {
+    async call(name, args) {
+      const startedAt = Date.now();
+      const log = logger({ tool: name, ...(args.task && { task: args.task }) });
+      try {
+        const reply = await answer(name, args);
+        const { refused } = reply;
+        log("tool called", {
+          ms: Date.now() - startedAt,
+          ...(refused && { refused }),
+          ...(name === "open_session" && !refused && { task: reply.task }),
+        });
+        return reply;
+      } catch (error) {
+        log("tool failed", { ms: Date.now() - startedAt, error });
+        throw error;
+      }
+    },
+    file: (request) =>
+      transfer(request, {
+        bucket: env.FILES,
+        find: (link) => ask(env, sharedOf(exports.Transfers), "find", link),
+      }),
+    tasks: (request) => pass(env, sharedOf(exports.Browsers), request),
+    task: (task, request) => pass(env, exports.Task.getByName(task), request),
+  };
+};
+
+// The RUNTIME binding of the earlier public Worker, which has checked the owner. Both
+// hosts lead to that one until the infrastructure repository moves them. Its token
+// says who it is, and its binding carries these values.
+const consumer = "lustret-mcp";
+export class Runtime extends WorkerEntrypoint {
+  async #check(token) {
+    const { props } = this.ctx;
+    if (props.consumer !== consumer || props.scope !== authorization)
+      throw new Error("Unknown consumer");
+    await checkCaller(this.env, token);
+  }
+  async call(name, args, token) {
+    await this.#check(token);
+    return await runtimeOf(this.env, this.ctx).call(name, args);
+  }
   async fetch(request) {
-    await checkPublic(this, request.headers.get(header));
-    const { Browsers: shared, Task: tasks, Transfers: links } = this.ctx.exports;
+    await this.#check(request.headers.get(header));
+    const runtime = runtimeOf(this.env, this.ctx);
     const { pathname } = new URL(request.url);
-    if (pathname === listPath) return pass(this.env, sharedOf(shared), request);
+    if (pathname === listPath) return await runtime.tasks(request);
     const [, task] = takeoverPath.exec(pathname) ?? [];
-    if (task) return pass(this.env, tasks.getByName(task), request);
-    return transfer(request, {
-      bucket: this.env.FILES,
-      find: (link) => ask(this.env, sharedOf(links), "find", link),
-    });
+    return await (task ? runtime.task(task, request) : runtime.file(request));
   }
 }
 
-export default { fetch: () => new Response(null, { status: 404 }) };
+export default createApp(({ env, executionCtx }) => runtimeOf(env, executionCtx));

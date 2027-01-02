@@ -31,7 +31,7 @@ const ownerStopLimit = 1.5 * minute;
 const resetLimit = 1.5 * minute;
 // For one call that stops the guest or changes a slot.
 const callLimit = minute / 2;
-// How long status waits for an operation to end. The public Worker answers after
+// How long status waits for an operation to end. The public side answers after
 // 45 seconds, with or without a reply.
 const statusLimit = (2 * minute) / 3;
 // For a question whose answer only helps the agent or the owner to go on.
@@ -1062,7 +1062,7 @@ export function session({
     },
     stop: halt,
     // What a page of the owner asks of Selkies in the browser, to look or to act.
-    // The public Worker has checked the login, which ends at until.
+    // The public side has checked the login, which ends at until.
     // hand is the one of the page that acts, and null to look. sent has the
     // method, the headers and the body of a request about files.
     async desk(path, { hand, upgrade, until, sent }) {

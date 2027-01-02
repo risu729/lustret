@@ -106,7 +106,7 @@ Container. [One program](../../guest/supervisor/src/bin/files/main.rs) carries
 files between them and the bucket. Each
 [order](../../runtime/sync.mjs) starts it anew, and it ends after it. It asks
 a name that only the Container's HTTP intercept knows. The
-[private Worker](../../runtime/guest-files.mjs) answers from an R2 binding and
+[Worker](../../runtime/guest-files.mjs) answers from an R2 binding and
 puts the prefix of the task before every key. The intercept fixes the task, and
 the guest holds no storage key.
 
@@ -164,7 +164,7 @@ the guest holds no storage key.
   them
   [after seven days](https://developers.cloudflare.com/r2/buckets/object-lifecycles/).
 
-The [local run](lustret.md#building-the-workers) uses real Chrome against the
+The [local run](lustret.md#building-the-worker) uses real Chrome against the
 local R2 of the Workers runtime. It downloads 40 MB in two parts and compares
 the SHA-256 after the task has ended. It also saves a screenshot, attaches it
 and an upload to a page, does that again in the next browser of the task and
@@ -175,7 +175,7 @@ has been measured.
 #### The earlier mount
 
 From 2026-12-16 until this change both folders were FUSE mounts of TigrisFS,
-which spoke S3 to the private Worker. The
+which spoke S3 to the Worker. The
 [text of that time](https://github.com/risu729/lustret/blob/c6763ac/docs/research/lustret-files.md#the-file-mount)
 has the details. It could send a download while Chrome still wrote it. Uploads
 are limited to 100 MB and most downloads are small, so this did not outweigh its
@@ -198,10 +198,10 @@ example `curl`. Such a client has no login, so whoever has the link can use it.
 These choices are open to change:
 
 - The links use a public host of their own without an Access application. The
-  host serves nothing else, and the public Worker passes its requests to the
-  private one. **The owner must approve this host before it exists.**
+  host serves nothing else.
+  **The owner must approve this host before it exists.**
 - One object finds and issues every link, so a flood of guesses could block both
-  tools. The public Worker answers 404 to a request without the form of a link.
+  tools. The Worker answers 404 to a request without the form of a link.
   It counts the others with a
   [rate limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
   and answers 429 after 60 in a minute. It counts each client's address (each
@@ -271,7 +271,7 @@ Chrome uses an HTTP proxy inside its guest for every site. For each connection
 the [proxy](../../guest/supervisor/src/network.rs) opens a WebSocket to a name
 that only the Container's
 [HTTP intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/)
-knows. The [private Worker](../../runtime/network.mjs) passes the destination as
+knows. The [Worker](../../runtime/network.mjs) passes the destination as
 Chrome named it to the binding of the
 [network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/)
 that the task uses. TLS stays between Chrome and the site. For plain HTTP the
@@ -305,7 +305,7 @@ proxy adds no header.
   answer and got `ERR_BLOCKED_BY_CLIENT`. The policy `HttpsOnlyMode` turns that
   off. Chrome still tries HTTPS first and marks the page as not secure.
 
-The [local run](lustret.md#building-the-workers) sends an HTTP request, a 3 MB
+The [local run](lustret.md#building-the-worker) sends an HTTP request, a 3 MB
 upload and its echo and one WebSocket from Chrome through this path to a
 stand-in for the virtual network. It covers neither HTTPS nor a real network.
 The [proxy's tests](../../guest/supervisor/src/network/tests.rs) cover the

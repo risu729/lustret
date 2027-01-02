@@ -36,7 +36,7 @@ function signingKeys(issuer) {
 }
 
 const refuse = (reason) => new Error(`Unknown caller (${reason})`);
-// Throws unless the token names the deployed public Worker. The reason in the
+// Throws unless the token names the earlier public Worker. The reason in the
 // message helps to find a wrong setting after a release.
 export async function checkCaller(env, token) {
   const { CLOUDFLARE_ACCOUNT_ID: account, MCP_WORKER_ID: worker } = env;
