@@ -15,7 +15,8 @@ const probe = await readFile(new URL("probe.js", import.meta.url), "utf8");
 
 // The flags of guest/supervisor/src/main.rs that could reach a page.
 const flags = [
-  "--accept-lang=en-US,en,ja-JP,ja",
+  "--accept-lang=en-US,en,ja",
+  "--use-fake-device-for-media-stream",
   "--deny-permission-prompts",
   "--silent-debugger-extension-api",
   "--disable-optimization-guide-model-downloads-for-benchmarking",

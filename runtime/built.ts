@@ -279,7 +279,7 @@ test("a task that is closed unused leaves nothing of its browser", limit, async 
   const script = `const seen = await page.evaluate(() => [
     navigator.webdriver, navigator.languages.join(),
     [screen.width, screen.height, screen.availWidth, screen.availHeight].join(),
-    [outerWidth, outerHeight, innerWidth, innerHeight > 900].join(),
+    [outerWidth, outerHeight, innerWidth, innerHeight > 925].join(),
   ]);
   return 'sees ' + seen.join(' ');`;
   const { result } = await use("execute", { task: next.task, operation: next.next, script });

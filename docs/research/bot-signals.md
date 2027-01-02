@@ -79,6 +79,9 @@ local Chrome for Testing 159 on an Xvfb without a window manager tried these:
   when a person refuses. Before, it got `NotFoundError`. The fake picture and
   the names of the fake devices stay hidden, because the guest denies the
   permission. An `AudioContext` still runs.
+- Chrome saves that refusal in the profile. In later tasks with it, the state of
+  the permission for that site already reads `denied`, as after a person blocked
+  it. Without the flag it stayed `prompt`.
 - The test of the built image reads the languages and the window. A list of
   devices needs a page over HTTPS, which that test does not have. The scripts of
   the local trials are not kept here.
@@ -109,6 +112,7 @@ of the probe changed.
 | --- | --- |
 | `--remote-debugging-pipe` | `navigator.webdriver` becomes `true` |
 | `--accept-lang` | The languages, as intended |
+| `--use-fake-device-for-media-stream`, [added later](#language-window-and-devices) | One camera, one microphone and one speaker |
 | `--deny-permission-prompts` | A request for notifications is denied at once instead of waiting for a person. Before a request, every state reads `prompt` as in any Chrome |
 | `--disable-back-forward-cache` | A page that the tab returns to loads again |
 | `--disable-blink-features=AutomationControlled`, [added later](#navigatorwebdriver) | Alone only a bar that takes 57 pixels of height. Beside the pipe `navigator.webdriver` stays `false` |
@@ -267,10 +271,11 @@ Proposals:
    with `fill` the pointer alone was enough. If a site that the owner needs
    turns out to judge the pointer, a script can move it with `page.mouse.move`
    and click that same point with `page.mouse.click`, as the trial did.
-2. Add no fonts for Verdana or Georgia. They change a fingerprint, but no check
-   named them. The [emoji font](#the-emoji-font) is there because pages showed
-   empty boxes.
-3. Leave the flags, `LANG` and the driver as they are.
+2. Fonts for Verdana or Georgia change a fingerprint, but no check named them.
+   The owner decides on them later. The [emoji font](#the-emoji-font) is there
+   because pages showed empty boxes.
+3. Leave `LANG`, the driver and the flags that are not named above as changed
+   later.
 
 These cannot be solved in a Container:
 
