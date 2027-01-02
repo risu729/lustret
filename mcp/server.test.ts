@@ -86,12 +86,18 @@ const signIn = {
   more: 1,
 };
 const failed = { site: "shop.example", state: "failed", reason: "retry-limit" };
+const signedIn = {
+  site: "mail.example",
+  state: "signed_in",
+  item: { id: file, name: "Mail", username: "a@mail.example" },
+};
 const ran = {
   ...receipt,
   tabs: [
     { tab: "t1", title: "Orders" },
     { tab: "t2", title: "Sign in", signIn },
     { tab: "t3", title: "Shop", signIn: failed },
+    { tab: "t4", title: "Inbox", signIn: signedIn },
   ],
   files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
   result: { text: "Order 42", truncated: false, screenshots: [image] },

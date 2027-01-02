@@ -194,7 +194,7 @@ test("the owner watches a script and takes over between two of them", () => {
   assert.equal(page.view.shown.start, undefined);
 });
 
-test("the page says which sign-ins did not go through", () => {
+test("the page says how sign-ins ended", () => {
   const page = openTask();
   page.say(working);
   assert.deepEqual(page.view.signIns, []);
@@ -203,6 +203,7 @@ test("the page says which sign-ins did not go through", () => {
     { site: "shop.example", state: "failed", reason: "retry-limit" },
     { site: "code.example", state: "running", reason: "challenge" },
     { site: "robot.example", state: "running", reason: "captcha-shown" },
+    { site: "done.example", state: "signed_in", reason: null },
   ];
   page.say({ ...idle, signIns });
   assert.deepEqual(page.view.signIns, [
@@ -210,6 +211,7 @@ test("the page says which sign-ins did not go through", () => {
     "shop.example: sign-in failed (retry-limit)",
     "code.example: the site asks for more, such as a passkey or a code",
     "robot.example: sign-in waits for a person (captcha-shown)",
+    "done.example: signed in",
   ]);
   // Without a connection nobody knows whether that is still so.
   page.tasks().at(-1).close();

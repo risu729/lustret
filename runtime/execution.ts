@@ -261,6 +261,7 @@ export function execution({
       postponed = null;
       if (run) run.handed = null;
       onAdmitted();
+      named.forgetSignedIn();
       if (accounts) named.name(accounts);
       if (admitted.launch) {
         named.forget();
