@@ -1,8 +1,8 @@
 # Browser image
 
 The [Dockerfile](Dockerfile) builds the Linux x64 browser component. It includes
-Google Chrome Stable, Xvfb, a D-Bus daemon, CJK and emoji fonts, the native
-browse CLI and relay, the matching local Chrome extension and
+Google Chrome Stable, Xvfb, a D-Bus daemon, CJK fonts, the native browse CLI and
+relay, the matching local Chrome extension and
 [Selkies](https://github.com/selkies-project/selkies). The
 [process supervisor](supervisor/src/main.rs) can start and close one browser
 with its relay. The image has no automatic session entrypoint. The managed CRX
@@ -231,6 +231,10 @@ through public artifacts. No account or cloud credential is required.
   one program and its license (MPL-2.0). The build of the Worker takes
   the files of Selkies' page [out of the same wheel](../mcp/desk-files.mjs), so
   both always have one version.
+- [cargo-about.lock](cargo-about.lock) pins the
+  [cargo-about release](https://github.com/EmbarkStudios/cargo-about/releases)
+  and the SHA-256 of its Linux x64 archive. [cargo-about.sh](cargo-about.sh)
+  takes the program from it, which only the build uses.
 - [Packing](pack.sh) uses Chrome as an unprivileged user in a stage with
   networking disabled and a private temporary filesystem. It derives the
   extension ID from the public key and removes the signing key before exporting
@@ -348,3 +352,6 @@ Google Chrome remains subject to
 [Google's terms](https://www.google.com/chrome/terms/).
 Debian packages retain their individual notices under `/usr/share/doc`.
 `/usr/share/doc/lustret/licenses` has those of the supervisor's crates.
+[cargo-about](https://github.com/EmbarkStudios/cargo-about) writes it from
+[about.toml](supervisor/about.toml) and refuses a license that is not named
+there.
