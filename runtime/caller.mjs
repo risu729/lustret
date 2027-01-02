@@ -7,7 +7,8 @@ import { DurableObject } from "cloudflare:workers";
 export const header = "lustret-caller-token";
 
 // Another Worker of the account can bind to the objects of this one, but cannot read
-// its secrets. Never log, store or return the key. Each release makes a new key, so nothing else has to keep it.
+// its secrets. Each release makes a new key, so nothing else has to keep it. Never
+// log, store or return it.
 const objectsKey = /^[0-9a-f]{64}$/u;
 function ownKey({ OBJECTS_KEY: key }) {
   if (!objectsKey.test(key)) throw new Error("Invalid key of the objects");
