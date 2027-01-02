@@ -8,6 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use supervisor::{browse, bus, receipt, share};
 
 const GUEST: &str = "10001";
@@ -154,6 +155,10 @@ fn launch(program: Program, arguments: &[String]) -> Option<()> {
     match program {
         Program::Supervisor | Program::Files => {}
         Program::Desk => {
+            // The file of this program can be read, so Linux would let other
+            // programs of the guest take its input and memory. Refuse that before
+            // the passwords are read. Only the moment until here is left.
+            set_dumpable_behavior(DumpableBehavior::NotDumpable).ok()?;
             let [act, look] = passwords(io::stdin().lock())?;
             command.stdin(Stdio::null());
             // Selkies deletes what an earlier one left here. A site can still need
