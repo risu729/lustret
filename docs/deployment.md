@@ -22,8 +22,8 @@ what runs. The workflow builds the Worker and takes a
 [digest](../.github/scripts/contents.sh) of the result, `NETWORKS` and the
 inputs of the browser image. Each release leaves its digest and its commit on
 the version, as its tag and message. A push with the digest of the last release
-stops there. An update of a linter, for example, or of a
-build tool that writes the same files, deploys nothing.
+stops there, and so does one behind a newer release. An update of a linter, for
+example, or of a build tool that writes the same files, deploys nothing.
 
 The digest does not cover the other settings, the release script, `cf` itself or
 updates from Debian. A run of the workflow by hand deploys them, unless a newer
@@ -31,12 +31,20 @@ commit is already out. Otherwise they wait for the next release. Do not repeat
 the run of a commit that was reverted: it can deploy that commit.
 
 A release [keeps the browser image](../.github/scripts/kept-image.sh) of the
-last one unless `guest/` has changed or Debian has updates for its packages. A
-new image has to reach each location before a browser starts quickly there, and
-every saved profile has to [move into it](research/profile-updates.md). If the
-script cannot tell, the release builds a new image and the log says why. A run
-by hand builds one if "Build a new browser image" is ticked. Each new one stays
-in the account's registry. Delete old images by hand before they fill the
+last one unless [what it is made of](../.github/scripts/image-inputs.sh) has
+changed or Debian has updates for its packages. The tests in `guest/` are not
+part of it, because [`.dockerignore`](../guest/.dockerignore) keeps them out. A
+new image has to reach each location before a browser
+starts quickly there, and every saved profile has to
+[move into it](research/profile-updates.md). If the script cannot tell, the
+release builds a new image and the log says why. It
+[tests](../.github/scripts/check-image.sh) that image before it uploads it,
+because Debian can have changed since the checks built theirs. They build none
+at all if nothing that the test uses has changed. This test runs the image's
+Chrome and relay with the libraries of the runner. Only the checks run a whole
+task inside an image. A run by hand builds one if
+"Build a new browser image" is ticked. Each new one stays in the account's
+registry. Delete old images by hand before they fill the
 [storage limit](https://developers.cloudflare.com/containers/platform/limits/),
 but not until 30 days after a later release replaced them: a saved profile still
 [needs its image](research/profile-updates.md).
@@ -103,9 +111,9 @@ settings again.
 The release also sends the account ID, the ID of `lustret-mcp`, which it reads
 from Cloudflare, and the new key for the objects.
 
-The token can edit both Workers, write Containers in the account, bind
-Workers to any network of the account and change routes in the zone of the two
-hosts. Cloudflare has no narrower permission for the last three.
+The token can edit both Workers, write Containers in the account and bind
+Workers to any network of the account. Cloudflare has no narrower permission for
+the last two. It cannot change the routes of the two hosts.
 
 ## Sites
 
