@@ -82,8 +82,10 @@ and a debugging port file. It never removes such files. The controller must
 ensure exclusive ownership before launch.
 
 The supervisor first starts Xvfb with one [screen](supervisor/src/helper.rs) of
-1920 by 1080 and a D-Bus [session bus](bus.conf). It then writes `screen` on a
-line and waits for the line `open`. Chrome starts after that with a window of
+1920 by 1080 and a D-Bus [session bus](bus.conf). The screen is always `:0`,
+because Selkies looks for it there. If another server has that number, the start
+fails. The supervisor then writes `screen` on a line and waits for the line
+`open`. Chrome starts after that with a window of
 the size of the screen. A headless Chrome calls itself HeadlessChrome to every
 site. Pages see the time zone Asia/Tokyo and the languages `en-US,en,ja-JP,ja`.
 A flag denies
@@ -127,20 +129,22 @@ tab stays open.
    makes the [same calls](supervisor/src/reset.js) as its delete button. It
    answers `cleared <id>` once that page would show no data of the site any
    more. It answers `failed <id>` if a tab stays open, if Chrome splits the
-   domain into several sites or if data remains after 20 seconds. Any other
-   result ends the run.
+   domain into several sites, if data remains after 20 seconds, if the settings
+   page does not load or answer, or if the owner closes that page. Then the
+   browser goes on. Any other result ends the run.
 4. Beside Chrome, `role desk <password> <password>` runs
    [Selkies](../docs/research/takeover.md#the-whole-screen-with-selkies) on port
    8082. The first password is for the owner who acts, the second one for a page
    that only watches. It needs the X server and the bus of the supervisor, and
    keeps what the owner chose for a page in a directory of its own in `/tmp`
    until the browser closes.
-5. Drain the task, then write `close <id>` followed by LF to
-   stdin. Use a new lowercase UUID for every request. The supervisor checks the
-   reply, process exit, pipe EOF and absence of locks. It then deletes the
-   guest's own files in `/tmp`, where scripts can write. Startup, pairing
-   and shutdown each have a 15-second bound. The controller allows 30
-   seconds for the whole close. Its caller bounds startup through the lease.
+5. Drain the task, then write `close <id>` followed by LF to stdin. Use a new
+   lowercase UUID for every request. The supervisor checks the reply, process
+   exit, pipe EOF and absence of locks. It then deletes the guest's own files in
+   `/tmp`, where scripts can write. It tries again for three seconds if a
+   program that is ending still writes there. Startup, pairing and shutdown each
+   have a 15-second bound. The controller allows 30 seconds for the whole close.
+   Its caller bounds startup through the lease.
 6. Require `closed <id>` with the same ID as the last line of output
    **and** exit code zero. Output from before this request cannot name its
    ID. The [browser controller](../runtime/browser-run.mjs) enforces this.

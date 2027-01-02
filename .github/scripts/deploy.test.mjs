@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { currentImage, deploy, released, workerIds } from "./deploy.mjs";
+import { currentImage, deploy, ownValues, released, workerIds } from "./deploy.mjs";
 
 const env = {
   CLOUDFLARE_ACCOUNT_ID: "synthetic-account",
@@ -25,7 +25,7 @@ const env = {
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
   MCP_WORKER_ID: "b".repeat(32),
-  RUNTIME_WORKER_ID: "c".repeat(32),
+  OBJECTS_KEY: "c".repeat(64),
 };
 
 function sent(worker, values = env) {
@@ -163,7 +163,7 @@ test("the image to keep is the browser of the private Worker that runs", async (
 });
 
 test("the release reads the IDs of both Workers", async () => {
-  const ids = { mcp: env.MCP_WORKER_ID, runtime: env.RUNTIME_WORKER_ID };
+  const ids = { mcp: env.MCP_WORKER_ID, runtime: "d".repeat(32) };
   const answers =
     (known) =>
     (url, { headers }) => {
@@ -171,10 +171,7 @@ test("the release reads the IDs of both Workers", async () => {
       const id = known[new URL(url).pathname.split("/workers/workers/lustret-")[1]];
       return Response.json({ result: { id } });
     };
-  assert.deepEqual(await workerIds(env, answers(ids)), {
-    MCP_WORKER_ID: ids.mcp,
-    RUNTIME_WORKER_ID: ids.runtime,
-  });
+  assert.deepEqual(await workerIds(env, answers(ids)), ids);
   for (const mcp of [undefined, "", "synthetic", `${ids.mcp}0`])
     // oxlint-disable-next-line no-await-in-loop -- One answer after another.
     await assert.rejects(
@@ -182,6 +179,13 @@ test("the release reads the IDs of both Workers", async () => {
       /^Error: No ID for lustret-mcp$/u,
     );
   await assert.rejects(workerIds(env, refuse), /^Error: Cloudflare answered 403 about the ID of/u);
+});
+
+test("each release makes another key for the objects", () => {
+  const [one, two] = [1, 2].map(() => ownValues({ mcp: env.MCP_WORKER_ID }));
+  assert.equal(one.MCP_WORKER_ID, env.MCP_WORKER_ID);
+  assert.match(one.OBJECTS_KEY, /^[0-9a-f]{64}$/u);
+  assert.notEqual(one.OBJECTS_KEY, two.OBJECTS_KEY);
 });
 
 const refuse = () => new Response("synthetic-account", { status: 403 });
