@@ -322,6 +322,27 @@ a mailed code was measured. Pateat also says `challenge` where only a person can
 go on, such as for a code that it cannot get, and such a sign-in loses that
 minute.
 
+### A site that refuses passkeys on Linux
+
+Measured on January 2, 2027, with Pateat 0.18 and one account of docomo's "d
+account" ([pateat#2348](https://github.com/risu729/pateat/issues/2348)). Its
+sign-in page compares the user agent with
+[a list](https://cache.aif.cilite.docomo.ne.jp/aif/pub/static/webauthn_blacklist.json)
+that matches Chrome on Linux. It then never asks for the passkey, so Pateat has
+nothing to answer, and it offered no password either.
+
+| How | Signed in |
+| --- | --- |
+| Desktop | 0 of 3, error `DAUTH-A-0A6-01-04-999-99999` |
+| Phone version, set in a new tab before the page opened | 1 of 1, with the passkey in 10.5 s |
+| Phone version, set in the tab where the sign-in had failed | 0 of 1, `failed` with `sign-in-shown` |
+
+After the reset to the desktop the account stayed signed in. The description of
+`script` therefore tells the agent to try the phone version once, in a new tab.
+The owner chose this general sentence on January 2, 2027. A Windows user agent
+was not tried. Whether other sites that refuse Linux accept the phone version is
+not known.
+
 A message drawn into the site's page was considered and rejected. The site could
 remove it or draw one of its own to direct the agent, it can cover what the
 agent wants to click, and an agent that reads neither the page nor a screenshot
