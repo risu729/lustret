@@ -55,101 +55,36 @@ export function openBrowse(container, signal) {
 }
 
 // The screen of the browser for its owner, on the port of desk.mjs. look is the
-// password of a page that cannot act.
-export function openScreen(container, { act, look }, signal) {
+// password of a page that cannot act. Everything in the guest can read arguments, so
+// both go through its input.
+export async function openScreen(container, { act, look }, signal) {
   signal.throwIfAborted();
-  return container.exec([...guest, "desk", act, look], {
+  const screen = await container.exec([...guest, "desk"], {
     user: "0:0",
     cwd: "/",
     signal,
+    stdin: "pipe",
     stdout: "ignore",
     stderr: "ignore",
   });
+  // A process that ends before it has read them tells so with its exit code.
+  const input = screen.stdin.getWriter();
+  input.write(new TextEncoder().encode(`${act}\n${look}\n`)).catch(() => {});
+  input.close().catch(() => {});
+  return screen;
 }
 
-// The mount needs root until it has opened /dev/fuse. It then changes to a user
-// of its own, so that nothing beside Chrome can stop or read it. It holds no
-// real storage key: the runtime answers on this name, for this task only.
-// Only a client adds files to in/, and they must show up soon. Only this mount
-// writes below out/, so what it knows stays true. browse looks for a new file
-// about ten times around every write, and each time costs two calls otherwise.
-export const directories = { in: "1s", out: "24h" };
-const mount = (name) => [
-  "/usr/bin/setpriv",
-  "--clear-groups",
-  "--",
-  "/usr/bin/env",
-  "-i",
-  "HOME=/nonexistent",
-  "AWS_ACCESS_KEY_ID=none",
-  "AWS_SECRET_ACCESS_KEY=none",
-  "AWS_EC2_METADATA_DISABLED=true",
-  "/usr/local/bin/tigrisfs",
-  "-f",
-  "--endpoint=http://files.lustret.internal",
-  "--region=auto",
-  "--no-detect",
-  "--no-expire-multipart",
-  "--list-type=2",
-  "--no-checksum",
-  "--no-100-continue",
-  "--no-specials",
-  "--disable-xattr",
-  // Stream a download while Chrome writes it. A rename copies up to 5 GB at
-  // once.
-  "--part-sizes=8:10000",
-  "--multipart-copy-threshold=5000",
-  "--memory-limit=256",
-  `--stat-cache-ttl=${directories[name]}`,
-  "--file-mode=0600",
-  "--dir-mode=0700",
-  "--uid=10001",
-  "--gid=10001",
-  "--setuid=10003",
-  "--setgid=10003",
-  "-o",
-  "allow_other,default_permissions,nosuid,nodev,noexec",
-  `files:${name}`,
-  `/files/${name}`,
-];
-
-const quiet = { user: "0:0", cwd: "/", stdout: "ignore", stderr: "ignore" };
-
-export function openMount(container, name, signal) {
+// Carries the files of the task. It takes one order and ends with its input.
+export function openFiles(container, signal) {
   signal.throwIfAborted();
-  return container.exec(mount(name), { ...quiet, signal });
-}
-
-// The mount then writes what is left and exits.
-export function openUnmount(container, name, signal, options) {
-  signal.throwIfAborted();
-  return container.exec(["/usr/bin/umount", ...options, `/files/${name}`], { ...quiet, signal });
-}
-
-// Ends every mount. Every call that waits for one then fails at once. The end of an exec's
-// signal did not stop the mount in a local trial.
-export function openMountKill(container, signal) {
-  signal.throwIfAborted();
-  return container.exec(["/usr/bin/pkill", "-KILL", "-x", "tigrisfs"], { ...quiet, signal });
-}
-
-// Ends with 1 if the directory has no mount. The mount itself is not asked.
-export function openFind(container, name, signal) {
-  signal.throwIfAborted();
-  const argv = ["/usr/bin/grep", "-qF", ` /files/${name} `, "/proc/self/mounts"];
-  return container.exec(argv, { ...quiet, signal });
-}
-
-// Look for a name that no mount has. It ends as soon as the mount answers.
-export function openLook(container, name, signal) {
-  signal.throwIfAborted();
-  const path = `/files/${name}/.${crypto.randomUUID()}`;
-  return container.exec(["/usr/bin/stat", path], { ...quiet, signal });
-}
-
-export function openReport(container, signal) {
-  signal.throwIfAborted();
-  return container.exec([...guest, "files"], { ...quiet, stdout: "pipe", signal });
+  return container.exec([...guest, "files"], {
+    user: "0:0",
+    cwd: "/",
+    signal,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
 }
 
 // Chrome's profile, on its way from one image to another. The older image may
@@ -215,37 +150,12 @@ export function openProfile(container, step, signal, of) {
   });
 }
 
-// A line for each new peak of the memory in use, in steps of 16 MiB: what programs
-// need, the same with the files that Linux keeps in memory while there is room, all
-// there is, and how many processes Linux has killed for want of memory. That number
-// is -1 if the kernel does not tell. bash waits in read, which also ends it with its
-// input, so nothing else has to start every second.
-const watching = String.raw`
-export LC_ALL=C
-used=0 filled=0 killed=-1 last=
-while :; do
-  while read -r name value _; do
-    case $name in
-      MemTotal:) total=$value ;;
-      MemFree:) free=$value ;;
-      MemAvailable:) available=$value; break ;;
-    esac
-  done </proc/meminfo
-  while read -r name value; do
-    if [[ $name == oom_kill ]]; then killed=$value; break; fi
-  done </proc/vmstat
-  (( used = total - available > used ? total - available : used ))
-  (( filled = total - free > filled ? total - free : filled ))
-  line="$(( used / 16384 * 16 )) $(( filled / 16384 * 16 )) $(( total / 1024 )) $killed"
-  if [[ $line != "$last" ]]; then echo "$line"; last=$line; fi
-  read -rt 1
-  (( $? > 128 )) || exit 0
-done`;
-
+// A line for each new peak of the memory in use, until its input ends. See
+// guest/supervisor/src/memory.rs. It has a user of its own, so that nothing beside
+// Chrome can change what it reports.
 export function openMemory(container, signal) {
   signal.throwIfAborted();
-  // A user of its own, so that nothing beside Chrome can change what it reports.
-  return container.exec([...launch(10004).slice(0, -1), "/bin/bash", "-c", watching], {
+  return container.exec([...launch(10004), "memory"], {
     user: "0:0",
     cwd: "/",
     signal,

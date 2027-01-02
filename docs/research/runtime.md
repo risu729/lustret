@@ -237,6 +237,9 @@ On 2026-12-24 the trial no longer started, because the runtime had since gained
 the mount of the task's files and the supervisor a Go module. CI does not run
 it. After the repair four of four runs passed with the same Chrome and browse.
 The mount is simulated, so only the order of its calls is checked.
+Since 2027-01-02 the task's files are
+[plain folders](lustret-files.md#the-files-in-the-guest). The trial was adapted
+to that but has not been run again.
 
 Browse 0.5.1 answered some functions inside `execute` with "This tool runs only
 inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It

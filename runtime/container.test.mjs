@@ -14,82 +14,43 @@ const fixed = {
 const fresh = { kind: "fresh" };
 const lost = { name: "Error", message: "Lost container" };
 
-const unanswered = Symbol("unanswered");
 // A process that has ended already.
 const quick = (code, text = "") => ({ exitCode: code, stdout: new Response(text).body });
 
-const named = (argv) => /^\/files\/(in|out)$/u.exec(argv.at(-1))[1];
-
-// What the guest does with the files of the task. report prints the complete
-// ones. A mount ends once it is unmounted.
-function filesystem({ report = () => "", unmount = () => 0, look = () => 1, mount = () => true }) {
+// What the guest does with the files of the task, as sync.test.mjs does in detail.
+function filesystem({ answer = () => [] }) {
   const steps = [];
   const screens = [];
-  const recorded = [];
-  const mounted = {};
   const memory = Promise.withResolvers();
   return {
     steps,
     screens,
-    recorded,
-    record: async (files) => recorded.push(files),
     memory,
     exec(argv) {
       // It measures until its Container ends.
-      if (argv.at(-1).includes("/proc/meminfo")) {
+      if (argv.at(-1) === "memory") {
         const stdout = new ReadableStream({ start: memory.resolve });
         return { exitCode: new Promise(() => {}), stdout, stdin: new WritableStream() };
       }
-      if (argv.includes("/usr/local/bin/tigrisfs")) {
-        assert(argv.includes("--clear-groups"));
-        const name = named(argv);
-        assert.equal(argv.at(-2), `files:${name}`);
-        steps.push(`mount ${name}`);
-        mounted[name] = Promise.withResolvers();
-        mounted[name].attached = mount(name);
-        if (!mounted[name].attached) mounted[name].resolve(1);
-        return { exitCode: mounted[name].promise };
-      }
-      if (argv[0] === "/usr/bin/stat") {
-        const [, name] = /^\/files\/(in|out)\/\.[0-9a-f-]{36}$/u.exec(argv[1]);
-        steps.push(`look ${name}`);
-        return { exitCode: look(name) };
-      }
-      if (argv[0] === "/usr/bin/pkill") {
-        steps.push("kill");
-        for (const { resolve } of Object.values(mounted)) resolve(137);
-        return quick(0);
-      }
       if (argv.at(-1).includes("exec rm -rf")) return quick(0);
-      if (argv[0] === "/usr/bin/umount") {
-        steps.push(["unmount", ...argv.slice(1, -1), named(argv)].join(" "));
-        const mounting = mounted[named(argv)];
-        const code = mounting.attached ? unmount(argv) : 32;
-        if (code === 0) mounting.resolve(0);
-        mounting.attached &&= code !== 0;
-        return quick(code);
-      }
-      if (argv[0] === "/usr/bin/grep") {
-        const [, name] = /^ \/files\/(in|out) $/u.exec(argv[2]);
-        return quick(mounted[name].attached ? 0 : 1);
-      }
       if (argv.at(-1) !== "files") return null;
-      steps.push("report");
-      const text = report();
-      // Not even an abort ends a process that waits for the storage.
-      if (text === unanswered)
-        return { exitCode: new Promise(() => {}), stdout: new ReadableStream() };
-      if (text instanceof Promise)
-        return {
-          exitCode: text.then(() => 0),
-          stdout: new ReadableStream({
-            async start(output) {
-              output.enqueue(new TextEncoder().encode(await text));
-              output.close();
-            },
-          }),
-        };
-      return quick(text === null ? 1 : 0, text ?? "");
+      const order = Promise.withResolvers();
+      const text = order.promise.then(async (given) => {
+        const [name] = Object.keys(given);
+        steps.push(name);
+        const lines = await answer(name, given[name]);
+        return lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+      });
+      const stdin = new WritableStream({
+        write: (chunk) => order.resolve(JSON.parse(new TextDecoder().decode(chunk))),
+      });
+      const stdout = new ReadableStream({
+        async start(output) {
+          output.enqueue(new TextEncoder().encode(await text));
+          output.close();
+        },
+      });
+      return { exitCode: text.then(() => 0), stdout, stdin };
     },
   };
 }
@@ -101,10 +62,12 @@ function setup({
   install = async () => {},
   begin = async () => {},
   destroy,
+  wanted = [],
   lender = () => assert.fail("Nothing to move"),
   ...faults
 } = {}) {
   const lines = [];
+  const recorded = [];
   const files = filesystem(faults);
   const calls = [];
   const signals = [];
@@ -132,7 +95,7 @@ function setup({
           resolve(137);
         };
         signal.addEventListener("abort", end, { once: true });
-        return { exitCode: promise };
+        return { exitCode: promise, stdin: new WritableStream() };
       }
       calls.push(["exec", argv.at(-1)]);
       signals.push(signal);
@@ -176,7 +139,7 @@ function setup({
       calls.push(["install", given.container === container]);
       await install(given);
     },
-    record: files.record,
+    files: { wanted: () => wanted, record: async (...args) => recorded.push(args) },
     lender,
     log: (message) => lines.push(message),
   });
@@ -188,6 +151,7 @@ function setup({
     guest,
     lease,
     outputs,
+    recorded,
     signals,
     names: () => calls.map(([name, detail]) => (name === "exec" ? detail : name)),
     start: (launch = fresh) =>
@@ -224,62 +188,87 @@ test("the most memory of a Container is logged once it ends", async () => {
   assert.deepEqual(lines, ["memory used"]);
 });
 
-test("Chrome waits for Pateat and the files, and the screen for neither", async () => {
+test("Chrome waits for Pateat, and neither for the screen nor for earlier files", async () => {
   const installed = Promise.withResolvers();
-  const listed = Promise.withResolvers();
   const { files, start } = setup({
     install: () => installed.promise,
-    report: () => listed.promise,
+    wanted: ["out/a"],
+    answer: () => new Promise(() => {}),
   });
   const starting = start();
   await turn();
   await turn();
-  assert.deepEqual(files.steps, ["mount in", "mount out", "report"]);
+  assert.deepEqual([files.steps, files.screens], [["fetch"], ["open"]]);
   installed.resolve();
-  await turn();
-  await turn();
-  assert.deepEqual(files.screens, ["open"]);
-  listed.resolve("");
   await starting;
   assert.deepEqual(files.screens, ["open", "chrome"]);
 });
 
-test("the files are mounted before Chrome and reported on request", async () => {
-  let text = "";
-  const { files, start } = setup({ report: () => text });
+test("the files are recorded on request, and a failure hides nothing", async () => {
+  let fail = false;
+  const file = { name: "a b.txt", bytes: 3, etag: "a" };
+  const { files, lines, recorded, start } = setup({
+    answer() {
+      if (fail) throw new Error("synthetic");
+      const { name, ...rest } = file;
+      return [{ path: `out/${name}`, state: "stored", ...rest }];
+    },
+  });
   const browser = await start();
-  assert.deepEqual(files.steps, ["mount in", "mount out", "report"]);
-  text = '{"name":"a b.txt","bytes":3}\n{"name":"c","bytes":0}\n';
+  assert.deepEqual(files.steps, []);
   await browser.report();
-  // A report that fails changes nothing and hides no outcome.
-  text = null;
+  fail = true;
   await browser.report();
-  assert.deepEqual(files.recorded, [
-    [],
-    [
-      { name: "a b.txt", bytes: 3 },
-      { name: "c", bytes: 0 },
-    ],
-  ]);
+  assert.deepEqual(files.steps, ["store", "store"]);
+  assert.deepEqual(recorded, [[[file], []]]);
+  assert.deepEqual(lines, ["files not stored"]);
 });
 
-// The synthetic supervisor never confirms an exit, so only watch what comes
-// before the request.
-const closing = (browser) => {
-  browser.close().catch(() => {});
-};
+// Lets the supervisor confirm the exit that it is asked for.
+function confirm({ container, outputs }) {
+  const { exec } = container;
+  container.exec = async (argv, options) => {
+    const process = await exec(argv, options);
+    if (argv.at(-1) !== "supervisor") return process;
+    const output = outputs.at(-1);
+    const exit = Promise.withResolvers();
+    const stdin = new WritableStream({
+      write(chunk) {
+        const line = new TextDecoder().decode(chunk);
+        const text = line === "open\n" ? "started\n" : line.replace(/^close/u, "closed");
+        output.enqueue(new TextEncoder().encode(text));
+      },
+      close() {
+        output.close();
+        exit.resolve(0);
+      },
+    });
+    return { ...process, stdin, exitCode: exit.promise };
+  };
+}
 
-test("the mount and the screen are gone before Chrome is asked to close", async () => {
-  const { files, lease, start } = setup();
+test("a copy is made without the screen, Chrome and the files", async () => {
+  const fixture = setup();
+  const { files, start } = fixture;
+  confirm(fixture);
   const browser = await start();
   assert.equal(await browser.screen.ready(), true);
-  files.steps.length = 0;
-  closing(browser);
-  await turn();
-  await turn();
-  assert.deepEqual(files.steps, ["report", "unmount in", "unmount out"]);
-  assert.deepEqual(files.screens, ["open", "chrome", "end"]);
-  lease.abort();
+  browser.ended.then(() => files.steps.push("ended"));
+  await browser.close();
+  assert.deepEqual(files.steps, ["store", "ended", "clear"]);
+  assert.deepEqual(files.screens, ["open", "end"]);
+});
+
+test("no copy is made that could contain the files of the task", async () => {
+  const fixture = setup({
+    answer(name) {
+      if (name === "clear") throw new Error("synthetic");
+      return [];
+    },
+  });
+  confirm(fixture);
+  const browser = await fixture.start();
+  await assert.rejects(browser.close(), /synthetic|Unavailable files/u);
 });
 
 test("the end of a browser is no failure of its screen", async () => {
@@ -292,180 +281,6 @@ test("the end of a browser is no failure of its screen", async () => {
   assert.deepEqual(files.screens, ["open", "chrome", "end"]);
   assert.equal(browser.screen.failed(), true);
   assert.deepEqual(lines, []);
-});
-
-test("a storage that does not answer holds up neither replies nor a save", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  let text = "";
-  const { files, signals, start } = setup({
-    report: () => text,
-    unmount: (argv) => (argv.includes("--lazy") ? 0 : 32),
-  });
-  const browser = await start();
-  text = unanswered;
-  files.steps.length = 0;
-  const first = browser.report();
-  await turn();
-  assert.equal(await settled(first), false);
-  vi.advanceTimersByTime(20_000);
-  await first;
-  // The next one does not wait again, and does not start another process.
-  await browser.report();
-  assert.deepEqual(files.steps, ["report"]);
-  const supervisor = signals[0];
-  closing(browser);
-  await turn();
-  await turn();
-  assert.deepEqual(files.steps, [
-    "report",
-    "unmount in",
-    "unmount out",
-    "kill",
-    "unmount --lazy in",
-    "unmount --lazy out",
-  ]);
-  assert.equal(supervisor.aborted, false);
-});
-
-// Lets a script run while time passes in the steps of the runtime's own timers.
-async function wait(seconds) {
-  for (let left = seconds; left > 0; left -= 5) {
-    vi.advanceTimersByTime(5000);
-    // oxlint-disable-next-line no-await-in-loop -- Time passes in order.
-    for (let turns = 10; turns > 0; turns -= 1) await turn();
-  }
-}
-
-for (const [what, look, expected] of [
-  ["that answers stays", () => 1, []],
-  [
-    "that no longer answers during a script is replaced",
-    (name) => (name === "out" ? new Promise(() => {}) : 1),
-    ["kill", "unmount --lazy in", "unmount --lazy out", "mount in", "mount out"],
-  ],
-])
-  test(`a mount ${what}`, async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const { files, lease, outputs, start } = setup({ look });
-    const browser = await start();
-    files.steps.length = 0;
-    const script = assert.rejects(
-      browser.run({ script: "1", tab: 1 }, new AbortController().signal),
-    );
-    await wait(15);
-    assert.deepEqual(files.steps, []);
-    await wait(80);
-    assert.deepEqual(
-      files.steps.filter((step) => !step.startsWith("look")),
-      expected,
-    );
-    lease.abort();
-    outputs.at(-1).close();
-    await script;
-    // Nothing looks at the mounts between two scripts.
-    files.steps.length = 0;
-    await wait(60);
-    assert.deepEqual(files.steps, []);
-  });
-
-test("a script that has to stop does not wait long for a silent mount", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const { files, lease, outputs, start } = setup({ look: () => new Promise(() => {}) });
-  const browser = await start();
-  const stop = new AbortController();
-  const script = assert.rejects(browser.run({ script: "1", tab: 1 }, stop.signal));
-  await wait(5);
-  files.steps.length = 0;
-  stop.abort();
-  await wait(5);
-  assert.deepEqual(files.steps, ["look in", "look out"]);
-  await wait(10);
-  assert.equal(files.steps.at(-1), "mount out");
-  lease.abort();
-  outputs.at(-1).close();
-  await script;
-});
-
-test("a report that ran during a kill does not count", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  let text = "";
-  const { files, start } = setup({
-    report: () => text,
-    unmount: (argv) => (argv.includes("--lazy") ? 0 : 32),
-  });
-  const browser = await start();
-  const cut = Promise.withResolvers();
-  text = cut.promise;
-  const late = browser.report();
-  await wait(20);
-  await late;
-  closing(browser);
-  await wait(5);
-  assert(files.steps.includes("kill"));
-  cut.resolve('{"name":"a","bytes":1}\n');
-  await wait(5);
-  assert.deepEqual(files.recorded, [[]]);
-});
-
-test("a mount that does not come back is tried again, and the profile is saved", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  let broken = false;
-  let tries = 0;
-  const { lease, lines, outputs, start } = setup({
-    look: () => (broken ? new Promise(() => {}) : 1),
-    mount(name) {
-      if (!broken || name === "in") return true;
-      tries += 1;
-      return false;
-    },
-  });
-  const browser = await start();
-  broken = true;
-  const script = assert.rejects(browser.run({ script: "1", tab: 1 }, new AbortController().signal));
-  await wait(140);
-  assert(tries > 1);
-  assert(lines.filter((line) => line === "mount lost").length > 1);
-  outputs.at(-1).close();
-  await script;
-  const closed = browser.close();
-  closed.catch(() => {});
-  await wait(20);
-  // It now waits for the supervisor, and no longer for the files.
-  assert.equal(await settled(closed), false);
-  lease.abort();
-});
-
-test("only a busy mount is detached", async () => {
-  const { files, lease, start } = setup({
-    unmount: (argv) => (named(argv) === "in" && !argv.includes("--lazy") ? 32 : 0),
-  });
-  const browser = await start();
-  files.steps.length = 0;
-  closing(browser);
-  await turn();
-  await turn();
-  assert.deepEqual(files.steps, [
-    "report",
-    "unmount in",
-    "unmount out",
-    "kill",
-    "unmount --lazy in",
-  ]);
-  lease.abort();
-});
-
-test("Chrome does not start without the mount", async () => {
-  let begun = 0;
-  const { files, start } = setup({ report: () => null, begin: async () => (begun += 1) });
-  await assert.rejects(start(), ({ cause }) => /Unavailable files/u.test(cause.message));
-  assert.equal(begun, 0);
-  assert(!files.screens.includes("chrome"));
-});
-
-test("Chrome is not closed for a copy that would contain the mount", async () => {
-  const { start } = setup({ unmount: () => 32 });
-  const browser = await start();
-  await assert.rejects(browser.close(), /Unavailable files/u);
 });
 
 test("a site reset asks the supervisor and then lists the tabs", async () => {
@@ -486,6 +301,7 @@ test("a site reset asks the supervisor and then lists the tabs", async () => {
   container.exec = async (argv, options) => {
     const role = argv.at(-1);
     const process = await exec(argv, options);
+    if (role === "desk") return process;
     const output = outputs.at(-1);
     const stdin = new WritableStream({
       write(chunk) {
