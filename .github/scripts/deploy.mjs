@@ -5,13 +5,14 @@
 // node deploy.mjs image prints the browser image that runs, after the commit of
 // its own release.
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const settings = {
-  runtime: ["FILES_HOST", "CLOUDFLARE_ACCOUNT_ID", "MCP_WORKER_ID", "RUNTIME_WORKER_ID"],
+  runtime: ["FILES_HOST", "CLOUDFLARE_ACCOUNT_ID", "MCP_WORKER_ID", "OBJECTS_KEY"],
   mcp: ["MCP_HOST", "FILES_HOST", "ACCESS_ISSUER", "ACCESS_AUDIENCE", "OWNER_SUBJECT"],
 };
 
@@ -46,18 +47,23 @@ async function read(env, path, subject, request) {
   return result;
 }
 
-// The IDs that Cloudflare gave both Workers. Their tokens name them.
+// The IDs that Cloudflare gave both Workers.
 export async function workerIds(env, request = fetch) {
   const id = async (worker) => {
     const found = (await read(env, `workers/${worker}`, `the ID of ${worker}`, request))?.id;
     if (!isId(found)) throw new Error(`No ID for ${worker}`);
     return found;
   };
-  const [MCP_WORKER_ID, RUNTIME_WORKER_ID] = await Promise.all(
-    ["lustret-mcp", "lustret-runtime"].map(id),
-  );
-  return { MCP_WORKER_ID, RUNTIME_WORKER_ID };
+  const [mcp, runtime] = await Promise.all(["lustret-mcp", "lustret-runtime"].map(id));
+  return { mcp, runtime };
 }
+
+// What the private Worker needs besides the settings: the ID of the public one, whose
+// token names it, and a new key for the calls to its own objects.
+export const ownValues = ({ mcp }) => ({
+  MCP_WORKER_ID: mcp,
+  OBJECTS_KEY: randomBytes(32).toString("hex"),
+});
 
 // The version of a Worker that runs, or null. A release puts one version in place of
 // the other. If somebody has split the requests between two, neither counts.
@@ -127,8 +133,10 @@ if (import.meta.main) {
   else if (worker === "image") console.log((await currentImage(process.env)) ?? "");
   else {
     const ids = await workerIds(process.env);
+    const own = ownValues(ids);
     // cf prints the ID of a Worker that has a token binding.
-    for (const id of Object.values(ids)) console.log(`::add-mask::${id}`);
-    deploy(worker, { ...process.env, ...ids });
+    for (const value of [...Object.values(ids), own.OBJECTS_KEY])
+      console.log(`::add-mask::${value}`);
+    deploy(worker, { ...process.env, ...own });
   }
 }

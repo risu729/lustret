@@ -6,8 +6,10 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 export const ids = {
   CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
   MCP_WORKER_ID: "b".repeat(32),
-  RUNTIME_WORKER_ID: "c".repeat(32),
 };
+export const runtimeId = "d".repeat(32);
+// The key that a release makes for the calls to the Worker's own objects.
+export const OBJECTS_KEY = "c".repeat(64);
 const issuer = `https://oidc.cloudflare.com/accounts/${ids.CLOUDFLARE_ACCOUNT_ID}`;
 const { privateKey, publicKey } = await generateKeyPair("ES256");
 const keys = [{ ...(await exportJWK(publicKey)), kid: "test", alg: "ES256", use: "sig" }];
