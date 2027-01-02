@@ -14,8 +14,8 @@ The [private launcher](../runtime/guest.mjs) fixes the executable, working
 directory, role and streams for each Container exec. Chrome's supervisor and the
 browse client use UID and GID 10001. The installer uses 10002. The
 [file mount](../docs/research/lustret-files.md#the-file-mount) starts as root,
-because it opens `/dev/fuse`, and then changes to 10003. All participating
-processes stay inside a single trusted guest.
+because it opens `/dev/fuse`, and then changes to 10003. The memory watcher
+uses 10004. All participating processes stay inside a single trusted guest.
 
 With Durable Object scheduling, the
 [Container exec API](https://developers.cloudflare.com/containers/api/durable-object-container/#exec)
@@ -28,15 +28,15 @@ privileges before it starts the command.
 The [role check](supervisor/src/bin/role.rs) reads its own Linux status
 and requires all four UID and GID values to match the selected role,
 empty supplementary groups, five empty capability sets and
-`NoNewPrivs=1`. It then replaces itself with the fixed program. Both
-it and the installer validate the
+`NoNewPrivs=1`. It then replaces itself with the fixed program, or
+watches the memory itself. Both it and the installer validate the
 [installer arguments](supervisor/src/receipt.rs).
 
 Exit 2 from the role check or a failure in setpriv blocks launch. Never
 retry without restrictions or as root. The image build changes users and
 drops privileges in the same step. It checks the installer with a dummy
 package, verifies that the supervisor refuses a deliberately locked
-profile, and tests both wrong-role combinations. Repeat in a real
+profile, and tests wrong combinations of role and user. Repeat in a real
 Container before deployment. It must permit the privilege reductions,
 including clearing groups and bounding capabilities. Check the browser
 sandbox, relay, mounts, file descriptors and all child processes separately.
@@ -130,8 +130,8 @@ tab stays open.
    answers `cleared <id>` once that page would show no data of the site any
    more. It answers `failed <id>` if a tab stays open, if Chrome splits the
    domain into several sites, if data remains after 20 seconds, if the settings
-   page does not load or answer, or if the owner closes that page. Then the
-   browser goes on. Any other result ends the run.
+   page does not load or its script gives up, or if that page crashes or the
+   owner closes it. Then the browser goes on. Any other result ends the run.
 4. Beside Chrome, `role desk` runs
    [Selkies](../docs/research/takeover.md#the-whole-screen-with-selkies) on port
    8082. It reads two passwords from its input, each on a line. The first one is
