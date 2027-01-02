@@ -281,19 +281,21 @@ accounts with a saved default were silent too: Pateat used the default. The
 owner asked that the agent notices both, and approved the following at 14:08
 UTC.
 
-A tab has `signIn` only while it changes what the agent does next:
+A tab has `signIn` while it changes what the agent does next, and since January
+2027 also after a sign-in that worked:
 
 | State | Meaning |
 | --- | --- |
-| `running` | Pateat signs in. It goes once that ends. With a `reason`, such as `captcha-shown`, it waits for a person, except at `challenge` ([below](#a-challenge-can-pass-by-itself)). |
+| `running` | Pateat signs in. It goes, or another state replaces it, once that ends. With a `reason`, such as `captcha-shown`, it waits for a person, except at `challenge` ([below](#a-challenge-can-pass-by-itself)). |
 | `failed` | The sign-in ended without success. `reason` has Pateat's code, such as `retry-limit`. |
 | `not_started` | Pateat saw a login form and cannot start. `reason` says why. `origin-busy` means that another tab signs in to the same site, waits for a person there, or did not finish its sign-in. |
+| `signed_in` | Pateat has confirmed that the sign-in worked. `item` is the vault item it used ([below](#a-sign-in-that-worked)). |
 | `choose_account`, `unknown_account`, `rejected`, `stopped`, `paused` | As [above](#choosing-an-account). |
 
-A tab without a login form, a tab that is signed in and a sign-in that worked
-have none. Pateat cannot tell a login page that it does not recognize from a
-page without one. The description of `execute` therefore asks the agent to look
-for a login form without `signIn`.
+A tab without a login form and a tab that was signed in already have none.
+Pateat cannot tell a login page that it does not recognize from a page without
+one. The description of `execute` therefore asks the agent to look for a login
+form without `signIn`.
 
 - A `reason` is a code of Pateat's log, which has no text of a page. Lustret
   refuses a sentence, and a refused notice also ends the earlier one of its tab.
@@ -305,6 +307,35 @@ for a login form without `signIn`.
   end, and does not keep the browser open.
 - The page of a task shows the owner the same states in Lustret's own panel,
   without the names of accounts, and `running` only with a `reason`.
+
+### A sign-in that worked
+
+Until January 2027 a sign-in that worked left nothing in a reply, as if none had
+happened. In a run on a real site on January 2, 2027, the tab was the same
+before the sign-in and after it, with only `running` in between. The owner
+decided on that day that the agent learns of the success, and with which
+account:
+
+```text
+status({ task })
+  -> tabs: [{ tab, title, signIn: {
+       site: "login.example", state: "signed_in",
+       item: { id: "81bc...", name: "Work", username: "a@login.example" } } }]
+```
+
+- `username` is `null` only if Pateat cannot read it or its settings leave it
+  out. The name alone does not tell two accounts of one site apart.
+- It stays until the next operation is admitted, which can sign out or go to
+  another site, until Pateat tells something else of the tab, or until the
+  browser ends. A refused or repeated call does not remove it. Nor does Pateat's
+  empty notice, which it also sends when the tab goes on to its next page.
+- It is not a promise. Pateat can take it back with another state if the login
+  form returns. The description of `execute` tells the agent to believe the page
+  if that still asks for a login.
+- Its absence does not mean a failure. Pateat tells only a success that it has
+  confirmed, and the agent can have missed it behind its own next operation.
+- It is kept in memory only and does not keep the browser open. The owner's page
+  shows the site and "signed in", without the item.
 
 ### A challenge can pass by itself
 

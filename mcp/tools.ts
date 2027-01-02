@@ -193,6 +193,17 @@ export const signIn = v.variant("state", [
     state: v.picklist(["failed", "not_started"]),
     reason: signInReason,
   }),
+  v.strictObject({
+    site: signInSite,
+    state: v.literal("signed_in"),
+    // The vault item that Pateat used. The username is null if Pateat could not read
+    // it, or must not.
+    item: v.strictObject({
+      id: uuid,
+      name: shortened(128),
+      username: v.nullable(shortened(128)),
+    }),
+  }),
 ]);
 const result = v.strictObject({
   text: v.pipe(v.string(), v.maxLength(limits.text)),

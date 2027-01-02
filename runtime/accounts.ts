@@ -53,6 +53,11 @@ export function namedAccounts(sql: SqlStorage, clock: () => number) {
       void sql.exec("INSERT OR REPLACE INTO accounts VALUES (1, ?)", listed(ids)),
     // A new browser uses the same numbers for other tabs.
     forget: () => waiting.clear(),
+    // A sign-in that worked is news until the next operation, which can sign out or
+    // go to another site.
+    forgetSignedIn() {
+      for (const [id, { notice }] of waiting) if (notice.state === "signed_in") waiting.delete(id);
+    },
     // Whether Pateat signs in without needing anybody, also in a tab that a page
     // opened after the script.
     signsIn: () => [...waiting.values()].some(runs),
@@ -66,6 +71,9 @@ export function namedAccounts(sql: SqlStorage, clock: () => number) {
       }
       if (output.op === "accounts") return { accounts: JSON.parse(stored()) };
       const before = waiting.get(output.tab);
+      // Pateat says this also when the tab goes on to its next page, which does not
+      // undo a sign-in.
+      if (output.notice === null && before?.notice.state === "signed_in") return {};
       waiting.delete(output.tab);
       if (output.notice === null) return {};
       const { notice: given } = output;

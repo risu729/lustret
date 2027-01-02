@@ -100,8 +100,9 @@ const signInTexts: Record<string, string> = {
   running: "sign-in waits for a person",
   failed: "sign-in failed",
   not_started: "sign-in did not start",
+  signed_in: "signed in",
 };
-// One line for each tab whose sign-in did not go through.
+// One line for each tab whose sign-in needs something or has ended.
 export const signInLines = ({ signIns = [] }: State) =>
   signIns.map(({ site, state, reason }) => {
     // Pateat may still give it by itself.
