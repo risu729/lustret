@@ -185,7 +185,7 @@ export const signIn = v.variant("state", [
   v.strictObject({
     site: signInSite,
     state: v.picklist(["rejected", "stopped", "paused"]),
-    // Pateat up to 0.5.0 sends an empty list.
+    // Pateat sends an empty list, because it has one field for all of its choices.
     accounts: v.optional(v.pipe(v.array(v.never()), v.maxLength(0))),
   }),
   v.strictObject({
@@ -213,14 +213,7 @@ const receipt = {
   operation: v.nullable(
     v.strictObject({
       id: uuid,
-      phase: v.picklist([
-        "accepted",
-        "dispatched",
-        "completed",
-        "cancelled",
-        "unknown",
-        "reconciled",
-      ]),
+      phase: v.picklist(["accepted", "dispatched", "completed", "cancelled", "unknown"]),
       // Whether a completed operation ended with an error. Its earlier steps
       // may still have acted. Null in every other phase.
       failed: v.nullable(v.boolean()),

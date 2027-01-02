@@ -6,7 +6,7 @@ export interface Scope {
   task: string;
   authorization: string;
 }
-type Phase = "accepted" | "dispatched" | "completed" | "cancelled" | "unknown" | "reconciled";
+type Phase = "accepted" | "dispatched" | "completed" | "cancelled" | "unknown";
 type Row = {
   id: string;
   digest: string;
@@ -31,7 +31,7 @@ export interface Receipt {
 
 // Private, one SQLite store per authenticated task. The coordinator checks the
 // live owner, task, authorization, lease and guest isolation before each call.
-// Only the coordinator reports dispatch, completion, recovery or reconciliation.
+// Only the coordinator reports dispatch and completion.
 // A digest binds the normalized operation, including its targets and inputs.
 // A JSON-RPC request ID never identifies an operation.
 function check(ok: unknown): asserts ok {
@@ -208,12 +208,6 @@ export function operations(storage: Store) {
     },
     cancel: (scope: Scope, id: string) =>
       change(scope, id, { accepted: "cancelled", dispatched: "unknown" }),
-    // Require independent evidence from the destination, never a client flag.
-    reconcile: (scope: Scope, id: string) => change(scope, id, { unknown: "reconciled" }),
-    // Only after retiring the previous controller and fencing its guest.
-    recover(scope: Scope) {
-      return current(scope, interrupt);
-    },
     end(scope: Scope) {
       return storage.transactionSync(() => {
         sql.exec(

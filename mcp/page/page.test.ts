@@ -422,17 +422,24 @@ test("the page of a profile follows whichever task uses it", () => {
 
 test("the page of a profile offers to go on after its browser has stopped", () => {
   const page = openProfile();
-  const list = (tasks, ...stopped) =>
-    page.lists().at(-1).say({ browsers: 5, profiles: [], tasks, stopped });
+  const list = (...tasks) => page.lists().at(-1).say({ browsers: 5, profiles: [], tasks });
   const until = Date.now() + 60_000;
-  list([], { task: "9", profile: "other", until }, { task: "1", profile: "shop", until });
+  const stopped = {
+    task: "1",
+    profile: "shop",
+    state: "stopped",
+    running: false,
+    since: null,
+    until,
+  };
+  list({ ...stopped, task: "9", profile: "other" }, stopped);
   assert.equal(page.tasks()[0].url, "wss://lustret.example/task/1/live");
   page.say({ ...idle, browser: "stopped", screen: null });
   assert.deepEqual([page.status(), page.view.shown.button], ["Browser stopped", "Take over"]);
   page.stage.start();
   assert.deepEqual(page.tasks()[0].sent, ['{"start":true}']);
   // One that runs comes first.
-  list([{ ...own, task: "2" }], { task: "1", profile: "shop", until });
+  list({ ...own, task: "2" }, stopped);
   assert.equal(page.tasks()[1].url, "wss://lustret.example/task/2/live");
 });
 
@@ -705,8 +712,9 @@ test("the list keeps a browser that has stopped while it can start again", () =>
     { task: "7", profile: null, until: Date.parse("2099-12-21T12:00:00Z") },
     { task: "8", profile: "shop", until: now + 90 * minute },
     { task: "9", profile: null, until: now - 1 },
-  ];
-  page.lists()[0].say({ browsers: 5, profiles, tasks: [{ ...own, profile: null }], stopped });
+  ].map((one) => Object.assign(one, { state: "stopped", running: false, since: null }));
+  const tasks = [{ ...own, profile: null }, ...stopped];
+  page.lists()[0].say({ browsers: 5, profiles, tasks });
   const [script, shop, unnamed, ...more] = rows(page.live.get().all);
   assert.equal(script.state, "Script running");
   assert.deepEqual(

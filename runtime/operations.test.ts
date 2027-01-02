@@ -61,39 +61,31 @@ test("a failed write cannot consume the next ID or leave a partial acceptance", 
   assert.equal(operations(db.open()).accept(scope, id, click).accepted, true);
 });
 
-for (const reason of ["cancel", "restart"]) {
-  for (const dispatched of [false, true]) {
-    test(`${reason} ${dispatched ? "after" : "before"} dispatch never sends a command on replay`, (t) => {
-      let { ledger, restart, id } = open(t);
-      ledger.accept(scope, id, click);
-      if (dispatched) ledger.dispatch(scope, id);
-      if (reason === "cancel") ledger.cancel(scope, id);
-      ledger = restart();
-      ledger.recover(scope);
-      ledger.recover(scope);
-      const reply = ledger.accept(scope, id, click);
-      assert.equal(reply.accepted, false);
-      assert.equal(reply.operation.phase, dispatched ? "unknown" : "cancelled");
-      assert.equal(reply.firstUnknown, dispatched ? id : null);
-      assert.throws(() => ledger.dispatch(scope, id), denied);
-      assert.throws(() => ledger.complete(scope, id, ended), denied);
-      assert.throws(() => ledger.accept(scope, id, read), denied);
-      if (dispatched) assert.throws(() => ledger.accept(scope, reply.next, click), denied);
-      else assert.throws(() => ledger.reconcile(scope, id), denied);
-      const next = reply.next;
-      assert.equal(ledger.accept(scope, next, read).accepted, true);
-      ledger.dispatch(scope, next);
-      const observed = ledger.complete(scope, next, ended);
-      assert.equal(observed.firstUnknown, dispatched ? id : null);
-      ledger = restart();
-      assert.deepEqual(ledger.status(scope), observed);
-      if (dispatched) {
-        assert.throws(() => ledger.accept(scope, observed.next, click), denied);
-        assert.equal(ledger.reconcile(scope, id).firstUnknown, null);
-      }
-      assert.equal(ledger.accept(scope, observed.next, click).accepted, true);
-    });
-  }
+for (const dispatched of [false, true]) {
+  test(`cancel ${dispatched ? "after" : "before"} dispatch never sends a command on replay`, (t) => {
+    let { ledger, restart, id } = open(t);
+    ledger.accept(scope, id, click);
+    if (dispatched) ledger.dispatch(scope, id);
+    ledger.cancel(scope, id);
+    ledger = restart();
+    const reply = ledger.accept(scope, id, click);
+    assert.equal(reply.accepted, false);
+    assert.equal(reply.operation.phase, dispatched ? "unknown" : "cancelled");
+    assert.equal(reply.firstUnknown, dispatched ? id : null);
+    assert.throws(() => ledger.dispatch(scope, id), denied);
+    assert.throws(() => ledger.complete(scope, id, ended), denied);
+    assert.throws(() => ledger.accept(scope, id, read), denied);
+    if (dispatched) assert.throws(() => ledger.accept(scope, reply.next, click), denied);
+    const next = reply.next;
+    assert.equal(ledger.accept(scope, next, read).accepted, true);
+    ledger.dispatch(scope, next);
+    const observed = ledger.complete(scope, next, ended);
+    assert.equal(observed.firstUnknown, dispatched ? id : null);
+    ledger = restart();
+    assert.deepEqual(ledger.status(scope), observed);
+    if (dispatched) assert.throws(() => ledger.accept(scope, observed.next, click), denied);
+    else assert.equal(ledger.accept(scope, observed.next, click).accepted, true);
+  });
 }
 
 test("other scopes cannot observe status, affect progress or close the task", (t) => {
@@ -109,7 +101,6 @@ test("other scopes cannot observe status, affect progress or close the task", (t
       () => ledger.open(other),
       () => ledger.status(other),
       () => ledger.accept(other, id, click),
-      () => ledger.recover(other),
       () => ledger.end(other),
     ])
       assert.throws(action, denied);
@@ -123,7 +114,6 @@ test("other scopes cannot observe status, affect progress or close the task", (t
   assert.throws(() => ledger.dispatch(other, id), denied);
   ledger.dispatch(scope, id);
   assert.throws(() => ledger.complete(other, id, ended), denied);
-  assert.throws(() => ledger.reconcile(other, id), denied);
   assert.equal(ledger.status(scope).operation.phase, "dispatched");
 });
 
@@ -144,14 +134,10 @@ test("multiple unknowns survive a profile save and restore without exposing raw 
   const restored = db.open();
   const nextProfile = unnamedProfile(restored);
   const controller = operations(restored);
-  controller.recover(scope);
   nextProfile.restored(scope, nextProfile.resume(scope, saved).revision);
   const status = controller.status(scope);
   assert.equal(status.firstUnknown, a);
   assert.equal(status.operation.id, b);
-  assert.equal(controller.reconcile(scope, a).firstUnknown, b);
-  assert.equal(controller.reconcile(scope, b).firstUnknown, null);
-  assert.equal(controller.status(scope).next, status.next);
   const rows = db.read("SELECT * FROM operations");
   assert.equal(rows.length, 2);
   assert.deepEqual(Object.keys(rows[0]), [
@@ -222,7 +208,6 @@ for (const when of ["before open", "accepted", "dispatched"]) {
       () => restored.open(scope),
       () => restored.status(scope),
       () => restored.accept(scope, id, click),
-      () => restored.recover(scope),
       () => restored.dispatch(scope, id),
       () => restored.complete(scope, id, ended),
     ])

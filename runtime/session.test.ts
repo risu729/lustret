@@ -2440,24 +2440,24 @@ test("the owner finds a browser that stopped by itself and its last page", async
     .keys()
     .map((id) => ({ task: id }))
     .next().value;
-  const list = () => {
-    const { tasks, stopped } = state.pool.overview();
-    return [tasks.map((one) => one.state), stopped];
-  };
+  const list = () => state.pool.overview().tasks;
+  const states = () => list().map((one) => one.state);
   const { next } = await state.execute(state.first);
   await turn();
-  assert.deepEqual(list(), [["idle"], []]);
+  assert.deepEqual(states(), ["idle"]);
   const until = state.at + day;
   await state.until(state.at + 4 * minute);
   await turn();
-  assert.deepEqual(list(), [[], [{ task, profile: null, until }]]);
+  assert.deepEqual(list(), [
+    { task, profile: null, state: "stopped", running: false, since: null, until },
+  ]);
   const screen = visit(state);
   assert.deepEqual(
     [screen.now().browser, screen.now().startable, screen.now().lost],
     ["stopped", true, site],
   );
   assert.equal((await screen.start()).hands.lost, site);
-  assert.deepEqual(list(), [["owner"], []]);
+  assert.deepEqual(states(), ["owner"]);
 
   // An owner who opened nothing finds the same page after the next stop.
   last = null;
@@ -2480,7 +2480,7 @@ test("the owner finds a browser that stopped by itself and its last page", async
   assert.equal("lost" in screen.now(), false);
   await state.call("close_session");
   await turn();
-  assert.deepEqual(list(), [[], []]);
+  assert.deepEqual(states(), []);
 });
 
 test("no last page stays after the site data is cleared or the task is closed", async (t) => {
