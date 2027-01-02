@@ -247,8 +247,10 @@ the `cf-mitigated` header that
   up the reason, by the Ray ID on the page. The second network was blocked twice
   within six minutes and the other attempts were on the same day, which fits the
   first two, but that is a guess.
-- **The browser gives itself away on every exit**, because
-  `navigator.webdriver` is `true`. Another exit does not change that.
+- **The browser gave itself away on every exit**, because
+  `navigator.webdriver` was `true`. That has
+  [changed since](bot-signals.md#navigatorwebdriver), and nobody has tried x.ai
+  again.
 
 So no exit can be recommended for x.ai. If a sign-in there is needed, try it
 once on `default`, and let the owner tick the box on the
