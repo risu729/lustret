@@ -40,7 +40,10 @@ export function transferLinks(storage, clock = Date.now) {
   };
 }
 
-const status = (code, headers) => new Response(null, { status: code, headers });
+// No copy of a file or of an answer stays behind, and nothing guesses a type.
+const safe = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
+const status = (code, headers) =>
+  new Response(null, { status: code, headers: { ...safe, ...headers } });
 
 // Send or take exactly the file of the link. The name reaches the client in the
 // tool's reply already, so no header repeats what a page has chosen.
@@ -56,6 +59,7 @@ export async function transfer(request, { bucket, find }) {
     if (!object?.body) return status(404);
     return new Response(object.body, {
       headers: {
+        ...safe,
         "content-type": "application/octet-stream",
         "content-length": String(object.size),
         "content-disposition": "attachment",
