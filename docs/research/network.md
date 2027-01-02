@@ -228,25 +228,25 @@ form opened. It started no sign-in.
 | Exit | 2026-12-31, in a sign-in | 2027-01-02, pages only |
 | --- | --- | --- |
 | `default` | Turnstile appeared, and each tick ended in "Verification failed" | 200 for `robots.txt` and `/sign-in` |
-| `tamia` | "Sorry, you have been blocked" after choosing an account and reloading, twice | The same |
-| `nebus` | "Sorry, you have been blocked" | The same |
+| Second network | "Sorry, you have been blocked" after choosing an account and reloading, twice | The same |
+| Third network | "Sorry, you have been blocked" | The same |
 
 All three answers of `/sign-in` were the real page of the same length, without
 the `cf-mitigated` header that
 [marks a challenge](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/).
 `x.ai` itself answered too.
 
-- **No exit is refused in general.** Two days later x.ai let all three read the
-  page that it had blocked. A lasting rule against the addresses or their
-  networks would have refused this request as well, unless it covers only later
-  steps of the sign-in.
+- **No exit was refused for these public pages.** So a lasting rule against an
+  address or its network is unlikely, unless it covers only the later steps of a
+  sign-in or only real page loads. The blocks of 2026-12-31 came during a
+  sign-in, and this was one request two days later.
 - **What refused is not known.** Cloudflare
   [names several causes](https://developers.cloudflare.com/waf/troubleshooting/faq/)
   for its block page: many requests in a short time, traffic that looks
   automated, or an address on a public list. Only the owner of the site can look
-  up the reason, by the Ray ID on the page. The sign-in was repeated on several
-  exits within a short time that day, which fits the first two, but that is a
-  guess.
+  up the reason, by the Ray ID on the page. The second network was blocked twice
+  within six minutes and the other attempts were on the same day, which fits the
+  first two, but that is a guess.
 - **The browser gives itself away on every exit**, because
   `navigator.webdriver` is `true`. Another exit does not change that.
 
