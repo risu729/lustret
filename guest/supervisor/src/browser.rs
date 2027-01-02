@@ -24,8 +24,6 @@ pub struct Browser {
     last: u64,
     /// The page that commands go to.
     session: Option<String>,
-    /// The only event that can come before the next reply.
-    event: Option<&'static str>,
 }
 
 /// The ends for Chrome, which reads commands and writes frames.
@@ -53,6 +51,12 @@ struct Frame {
     result: Option<Value>,
 }
 
+impl Frame {
+    fn is_event(&self) -> bool {
+        self.id == 0 && self.method.is_some()
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Target {
     #[serde(rename = "targetId")]
@@ -77,7 +81,6 @@ impl Browser {
             frames: BufReader::with_capacity(64 << 10, frames),
             last: 0,
             session: None,
-            event: None,
         };
         let ends = Ends {
             commands: input.into_blocking_fd()?,
@@ -113,22 +116,19 @@ impl Browser {
         command.push(0);
         self.commands.write_all(&command).await.map_err(|_| Lost)?;
         let mut frame = self.receive().await?;
-        let event = self.event.take();
-        if frame.id == 0 && event.is_some() && frame.method.as_deref() == event {
+        while frame.is_event() {
             frame = self.receive().await?;
         }
-        let expected = frame.id == self.last
-            && frame.error.is_some() != frame.result.is_some()
-            && self.frames.buffer().is_empty();
-        if expected {
+        if frame.id == self.last && frame.error.is_some() != frame.result.is_some() {
             Ok(frame.result)
         } else {
             Err(Lost)
         }
     }
 
-    /// Expects exactly one reply to each fixed command. An end, an extra reply
-    /// or any event but the expected one fails the run. There is no result if
+    /// Expects exactly one reply to each fixed command. An end or another reply
+    /// fails the run. Events are no answers: the owner can close a page that
+    /// commands go to, and Chrome tells so at any moment. There is no result if
     /// Chrome refused the command.
     pub async fn exchange(
         &mut self,
@@ -158,10 +158,18 @@ impl Browser {
             .map(|_: Value| ())
     }
 
-    /// Whether Chrome has closed its end without another frame. A child that
+    /// Whether Chrome has closed its end without another reply. A child that
     /// keeps the pipe open must also prevent a successful close.
     pub async fn ended(&mut self, end: Instant) -> bool {
-        matches!(timeout_at(end, self.frames.fill_buf()).await, Ok(Ok([])))
+        let rest = async {
+            while !matches!(self.frames.fill_buf().await, Ok([])) {
+                if !self.receive().await?.is_event() {
+                    return Err(Lost);
+                }
+            }
+            Ok(())
+        };
+        matches!(timeout_at(end, rest).await, Ok(Ok(())))
     }
 
     pub async fn product(&mut self, end: Instant) -> Result<String, Lost> {
@@ -220,9 +228,12 @@ impl Browser {
         Ok(())
     }
 
+    /// The owner can have closed it before.
     pub async fn close_page(&mut self, id: &str, end: Instant) -> Result<(), Lost> {
-        self.order("Target.closeTarget", json!({ "targetId": id }), end)
+        let params = json!({ "targetId": id });
+        self.exchange("Target.closeTarget", Some(params), end)
             .await
+            .map(drop)
     }
 
     /// Gives Chrome's window the whole screen. The flag for it would also apply
@@ -251,7 +262,6 @@ impl Browser {
         struct Attached {
             session_id: String,
         }
-        self.event = Some("Target.attachedToTarget");
         let params = json!({ "targetId": page, "flatten": true });
         let attached: Attached = self
             .call("Target.attachToTarget", Some(params), end)
@@ -260,15 +270,13 @@ impl Browser {
         Ok(attached.session_id)
     }
 
+    /// The session ends by itself with its page.
     pub async fn detach(&mut self, session: &str, end: Instant) -> Result<(), Lost> {
         self.session = None;
-        self.event = Some("Target.detachedFromTarget");
-        self.order(
-            "Target.detachFromTarget",
-            json!({ "sessionId": session }),
-            end,
-        )
-        .await
+        let params = json!({ "sessionId": session });
+        self.exchange("Target.detachFromTarget", Some(params), end)
+            .await
+            .map(drop)
     }
 
     /// Whether an expression resolved to true in the page.

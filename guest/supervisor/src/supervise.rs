@@ -145,7 +145,7 @@ async fn attend(
     stopped
         && status.is_some_and(|status| status.success())
         && unlocked(run.profile)
-        // An extra frame can arrive after the acknowledgment.
+        // An extra reply can arrive after the acknowledgment.
         && browser.ended(end).await
         && driver.clean().await
         && say(output, &format!("closed {id}")).await
@@ -188,7 +188,11 @@ mod tests {
         let version = r#"{"id":1,"result":{"product":"Chrome/1"}}"#;
         match mode.as_str() {
             "malformed" => reply("{"),
-            "event" => reply(r#"{"method":"Synthetic.event"}"#),
+            "event" => {
+                reply(r#"{"method":"Synthetic.event"}"#);
+                reply(version);
+            }
+            "only an event" => reply(r#"{"method":"Synthetic.event"}"#),
             "wrong ID" => reply(&version.replace("\"id\":1", "\"id\":2")),
             "wrong version" => reply(&version.replace("Chrome/1", "Chrome/2")),
             "oversized" => {
@@ -236,6 +240,7 @@ mod tests {
         reply(r#"{"id":3,"result":{}}"#);
         match mode.as_str() {
             "nonzero" => std::process::exit(3),
+            "late event" => reply(r#"{"method":"Synthetic.event"}"#),
             "late reply" => {
                 sleep(Duration::from_millis(40));
                 reply(r#"{"id":4,"result":{}}"#);
@@ -338,7 +343,9 @@ mod tests {
             ("clean", close, closed.as_str()),
             ("download error", close, ""),
             ("malformed", close, ""),
-            ("event", close, ""),
+            ("event", close, closed.as_str()),
+            ("late event", close, closed.as_str()),
+            ("only an event", close, ""),
             ("wrong ID", close, ""),
             ("wrong version", close, ""),
             ("oversized", close, ""),
