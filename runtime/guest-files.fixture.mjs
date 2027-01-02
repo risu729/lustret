@@ -1,26 +1,19 @@
-import { storage } from "./storage.mjs";
+import { guestFiles } from "./guest-files.mjs";
 
 // One task's files with a budget of `x-budget` bytes, as the guest sees them.
 export default {
   async fetch(request, { BUCKET }) {
-    let left = Number(request.headers.get("x-budget") ?? 1e12);
-    const allow = async (bytes) => {
-      left -= bytes;
-      return left >= 0;
-    };
     const { pathname } = new URL(request.url);
     // The other side of the bucket, for a test only.
-    if (pathname === "/raw") {
-      const { objects } = await BUCKET.list();
-      return Response.json(objects.map(({ key, size }) => [key, size]));
-    }
     if (pathname.startsWith("/raw/")) {
       const key = decodeURIComponent(pathname.slice(5));
       if (request.method === "PUT") await BUCKET.put(key, request.body);
-      return new Response((await BUCKET.get(key))?.body);
+      const object = await BUCKET.get(key);
+      return new Response(object?.body, { status: object ? 200 : 404 });
     }
-    const prefix = request.headers.get("x-task") ?? "tasks/one/";
-    const answer = await storage({ bucket: BUCKET, prefix, allow })(request);
+    const allow = async (bytes) => bytes <= Number(request.headers.get("x-budget") ?? 1e12);
+    const task = { bucket: BUCKET, prefix: "tasks/one/", allow, fits: allow };
+    const answer = await guestFiles(task)(request);
     // A refusal can come before the client has sent everything. The closed
     // connection would then hide the answer from the test.
     if (!request.bodyUsed) await request.body?.pipeTo(new WritableStream());
