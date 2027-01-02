@@ -254,8 +254,9 @@ test("nothing in the archive is left for another reader to interpret", () => {
     "key.pem",
   ])
     refused(claiming({ name }), "path");
-  for (const name of ["background.js/last.js", "Background.js/last.js"])
-    refused(claiming({ name }), "file as directory");
+  refused(claiming({ name: "background.js/last.js" }), "file as directory");
+  const upper = [...plain, { name: "Last.js" }, { name: "last.js/more.js" }];
+  refused(zipOf(upper), "file as directory");
   const changed = (at, value) => {
     const bytes = Buffer.from(whole);
     bytes.writeUInt16LE(value, whole.length - at);
