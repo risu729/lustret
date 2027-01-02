@@ -276,9 +276,15 @@ test("a task that is closed unused leaves nothing of its browser", limit, async 
     await sleep(100);
   assert.equal((await use("close_session", { task })).closed, true);
   const next = await use("open_session", { profile });
-  const script = "return page.url();";
+  const script =
+    "return 'sees ' + await page.evaluate(() => navigator.webdriver + ' ' + innerHeight);";
   const { result } = await use("execute", { task: next.task, operation: next.next, script });
   assert.equal(result.loginsLost, undefined);
+  // A site cannot tell by this value that Chrome is controlled, and no bar that
+  // warns of the flag for it takes a part of the page.
+  const [, webdriver, height] = /sees (\w+) (\d+)/u.exec(result.text);
+  assert.equal(webdriver, "false");
+  assert.ok(Number(height) > 960, height);
   await use("close_session", { task: next.task });
   // The second one started before its script too, and not again for that.
   assert.deepEqual(
