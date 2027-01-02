@@ -15,7 +15,7 @@ function check(token, audience) {
 
 class Operations extends RpcTarget {
   session() {
-    return { userId: "synthetic user", keyGeneration: "synthetic generation", region: "eu" };
+    return { userId: "synthetic user", keyGeneration: "synthetic generation", server: "cloud-eu" };
   }
   request(session, body) {
     calls.push([session, body]);
@@ -29,7 +29,7 @@ class Operations extends RpcTarget {
 
 export class Browser extends WorkerEntrypoint {
   open(token) {
-    check(token, "recludat-vault/browser-v1");
+    check(token, "recludat/browser-v1");
     return new Operations();
   }
 }

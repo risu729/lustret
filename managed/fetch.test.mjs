@@ -74,6 +74,16 @@ test("other bytes than the pinned ones are refused", async () => {
   await assert.rejects(fetchManaged({ pin, request }), /Invalid managed Pateat release/u);
 });
 
+test("a file that is larger than its kind can be is not read to its end", async () => {
+  const sums = { replaced: { SHA256SUMS: Buffer.alloc(1025) } };
+  const answer = { release: { body: "a".repeat(2 ** 20) } };
+  await Promise.all(
+    [sums, answer].map((options) =>
+      assert.rejects(fetchManaged({ pin, request: github(options).request }), /Too many bytes/u),
+    ),
+  );
+});
+
 const missing = async () => new Response(null, { status: 404 });
 const unused = () => assert.fail("requested");
 test("a failed answer and a malformed pin are refused", async () => {

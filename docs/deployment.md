@@ -152,7 +152,7 @@ the Worker first, and it serves only the files of the owner's pages.
 
 | Binding | Reaches | Purpose |
 | --- | --- | --- |
-| `VAULT` | `Browser` of `recludat-vault` | The logins of the owner's vault |
+| `VAULT` | `Browser` of `recludat` | The logins of the owner's vault |
 | `SERVICE` | `ManagedBrowser` of `pateat-api` | Settings, recipes and codes |
 
 With each call the Worker sends a token of its own (`VAULT_TOKEN`,
@@ -166,6 +166,7 @@ how a request from Chrome gets there.
 To go back to a browser without Pateat, revert the commit that added these
 bindings. An older release of Pateat needs only its line in `pateat.lock`, but
 never one before 0.11.3: it refuses a catalog page of more than 64 items, which
-`recludat-vault` sends since
+Recludat sends since
 [recludat#144](https://github.com/risu729/recludat/pull/144), so Pateat finds no
-account on any site.
+account on any site. One before 0.17.0 refuses the name of Bitwarden's cloud
+that Recludat sends now, and fills nothing either.
