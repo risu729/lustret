@@ -43,6 +43,8 @@ const RUNTIME: &str = "network.lustret.internal";
 const VAULT: &str = "pateat.invalid";
 /// How long Chrome may keep sending after the site has ended.
 const LINGER: Duration = Duration::from_secs(10);
+/// Longer than the runtime waits for a site, which it reports itself.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// Other programs of the web accept more headers than hyper does by default.
 const HEADERS: usize = 1000;
 const HEADER_BYTES: usize = 1024 * 1024;
@@ -68,14 +70,19 @@ type Failure = Box<dyn Error + Send + Sync>;
 struct Runtime {
     /// Tests have the runtime here, whatever the name.
     address: Option<SocketAddr>,
+    /// How long it may take to open a connection.
+    patience: Duration,
 }
 
 impl Runtime {
     async fn connect(self, name: &str) -> io::Result<TcpStream> {
-        let stream = match self.address {
-            Some(address) => TcpStream::connect(address).await?,
-            None => TcpStream::connect((name, 80)).await?,
+        let connecting = async {
+            match self.address {
+                Some(address) => TcpStream::connect(address).await,
+                None => TcpStream::connect((name, 80)).await,
+            }
         };
+        let stream = timeout(self.patience, connecting).await??;
         stream.set_nodelay(true)?;
         Ok(stream)
     }
@@ -87,7 +94,8 @@ impl Runtime {
             .max_message_size(Some(WINDOW))
             .max_frame_size(Some(WINDOW));
         let address = format!("ws://{RUNTIME}/?to={}", escaped(to));
-        match client_async_with_config(address, stream, Some(limits)).await {
+        let opening = client_async_with_config(address, stream, Some(limits));
+        match timeout(self.patience, opening).await? {
             Ok((socket, _)) => Ok(Tunnel::new(socket)),
             Err(tungstenite::Error::Http(answer)) if answer.status() == StatusCode::FORBIDDEN => {
                 Err(Refused.into())
@@ -235,7 +243,10 @@ pub struct Network {
 impl Network {
     /// Tests have the runtime at an address of their own.
     pub fn new(address: Option<SocketAddr>) -> Self {
-        let runtime = Runtime { address };
+        let runtime = Runtime {
+            address,
+            patience: PATIENCE,
+        };
         let mut client = Client::builder(TokioExecutor::new());
         client
             .timer(TokioTimer::new())
@@ -247,7 +258,12 @@ impl Network {
             .http1_preserve_header_case(true)
             .http1_allow_obsolete_multiline_headers_in_responses(true)
             .http1_allow_spaces_after_header_name_in_responses(true);
-        let (sites, vault) = (client.build(Sites(runtime)), client.build(Vault(runtime)));
+        let sites = client.build(Sites(runtime));
+        // The runtime may close an idle connection just before the next request.
+        // Those of Pateat are all posts, so none can be sent twice. A new
+        // connection does not leave the machine and costs little.
+        client.pool_max_idle_per_host(0);
+        let vault = client.build(Vault(runtime));
         Self {
             runtime,
             sites,
