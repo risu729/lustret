@@ -110,16 +110,18 @@ Sign-in by Pateat does not use browse, so this setting does not reach it.
 | [Turnstile, not interactive](https://peet.ws/turnstile-test/non-interactive.html) | Each of the three, twice | A token by itself in 6 of 6 |
 | [Turnstile, managed](https://peet.ws/turnstile-test/managed.html) | Each of the three, twice | The box asks for a tick in 6 of 6, no token |
 
-- The exit made no difference to Turnstile. The address of `default` belongs to
-  Cloudflare's network, and the two others leave elsewhere. So the address did
-  not decide here whether the box appears.
+- **Turnstile treated Lustret like an ordinary Chrome here.** The owner's
+  everyday Chrome 161 on Windows got the same two results, once each: a token
+  by itself on the first page, and the box that asks for a tick on the managed
+  one. So that box alone is no sign of a bot. Other sites can set Turnstile up
+  differently.
+- The three exits gave the same results too. The address of `default` belongs to
+  Cloudflare's network, and the two others leave elsewhere.
 - A token is not yet an accepted sign-in. Only the site's server learns what
   Turnstile thinks of it, and the site may refuse it.
 - Nobody ticked the box. Only a person may.
-- For comparison, the owner's everyday Chrome 161 on Windows opened the first
-  check and was called human, with all 22 tests false. Extensions drove that tab
-  too. Both Turnstile pages were still checking after 8 seconds there, so it is
-  open whether an ordinary Chrome passes the managed box without a tick.
+- The first check called the owner's Chrome human, with all 22 tests false, also
+  while an extension drove the tab.
 - The score of Google's
   [reCAPTCHA demo](https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php)
   was useless, because its project was over its free quota.
