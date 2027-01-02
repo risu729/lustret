@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use command_fds::{CommandFdExt, FdMapping};
-use supervisor::bus;
+use supervisor::{bus, screen};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::net::unix::pipe;
 use tokio::process::Command;
@@ -14,17 +14,19 @@ use crate::process::Process;
 use crate::program;
 
 /// The X server for Chrome's window, in a common desktop size. A headless
-/// Chrome calls itself `HeadlessChrome` to every site.
+/// Chrome calls itself `HeadlessChrome` to every site. Selkies looks for it under
+/// the fixed number, so it must not take another one.
 pub fn xvfb() -> Command {
     let mut command = program("/usr/bin/Xvfb");
-    command.args(["-displayfd", "3", "-screen", "0", "1920x1080x24"]);
+    command.args([screen::DISPLAY, "-displayfd", "3"]);
+    command.args(["-screen", "0", "1920x1080x24"]);
     command.args(["-nolisten", "tcp", "-noreset"]);
     command
 }
 
-/// The number that Xvfb takes for its screen.
+/// Xvfb names its number once it takes clients.
 pub fn is_screen(line: &str) -> bool {
-    (1..=3).contains(&line.len()) && line.bytes().all(|byte| byte.is_ascii_digit())
+    screen::DISPLAY.strip_prefix(':') == Some(line)
 }
 
 /// The bus where Selkies takes over Chrome's file dialogs.
@@ -42,13 +44,14 @@ pub fn is_bus(line: &str) -> bool {
     guid.is_some_and(|guid| guid.len() == 32 && guid.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
-/// Also returns the line that the server writes to fd 3 once it takes clients.
+/// Resolves once the server writes the expected line to fd 3, when it takes
+/// clients.
 pub async fn open(
     mut command: Command,
     interrupt: &CancellationToken,
     limit: Duration,
     ready: fn(&str) -> bool,
-) -> Option<(Process, String)> {
+) -> Option<Process> {
     let (write, read) = pipe::pipe().ok()?;
     let write = write.into_blocking_fd().ok()?;
     command
@@ -61,9 +64,8 @@ pub async fn open(
     let mut line = String::new();
     let mut read = BufReader::new(read).take(256);
     let read = timeout(limit, read.read_line(&mut line)).await;
-    let line = line.strip_suffix('\n').filter(|line| ready(line));
-    if let (Some(line), Ok(Ok(_))) = (line, read) {
-        return Some((server, line.to_owned()));
+    if matches!(read, Ok(Ok(_))) && line.strip_suffix('\n').is_some_and(ready) {
+        return Some(server);
     }
     server.stop().await;
     None
@@ -87,7 +89,7 @@ mod tests {
     fn starts_fixed_servers() {
         assert_eq!(
             line(&xvfb()),
-            "/usr/bin/Xvfb -displayfd 3 -screen 0 1920x1080x24 -nolisten tcp -noreset"
+            "/usr/bin/Xvfb :0 -displayfd 3 -screen 0 1920x1080x24 -nolisten tcp -noreset"
         );
         assert_eq!(
             line(&session_bus()),
@@ -107,25 +109,20 @@ mod tests {
     #[tokio::test]
     async fn waits_for_a_server() {
         for (script, want) in [
-            ("echo 7 >&3; exec sleep 60", Some("7")),
-            ("echo ../7 >&3; exec sleep 60", None),
-            ("exec sleep 60", None),
-            ("exit 1", None),
-            (
-                "trap '' TERM; echo 7 >&3; while :; do sleep 1; done",
-                Some("7"),
-            ),
+            ("echo 0 >&3; exec sleep 60", true),
+            // Selkies would look at another screen than Chrome's.
+            ("echo 1 >&3; exec sleep 60", false),
+            ("echo ../0 >&3; exec sleep 60", false),
+            ("exec sleep 60", false),
+            ("exit 1", false),
+            ("trap '' TERM; echo 0 >&3; while :; do sleep 1; done", true),
         ] {
             let mut command = Command::new("/bin/sh");
             command.args(["-c", script]);
             let limit = Duration::from_secs(1);
             let opened = open(command, &CancellationToken::new(), limit, is_screen).await;
-            assert_eq!(
-                opened.as_ref().map(|(_, line)| line.as_str()),
-                want,
-                "{script}"
-            );
-            if let Some((server, _)) = opened {
+            assert_eq!(opened.is_some(), want, "{script}");
+            if let Some(server) = opened {
                 server.stop().await;
                 server.stop().await;
                 assert!(server.exited().await.is_some());

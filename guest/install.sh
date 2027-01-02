@@ -73,8 +73,10 @@ first_line() {
 	printf '%s\n' "${line}"
 }
 
-# The display of the browser works for the guest and names itself.
-display="$(first_line /usr/bin/Xvfb -displayfd 1 -screen 0 1920x1080x24 -nolisten tcp -noreset)"
+# The display of the browser works for the guest under the number that Chrome and
+# Selkies expect.
+display="$(first_line /usr/bin/Xvfb :0 -displayfd 1 -screen 0 1920x1080x24 \
+	-nolisten tcp -noreset)"
 test "${display}" = 0
 
 # So does the bus, with the address that every program expects.
