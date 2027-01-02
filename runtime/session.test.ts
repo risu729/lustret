@@ -40,7 +40,7 @@ Object.assign(globalThis, {
 });
 
 const linked = crypto.randomUUID();
-const link = { url: "https://files.example.test/a", expires: "2026-12-23T10:00:00.000Z" };
+const link = { url: "https://mcp.example.test/files/a", expires: "2026-12-23T10:00:00.000Z" };
 
 // Without the limit, a test whose steps come in another order would run on until
 // its memory is full.

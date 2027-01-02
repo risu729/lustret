@@ -36,8 +36,8 @@ export default defineConfig({
     // See docs/logs.md. The query of a connection names the site, and that of the
     // owner's page can name a file.
     observability: { enabled: true, redactQueryString: true },
-    // Every request goes through the check of the login first. The package of managed
-    // Pateat is among the assets too, and no request gets it.
+    // The Worker sees every request before an asset goes out, to check the login. The
+    // package of managed Pateat is among the assets too, and no request gets it.
     assets: { htmlHandling: "none", notFoundHandling: "none", runWorkerFirst: true },
     env: {
       // The ways to the sites, and also to the owner's private hosts. A policy in
@@ -53,14 +53,15 @@ export default defineConfig({
       // The files of tasks, each below its own prefix.
       FILES: bindings.r2({ name: "lustret-files" }),
       // The owner's login, and the host of the tools and the owner's pages behind it.
+      // The links to files are there too, without the login.
       MCP_HOST: bindings.secret(),
       ACCESS_ISSUER: bindings.secret(),
       ACCESS_AUDIENCE: bindings.secret(),
       OWNER_SUBJECT: bindings.secret(),
       DESK: bindings.json(desk),
-      // A host of its own for file links, without an Access application.
+      // The earlier host of the links to files. Only the version before used it.
       FILES_HOST: bindings.secret(),
-      // Requests to that host from one address in one Cloudflare location.
+      // Requests for links to files from one address in one Cloudflare location.
       FILES_LIMIT: bindings.rateLimit({
         namespace: "729001",
         simple: { limit: 60, period: 60 },

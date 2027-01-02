@@ -263,11 +263,19 @@ async function limited(c: Called, next: Next) {
   return success ? await next() : c.body(null, 429, { "Retry-After": "60" });
 }
 
-// The links of create_upload and create_download. A client's shell has no
-// login, so this host has no Access application. It serves nothing else.
-function filesHost(runtimeOf: RuntimeOf) {
-  const app = router({ "Content-Security-Policy": "default-src 'none'; sandbox" });
-  app.all("/:link{[0-9a-f]{64}}", limited, (c) => runtimeOf(c).file(c.req.raw));
+// The links of create_upload and create_download. A client's shell has no login, so
+// Access lets everyone through to all paths below this one. Nothing else may be there.
+const linkRoot = "/files/";
+export const linkPath = (link: string) => linkRoot + link;
+function fileLinks(runtimeOf: RuntimeOf) {
+  const app = router({
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  });
+  const link = ":link{[0-9a-f]{64}}";
+  // The earlier host of the links has them at its top.
+  for (const path of [linkPath(link), `/${link}`])
+    app.all(path, limited, (c) => runtimeOf(c).file(c.req.raw));
   return app;
 }
 
@@ -407,16 +415,18 @@ function ownerHost(runtimeOf: RuntimeOf, resolveKeys?: ResolveKeys) {
 
 // The public side. Tests replace runtimeOf and the keys of Access.
 export function createApp(runtimeOf: RuntimeOf, resolveKeys?: ResolveKeys) {
-  const files = filesHost(runtimeOf);
+  const files = fileLinks(runtimeOf);
   const owner = ownerHost(runtimeOf, resolveKeys);
   const nothing = router();
   return {
     fetch(request: Request, env: Env, ctx: ExecutionContext) {
-      const { origin } = new URL(request.url);
+      const { origin, pathname } = new URL(request.url);
       const { MCP_HOST: main, FILES_HOST: links } = env;
       let host = nothing;
-      if (links && links !== main && origin === `https://${links}`) host = files;
-      else if (main && origin === `https://${main}`) host = owner;
+      if (main && origin === `https://${main}`)
+        host = pathname.startsWith(linkRoot) ? files : owner;
+      // Only for the links that the version before this one has given out.
+      else if (links && origin === `https://${links}`) host = files;
       return host.fetch(request, env, ctx);
     },
   };

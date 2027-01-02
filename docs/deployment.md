@@ -5,11 +5,17 @@ after its checks and CodeQL. On 2026-12-25 at 09:38 UTC (18:38 JST) the owner
 allowed sign-ins to real sites as a test, with managed Pateat and the owner's
 vault. Begin with an account of little value.
 
-One Worker, `lustret-runtime`, does everything. It has one host for the tools
-and the owner's pages behind Cloudflare Access, and one for
-[links to files](research/lustret-files.md) without a login. Any other host gets
-a 404. On the first one every path asks for the login, also one that does not
-exist.
+One Worker, `lustret-runtime`, does everything. Its host for the tools and the
+owner's pages is behind Cloudflare Access. There every path asks for the login,
+also one that does not exist. Only the paths below `/files/`, for the
+[links to files](research/lustret-files.md#links-for-the-client), have none: a
+second Access application lets everyone through to them, and the Worker answers
+404 to everything there that is not a link. For all other paths the Worker
+checks the login itself too. Any other host gets a 404.
+
+Until 2027-01 the links had a host of their own, `FILES_HOST`. For one release
+it still answers the links that the version before has given out. Remove it with
+its setting after that.
 
 Another Worker of the account could bind to its Durable Objects, so they answer
 only calls with a [key](../runtime/caller.ts) that only this Worker has. Each
@@ -57,13 +63,14 @@ missing stops the release, so these must exist beforehand:
 
 - the Worker, created without a version
 - the R2 bucket `lustret-files`, with a rule that deletes old files
-- the Access application of the tools' host
+- the Access application of the tools' host, and the one with a Bypass policy
+  for `/files/*` on it. Without the second one no link to a file works
 - the entry points of Recludat and of Pateat's server for
   [managed Pateat](#managed-pateat)
 
-The owner's infrastructure repository declares the bucket, the Access
-application, the `production` environment and both public hosts. A release names
-no host, and cf 1.4.0 then leaves the attached ones as they are.
+The owner's infrastructure repository declares the bucket, both Access
+applications, the `production` environment and both public hosts. A release
+names no host, and cf 1.4.0 then leaves the attached ones as they are.
 
 `MCP_HOST` and `FILES_HOST` must equal the attached hosts. The Worker
 answers 404 on any other host, and a release does not notice the difference.
@@ -91,8 +98,8 @@ settings again.
 
 | Setting | Meaning |
 | --- | --- |
-| `MCP_HOST` | Host of the tools and the owner's pages |
-| `FILES_HOST` | Host of the links to files |
+| `MCP_HOST` | Host of the tools, the owner's pages and the links to files |
+| `FILES_HOST` | Earlier host of the links to files |
 | `ACCESS_ISSUER`, `ACCESS_AUDIENCE` | What the Access assertion must name |
 | `OWNER_SUBJECT` | The only user |
 | `NETWORKS` | More networks for `open_session`, such as `first=<ID> second=<ID>`. Can be empty. Used by the build |

@@ -31,7 +31,7 @@ function setup(t) {
   } as unknown as Pick<R2Bucket, "get" | "put">;
   const send = async (link: string, method = "GET", body?: string) => {
     const answer = await transfer(
-      new Request(`https://files.example.test/${link}`, {
+      new Request(`https://mcp.example.test/files/${link}`, {
         method,
         body,
         headers: body === undefined ? {} : { "content-length": String(body.length) },

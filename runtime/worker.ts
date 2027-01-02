@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { logger } from "../mcp/log.ts";
-import { createApp } from "../mcp/server.ts";
+import { createApp, linkPath } from "../mcp/server.ts";
 import { ownerBrowsers, type Released, type Seen } from "./browsers.ts";
 import { ask, makeGuest, operations, OwnObject, respond } from "./caller.ts";
 import { containerGuest, type Guest, lendProfile, stopContainer } from "./container.ts";
@@ -196,11 +196,10 @@ export class Task extends OwnObject {
     bucket: this.env.FILES,
     prefix: prefixOf(this.#name),
     issue: async (file) => {
-      if (!this.env.FILES_HOST) throw new Error("FILES_HOST is not set");
       const shared = sharedOf(this.#objects.Transfers);
       const { link, expires } = await ask(this.env, shared, "issue", file);
       return {
-        url: `https://${this.env.FILES_HOST}/${link}`,
+        url: `https://${this.env.MCP_HOST}${linkPath(link)}`,
         expires: new Date(expires).toISOString(),
       };
     },

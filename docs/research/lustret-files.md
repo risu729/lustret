@@ -197,9 +197,13 @@ model or the MCP reply. An agent sends or fetches them with any HTTP client, for
 example `curl`. Such a client has no login, so whoever has the link can use it.
 These choices are open to change:
 
-- The links use a public host of their own without an Access application. The
-  host serves nothing else.
-  **The owner must approve this host before it exists.**
+- A link is `https://<host of the tools>/files/<64 hex digits>`. Access has a
+  Bypass policy for `/files/*`, and the Worker answers only links there. Until
+  2027-01 the links had a public host of their own. The owner chose the path
+  instead on 2027-01-02 at 18:02 UTC (2027-01-03 03:02 JST), so that one host is
+  enough. The Worker checks the login of every other path itself, so a Bypass
+  policy that covers too much still opens neither the tools nor the owner's
+  pages.
 - One object finds and issues every link, so a flood of guesses could block both
   tools. The Worker answers 404 to a request without the form of a link.
   It counts the others with a
