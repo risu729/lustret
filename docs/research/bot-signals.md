@@ -106,6 +106,8 @@ Sign-in by Pateat does not use browse, so this setting does not reach it.
 - A token is not yet an accepted sign-in. Only the site's server learns what
   Turnstile thinks of it, and the site may refuse it.
 - Nobody ticked the box. Only a person may.
+- An ordinary desktop Chrome has not been compared yet. Until then it is open
+  whether the managed box lets that pass without a tick.
 - The score of Google's
   [reCAPTCHA demo](https://recaptcha-demo.appspot.com/recaptcha-v3-request-scores.php)
   was useless, because its project was over its free quota.
@@ -116,9 +118,9 @@ Proposals, none of them built:
 
 1. Turn the pacing on, unless the two seconds per form hurt more. Measure a real
    task first.
-2. Install a color emoji font. Pages and screenshots show empty boxes today, so
-   it helps regardless of bots. Further fonts for Verdana or Georgia change a
-   fingerprint, but no check named them.
+2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
+   boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
+   change a fingerprint, but no check named them.
 3. Leave the flags, `LANG` and the driver as they are.
 
 These cannot be solved in a Container:
