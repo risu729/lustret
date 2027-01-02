@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { containerGuest } from "./container.mjs";
 
 const digest = `sha256:${"a".repeat(64)}`;
@@ -294,8 +294,8 @@ test("the end of a browser is no failure of its screen", async () => {
   assert.deepEqual(lines, []);
 });
 
-test("a storage that does not answer holds up neither replies nor a save", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a storage that does not answer holds up neither replies nor a save", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let text = "";
   const { files, signals, start } = setup({
     report: () => text,
@@ -307,7 +307,7 @@ test("a storage that does not answer holds up neither replies nor a save", async
   const first = browser.report();
   await turn();
   assert.equal(await settled(first), false);
-  t.mock.timers.tick(20_000);
+  vi.advanceTimersByTime(20_000);
   await first;
   // The next one does not wait again, and does not start another process.
   await browser.report();
@@ -328,9 +328,9 @@ test("a storage that does not answer holds up neither replies nor a save", async
 });
 
 // Lets a script run while time passes in the steps of the runtime's own timers.
-async function wait(t, seconds) {
+async function wait(seconds) {
   for (let left = seconds; left > 0; left -= 5) {
-    t.mock.timers.tick(5000);
+    vi.advanceTimersByTime(5000);
     // oxlint-disable-next-line no-await-in-loop -- Time passes in order.
     for (let turns = 10; turns > 0; turns -= 1) await turn();
   }
@@ -344,17 +344,17 @@ for (const [what, look, expected] of [
     ["kill", "unmount --lazy in", "unmount --lazy out", "mount in", "mount out"],
   ],
 ])
-  test(`a mount ${what}`, async (t) => {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
+  test(`a mount ${what}`, async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { files, lease, outputs, start } = setup({ look });
     const browser = await start();
     files.steps.length = 0;
     const script = assert.rejects(
       browser.run({ script: "1", tab: 1 }, new AbortController().signal),
     );
-    await wait(t, 15);
+    await wait(15);
     assert.deepEqual(files.steps, []);
-    await wait(t, 80);
+    await wait(80);
     assert.deepEqual(
       files.steps.filter((step) => !step.startsWith("look")),
       expected,
@@ -364,30 +364,30 @@ for (const [what, look, expected] of [
     await script;
     // Nothing looks at the mounts between two scripts.
     files.steps.length = 0;
-    await wait(t, 60);
+    await wait(60);
     assert.deepEqual(files.steps, []);
   });
 
-test("a script that has to stop does not wait long for a silent mount", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a script that has to stop does not wait long for a silent mount", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { files, lease, outputs, start } = setup({ look: () => new Promise(() => {}) });
   const browser = await start();
   const stop = new AbortController();
   const script = assert.rejects(browser.run({ script: "1", tab: 1 }, stop.signal));
-  await wait(t, 5);
+  await wait(5);
   files.steps.length = 0;
   stop.abort();
-  await wait(t, 5);
+  await wait(5);
   assert.deepEqual(files.steps, ["look in", "look out"]);
-  await wait(t, 10);
+  await wait(10);
   assert.equal(files.steps.at(-1), "mount out");
   lease.abort();
   outputs.at(-1).close();
   await script;
 });
 
-test("a report that ran during a kill does not count", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a report that ran during a kill does not count", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let text = "";
   const { files, start } = setup({
     report: () => text,
@@ -397,18 +397,18 @@ test("a report that ran during a kill does not count", async (t) => {
   const cut = Promise.withResolvers();
   text = cut.promise;
   const late = browser.report();
-  await wait(t, 20);
+  await wait(20);
   await late;
   closing(browser);
-  await wait(t, 5);
+  await wait(5);
   assert(files.steps.includes("kill"));
   cut.resolve('{"name":"a","bytes":1}\n');
-  await wait(t, 5);
+  await wait(5);
   assert.deepEqual(files.recorded, [[]]);
 });
 
-test("a mount that does not come back is tried again, and the profile is saved", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a mount that does not come back is tried again, and the profile is saved", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let broken = false;
   let tries = 0;
   const { lease, lines, outputs, start } = setup({
@@ -422,14 +422,14 @@ test("a mount that does not come back is tried again, and the profile is saved",
   const browser = await start();
   broken = true;
   const script = assert.rejects(browser.run({ script: "1", tab: 1 }, new AbortController().signal));
-  await wait(t, 140);
+  await wait(140);
   assert(tries > 1);
   assert(lines.filter((line) => line === "mount lost").length > 1);
   outputs.at(-1).close();
   await script;
   const closed = browser.close();
   closed.catch(() => {});
-  await wait(t, 20);
+  await wait(20);
   // It now waits for the supervisor, and no longer for the files.
   assert.equal(await settled(closed), false);
   lease.abort();
@@ -557,9 +557,11 @@ test("a copy that is only slow to move is never given up", { timeout: 5000 }, as
   const { timeout } = AbortSignal;
   // Such a timer does not keep Node running.
   const awake = setInterval(() => {}, 1000);
-  t.after(() => clearInterval(awake));
+  t.onTestFinished(() => clearInterval(awake));
   // The limit of the move is over at once. The others stay.
-  t.mock.method(AbortSignal, "timeout", (ms) => timeout.call(AbortSignal, ms > 60_000 ? 50 : ms));
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+    timeout.call(AbortSignal, ms > 60_000 ? 50 : ms),
+  );
   const begun = [];
   const fixture = setup({ lender: endless, begin: async (emptied) => begun.push(emptied) });
   const { exec } = fixture.container;

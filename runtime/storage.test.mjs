@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { afterAll, beforeAll, test } from "vitest";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 
 let server;
-before(async () => {
+beforeAll(async () => {
   const { outputFiles } = await build({
     entryPoints: [new URL("storage.fixture.mjs", import.meta.url).pathname],
     bundle: true,
@@ -18,7 +18,7 @@ before(async () => {
   server = new Miniflare({ cf: false, workers: [{ config }] });
   await server.ready;
 });
-after(() => server.dispose());
+afterAll(() => server.dispose());
 
 async function send(method, path, { body, ...headers } = {}) {
   const response = await server.dispatchFetch(`http://files.test${path}`, {

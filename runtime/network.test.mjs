@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { carry, connectSite } from "./network.mjs";
 
 const window = 256 << 10;
@@ -47,10 +47,10 @@ test("a site that is not reached is closed and logged without its name", async (
   ]);
 });
 
-test("a silent site is given up", async (t) => {
+test("a silent site is given up", async () => {
   // The limit runs a hundred times faster.
   const timeout = AbortSignal.timeout.bind(AbortSignal);
-  t.mock.method(AbortSignal, "timeout", (ms) => timeout(ms / 100));
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout(ms / 100));
   let closed = 0;
   const connect = () => ({ opened: new Promise(() => {}), close: async () => closed++ });
   // The timer of the limit alone does not keep the test running.
@@ -187,15 +187,15 @@ test("many small messages do not pile up", async () => {
   assert.deepEqual(empty.codes, [1011]);
 });
 
-test("a site that stops reading is dropped after the guest has left", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a site that stops reading is dropped after the guest has left", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const link = setup({ take: () => new Promise(() => {}), limit: 30 });
   link.message(data(3));
   link.socket.dispatchEvent(new Event("close"));
-  t.mock.timers.tick(29);
+  vi.advanceTimersByTime(29);
   await turn();
   assert.equal(link.closed(), false);
-  t.mock.timers.tick(1);
+  vi.advanceTimersByTime(1);
   await turn();
   assert.equal(link.closed(), true);
 });

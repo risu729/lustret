@@ -6,9 +6,9 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { test } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
@@ -189,7 +189,7 @@ async function connected(t, { pateat = null } = {}) {
     new Map([...images, ...later].map(({ image, tag }) => [image, tag])),
   );
   let server;
-  t.after(async () => {
+  t.onTestFinished(async () => {
     try {
       await within("The end of the Worker", server?.dispose());
     } finally {
@@ -231,7 +231,7 @@ async function connected(t, { pateat = null } = {}) {
       fetch: (url, init) => server.dispatchFetch(url, init),
     }),
   );
-  t.after(() => within("The end of the client", client.close()));
+  t.onTestFinished(() => within("The end of the client", client.close()));
   // A reply that asks for a person is marked as an error, so that no agent goes on.
   const use = async (name, args, person = false) => {
     const { content, isError } = await client.callTool({ name, arguments: args });

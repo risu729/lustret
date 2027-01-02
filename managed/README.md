@@ -2,7 +2,7 @@
 
 [verifyManaged](verify.mjs) checks local bytes against the
 [managed release design](../docs/research/lustret-pateat.md). Run
-`node --test managed/verify.test.mjs` with Node 26. The tests use synthetic
+`vitest run --project unit managed/` with Node 26. The tests use synthetic
 releases.
 
 Pass `verifyManaged({ pin, checksums, zip, crx })` two strings and two

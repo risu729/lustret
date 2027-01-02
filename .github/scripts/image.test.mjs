@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { test } from "vitest";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = (name) => join(root, ".github/scripts", name);
@@ -37,7 +37,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "u
 
 test("the checks leave out the image only if nothing of its test has changed", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "lustret-scope-"));
-  t.after(() => rmSync(directory, { recursive: true }));
+  t.onTestFinished(() => rmSync(directory, { recursive: true }));
   const origin = join(directory, "origin");
   const commit = (path) => {
     mkdirSync(dirname(join(origin, path)), { recursive: true });
@@ -82,6 +82,7 @@ test("the checks leave out the image only if nothing of its test has changed", (
     "bunfig.toml",
     "mise.toml",
     "mise.lock",
+    "vitest.config.ts",
     ".github/workflows/ci.yml",
     ".github/scripts/check-image.sh",
     ".github/scripts/image-scope.sh",

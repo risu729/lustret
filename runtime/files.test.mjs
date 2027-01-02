@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { taskFiles } from "./files.mjs";
 import { sqlite } from "./test-storage.mjs";
 

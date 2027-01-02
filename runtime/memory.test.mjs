@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
-import { test } from "node:test";
+import { test, vi } from "vitest";
 import { watchMemory } from "./memory.mjs";
 
 // Everything that a synthetic Container needs to be watched.
@@ -62,13 +62,13 @@ test("a guest that cannot measure fails nothing", async () => {
   assert.deepEqual(lines, []);
 });
 
-test("a guest that does not stop holds nothing up for long", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a guest that does not stop holds nothing up for long", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { watch } = watched(() => new Promise(() => {}));
   const stopping = watch.stop();
   const early = await Promise.race([stopping.then(() => "stopped"), turn()]);
   assert.equal(early, undefined);
-  t.mock.timers.tick(2000);
+  vi.advanceTimersByTime(2000);
   await stopping;
 });
 
@@ -82,7 +82,7 @@ test(
     const { lines, pending, watch } = watched(async (argv) => {
       assert(argv.includes("--reuid=10004") && argv.includes("--bounding-set=-all"));
       const child = spawn("/bin/bash", ["-c", argv.at(-1)], { stdio: ["pipe", "pipe", "inherit"] });
-      t.after(() => child.kill(9));
+      t.onTestFinished(() => child.kill(9));
       child.stdout.once("data", heard.resolve);
       const exitCode = new Promise((resolve) => {
         child.on("close", (found) => {

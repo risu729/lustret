@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { saveIdle, startBrowser } from "./browser-run.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 import { sqlite } from "./test-storage.mjs";
@@ -191,30 +191,30 @@ test("a lease lost before the end of a confirmed exit refuses it", async () => {
   closing.resolve();
 });
 
-test("a close request that never finishes has its own limit", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("a close request that never finishes has its own limit", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const guest = fixture({ reply: () => {} });
   const browser = await guest.started();
   const closing = browser.close();
   closing.catch(() => {});
   await turn();
-  t.mock.timers.tick(29_999);
+  vi.advanceTimersByTime(29_999);
   assert.equal(await settled(browser.ended), false);
-  t.mock.timers.tick(1);
+  vi.advanceTimersByTime(1);
   await assert.rejects(closing, unconfirmed);
   assert.equal(guest.options().signal.aborted, true);
 });
 
-test("the limit also covers an input that stays open after the exit", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("the limit also covers an input that stays open after the exit", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const guest = fixture({ stdin: { close: () => new Promise(() => {}) } });
   const browser = await guest.started();
   const closing = browser.close();
   closing.catch(() => {});
   await browser.ended;
-  t.mock.timers.tick(29_999);
+  vi.advanceTimersByTime(29_999);
   assert.equal(await settled(closing.catch(() => {})), false);
-  t.mock.timers.tick(1);
+  vi.advanceTimersByTime(1);
   await assert.rejects(closing, unconfirmed);
 });
 
@@ -488,44 +488,40 @@ test("an idle stop without a lease never asks Chrome to close", async (t) => {
   assert.throws(() => task.status(scope), closed);
 });
 
-test("no profile is published once the lease has ended", async (t) => {
-  // End the lease a few microtasks after the guest stops, on either side of
-  // the publication.
-  for (const delay of [0, 1, 2, 3, 4, 5, 6]) {
-    // eslint-disable-next-line no-await-in-loop
-    await t.test(`${delay} microtasks later`, async (each) => {
-      const { task, next, save, guest } = await idleTask(each);
-      task.complete(scope, next, ended);
-      const { saved } = task;
-      let published = 0;
-      let late = false;
-      task.saved = (...values) => {
-        late = guest.lease.signal.aborted;
-        published += 1;
-        return saved(...values);
-      };
-      const revoke = async () => {
-        // eslint-disable-next-line no-await-in-loop
-        for (let step = 0; step < delay; step += 1) await undefined;
-        guest.lease.abort();
-      };
-      const result = await save({
-        stop: () => {
-          revoke();
-          return Promise.resolve();
-        },
-      }).then(
-        () => 1,
-        (error) => {
-          assert.equal(error.message, unsaved.message);
-          return 0;
-        },
-      );
-      assert.equal(late, false);
-      assert.equal(published, result);
-    });
-  }
-});
+// On either side of the publication.
+for (const delay of [0, 1, 2, 3, 4, 5, 6]) {
+  test(`no profile is published if the lease ends ${delay} microtasks after the stop`, async (t) => {
+    const { task, next, save, guest } = await idleTask(t);
+    task.complete(scope, next, ended);
+    const { saved } = task;
+    let published = 0;
+    let late = false;
+    task.saved = (...values) => {
+      late = guest.lease.signal.aborted;
+      published += 1;
+      return saved(...values);
+    };
+    const revoke = async () => {
+      // eslint-disable-next-line no-await-in-loop
+      for (let step = 0; step < delay; step += 1) await undefined;
+      guest.lease.abort();
+    };
+    const result = await save({
+      stop: () => {
+        revoke();
+        return Promise.resolve();
+      },
+    }).then(
+      () => 1,
+      (error) => {
+        assert.equal(error.message, unsaved.message);
+        return 0;
+      },
+    );
+    assert.equal(late, false);
+    assert.equal(published, result);
+  });
+}
 
 test("a storage failure still stops the guest", async (t) => {
   const { task, next, save, steps } = await idleTask(t);
