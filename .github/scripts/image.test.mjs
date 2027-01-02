@@ -74,7 +74,7 @@ test("the checks leave out the image only if nothing of its test has changed", (
   for (const unknown of ["", "0".repeat(40), "main^{broken"]) assert.equal(required(unknown), true);
   const used = [
     "guest/installed.py",
-    "managed/fetch.mjs",
+    "managed/fetch.ts",
     "runtime/worker.mjs",
     "mcp/page/app.tsx",
     "package.json",

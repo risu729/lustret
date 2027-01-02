@@ -1,0 +1,13 @@
+{
+  // Node runs these files as they are and removes the types itself.
+  "extends": "@risu729/tsconfigs/bundler",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "outDir": "../.build/types/managed",
+    "rootDir": "..",
+    "types": ["node"]
+  },
+  "include": ["**/*.ts"]
+}

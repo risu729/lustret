@@ -24,7 +24,7 @@ timeout -k 5s 120s bwrap \
 	--ro-bind "${node}" /node --ro-bind "${modules}" /node_modules \
 	--ro-bind "${root}/runtime/managed-package.mjs" /runtime/managed-package.mjs \
 	--ro-bind "${root}/runtime/guest.mjs" /runtime/guest.mjs \
-	--ro-bind "${root}/managed/receipt.mjs" /managed/receipt.mjs \
+	--ro-bind "${root}/managed/receipt.ts" /managed/receipt.ts \
 	--ro-bind "${fixture}/probe.mjs" /probe.mjs --ro-bind "${fixture}/worker.mjs" /worker.mjs \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --perms 0700 --tmpfs /work \
 	--chdir /work --setenv HOME /work --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 \

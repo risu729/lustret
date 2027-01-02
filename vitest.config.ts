@@ -16,7 +16,7 @@ export default defineConfig({
         test: {
           ...tests,
           name: "unit",
-          include: ["{mcp,runtime,managed,guest,.github/scripts}/*.test.mjs"],
+          include: ["{mcp,runtime,managed,guest,.github/scripts}/*.test.{mjs,ts}"],
         },
       },
       // Needs the built Worker and its image, so only `mise run check:runtime` runs it.

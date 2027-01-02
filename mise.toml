@@ -59,7 +59,7 @@ run = "vitest run --project unit"
 description = "Build the Worker for a release, and the browser image unless BROWSER_IMAGE names one."
 run = """
 rm -rf release
-node managed/fetch.mjs release
+node managed/fetch.ts release
 unset GITHUB_TOKEN
 node mcp/desk-files.mjs release
 vite build --mode production
@@ -74,6 +74,7 @@ description = "Build the Worker without the browser image and validate its uploa
 # Only keeps the build from making an image.
 env = { BROWSER_IMAGE = "registry.cloudflare.com/none/none@sha256:0000000000000000000000000000000000000000000000000000000000000000" }
 run = """
+tsc -b
 tsc -p mcp/page
 mise run build
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run

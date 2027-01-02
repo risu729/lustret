@@ -1,5 +1,5 @@
 import { openInstaller } from "./guest.mjs";
-import { packageReceipt } from "../managed/receipt.mjs";
+import { packageReceipt } from "../managed/receipt.ts";
 
 const path = "https://assets.invalid/pateat-managed.crx";
 

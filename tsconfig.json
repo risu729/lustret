@@ -1,0 +1,10 @@
+{
+  "extends": "@risu729/tsconfigs/bundler",
+  "compilerOptions": {
+    "tsBuildInfoFile": ".build/types/root.tsbuildinfo",
+    "types": ["node"]
+  },
+  // cloudflare.config.ts follows with the code of the Worker that it imports.
+  "include": ["vite.config.ts", "vitest.config.ts"],
+  "references": [{ "path": "managed" }]
+}

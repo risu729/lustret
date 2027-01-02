@@ -1,20 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { fetchManaged } from "./fetch.mjs";
-import { build, digest, id, pack, release as releaseOf, version } from "./release.fixture.mjs";
+import { fetchManaged, type Request } from "./fetch.ts";
+import { build, digest, id, pack, release as releaseOf, version } from "./release.fixture.ts";
 
 const crx = pack(build());
 const { pin, checksums, zip } = releaseOf(crx, build({ key: "ordinary" }));
-const files = {
+const files: Record<string, string | Buffer> = {
   SHA256SUMS: checksums,
   [`pateat-${version}-chrome.zip`]: zip,
   [`pateat-${version}-managed.crx`]: crx,
 };
 
 /** GitHub with one release. It records every request. */
-function github({ release = {}, replaced = {} } = {}) {
-  const requests = [];
-  const served = { ...files, ...replaced };
+interface Changes {
+  release?: object;
+  replaced?: Record<string, string | Buffer>;
+}
+
+function github({ release = {}, replaced = {} }: Changes = {}) {
+  const requests: [url: string, headers: Record<string, string>][] = [];
+  const served: typeof files = { ...files, ...replaced };
   const answer = {
     tag_name: `v${version}`,
     immutable: true,
@@ -23,7 +28,7 @@ function github({ release = {}, replaced = {} } = {}) {
     assets: Object.keys(served).map((name) => ({ name })),
     ...release,
   };
-  const request = async (url, { headers }) => {
+  const request: Request = async (url, { headers }) => {
     requests.push([url, headers]);
     if (url === `https://api.github.com/repos/risu729/pateat/releases/tags/v${version}`)
       return Response.json(answer);
@@ -40,7 +45,7 @@ test("the pinned release is fetched and verified", async () => {
   assert.deepEqual(fetched.receipt, { version, id, sha256: digest(crx), size: crx.length });
   assert.deepEqual(fetched.crx, crx);
   // Only the API gets the token.
-  const authorized = requests.filter(([, headers]) => headers.Authorization);
+  const authorized = requests.filter(([, headers]) => headers["Authorization"]);
   assert.deepEqual(
     authorized.map(([url]) => new URL(url).host),
     ["api.github.com"],
@@ -49,7 +54,7 @@ test("the pinned release is fetched and verified", async () => {
 });
 
 test("a release that can still change or has other files is refused", async () => {
-  const cases = {
+  const cases: Record<string, Changes> = {
     "not immutable": { release: { immutable: false } },
     "without that property": { release: { immutable: undefined } },
     draft: { release: { draft: true } },
@@ -85,7 +90,7 @@ test("a file that is larger than its kind can be is not read to its end", async 
 });
 
 const missing = async () => new Response(null, { status: 404 });
-const unused = () => assert.fail("requested");
+const unused = (): never => assert.fail("requested");
 test("a failed answer and a malformed pin are refused", async () => {
   await assert.rejects(fetchManaged({ pin, request: missing }), /GitHub answered 404/u);
   const malformed = ["", pin.trimEnd(), pin + pin, pin.replace("pateat ", "other ")];
