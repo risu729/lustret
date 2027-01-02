@@ -135,7 +135,10 @@ mod tests {
             let method = command["method"].as_str().unwrap();
             methods.lock().unwrap().push(method.to_owned());
             let mut frames = Vec::new();
-            let mut event = |name| frames.push(json!({ "method": name, "params": {} }).to_string());
+            let mut event = |event: Value| frames.push(event.to_string());
+            let detached =
+                json!({ "method": "Target.detachedFromTarget", "params": { "sessionId": "X" } });
+            let gone = matches!(mode, "closed" | "closed before");
             let mut result = json!({ "result": {} });
             match method {
                 "Target.getTargets" => {
@@ -148,21 +151,22 @@ mod tests {
                     result = json!({ "result": { "targetInfos": list } });
                 }
                 "Target.closeTarget" if command["params"]["targetId"] == "P" => {
-                    if mode == "closed" {
+                    if gone {
                         result = json!({ "error": { "code": -32602 } });
                     }
                 }
                 "Target.closeTarget" => open = mode == "stays",
                 "Target.createTarget" => result = json!({ "result": { "targetId": "P" } }),
                 "Target.attachToTarget" => {
-                    event("Target.attachedToTarget");
+                    event(json!({ "method": "Target.attachedToTarget", "params": {} }));
                     result = json!({ "result": { "sessionId": "X" } });
                 }
-                "Target.detachFromTarget" if mode == "closed" => {
+                "Target.detachFromTarget" if gone => {
                     result = json!({ "error": { "code": -32602 } });
                 }
-                "Target.detachFromTarget" => event("Target.detachedFromTarget"),
+                "Target.detachFromTarget" => event(detached),
                 "Runtime.evaluate" => {
+                    let mut refused = false;
                     let expression = command["params"]["expression"].as_str().unwrap();
                     let value = if expression.starts_with("location.href") {
                         waits += 1;
@@ -171,20 +175,39 @@ mod tests {
                         assert!(expression.ends_with("clearSite(\"example.test\")"));
                         match mode {
                             "remains" => json!({ "value": false }),
-                            "throws" | "closed" => json!({ "type": "object" }),
+                            "throws" => json!({ "type": "object" }),
                             "event" => {
-                                event("Synthetic.event");
+                                let other = json!({ "sessionId": "Y" });
+                                event(
+                                    json!({ "method": "Target.detachedFromTarget", "params": other }),
+                                );
+                                event(
+                                    json!({ "method": "Inspector.targetCrashed", "sessionId": "Y" }),
+                                );
                                 json!({ "value": true })
+                            }
+                            // Chrome does not answer what waits in such a page.
+                            "closed" => {
+                                event(detached);
+                                return frames;
+                            }
+                            "crashed" => {
+                                event(
+                                    json!({ "method": "Inspector.targetCrashed", "sessionId": "X" }),
+                                );
+                                return frames;
+                            }
+                            // It refuses what comes later.
+                            "closed before" => {
+                                event(detached);
+                                refused = true;
+                                Value::Null
                             }
                             _ => json!({ "value": true }),
                         }
                     };
                     result = json!({ "result": { "result": value } });
-                    let closed = mode == "closed" && !expression.starts_with("location.href");
-                    if closed {
-                        event("Target.detachedFromTarget");
-                    }
-                    if waits == 1 || closed {
+                    if waits == 1 || refused {
                         result = json!({ "error": { "code": -32000 } });
                     }
                 }
@@ -219,6 +242,8 @@ mod tests {
             ("event", Ok(true)),
             // The owner closes Chrome's settings page meanwhile.
             ("closed", Ok(false)),
+            ("closed before", Ok(false)),
+            ("crashed", Ok(false)),
         ] {
             let (mut browser, seen) = chrome(mode);
             let cleared = clear(&mut browser, "example.test").await;

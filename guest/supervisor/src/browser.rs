@@ -23,7 +23,15 @@ pub struct Browser {
     frames: BufReader<pipe::Receiver>,
     last: u64,
     /// The page that commands go to.
-    session: Option<String>,
+    session: Option<Session>,
+    /// The command that its page took along. Chrome may still refuse it.
+    dropped: Option<u64>,
+}
+
+struct Session {
+    id: String,
+    /// Its page was closed or crashed.
+    gone: bool,
 }
 
 /// The ends for Chrome, which reads commands and writes frames.
@@ -47,6 +55,10 @@ struct Frame {
     #[serde(default)]
     id: u64,
     method: Option<String>,
+    #[serde(rename = "sessionId")]
+    session: Option<String>,
+    #[serde(default)]
+    params: Value,
     error: Option<Value>,
     result: Option<Value>,
 }
@@ -54,6 +66,16 @@ struct Frame {
 impl Frame {
     fn is_event(&self) -> bool {
         self.id == 0 && self.method.is_some()
+    }
+
+    /// Whether the page of a session was closed or crashed. Chrome then never
+    /// answers a command that waits there.
+    fn ends(&self, session: &str) -> bool {
+        match self.method.as_deref() {
+            Some("Target.detachedFromTarget") => self.params["sessionId"] == session,
+            Some("Inspector.targetCrashed") => self.session.as_deref() == Some(session),
+            _ => false,
+        }
     }
 }
 
@@ -81,6 +103,7 @@ impl Browser {
             frames: BufReader::with_capacity(64 << 10, frames),
             last: 0,
             session: None,
+            dropped: None,
         };
         let ends = Ends {
             commands: input.into_blocking_fd()?,
@@ -104,8 +127,11 @@ impl Browser {
     }
 
     async fn ask(&mut self, method: &str, params: Option<Value>) -> Result<Option<Value>, Lost> {
+        if self.session.as_ref().is_some_and(|session| session.gone) {
+            return Ok(None);
+        }
         self.last += 1;
-        let session = self.session.as_deref();
+        let session = self.session.as_ref().map(|session| session.id.as_str());
         let request = Request {
             id: self.last,
             method,
@@ -115,10 +141,19 @@ impl Browser {
         let mut command = serde_json::to_vec(&request).map_err(|_| Lost)?;
         command.push(0);
         self.commands.write_all(&command).await.map_err(|_| Lost)?;
-        let mut frame = self.receive().await?;
-        while frame.is_event() {
-            frame = self.receive().await?;
-        }
+        let frame = loop {
+            let frame = self.receive().await?;
+            if let Some(session) = &mut self.session
+                && frame.ends(&session.id)
+            {
+                session.gone = true;
+                self.dropped = Some(self.last);
+                return Ok(None);
+            }
+            if !self.skips(&frame) {
+                break frame;
+            }
+        };
         if frame.id == self.last && frame.error.is_some() != frame.result.is_some() {
             Ok(frame.result)
         } else {
@@ -126,10 +161,14 @@ impl Browser {
         }
     }
 
+    fn skips(&self, frame: &Frame) -> bool {
+        frame.is_event() || self.dropped == Some(frame.id)
+    }
+
     /// Expects exactly one reply to each fixed command. An end or another reply
-    /// fails the run. Events are no answers: the owner can close a page that
-    /// commands go to, and Chrome tells so at any moment. There is no result if
-    /// Chrome refused the command.
+    /// fails the run. Events are no answers. There is no result if Chrome refused
+    /// the command, or if the page that it went to is gone: the owner can close
+    /// it at any moment.
     pub async fn exchange(
         &mut self,
         method: &str,
@@ -163,7 +202,8 @@ impl Browser {
     pub async fn ended(&mut self, end: Instant) -> bool {
         let rest = async {
             while !matches!(self.frames.fill_buf().await, Ok([])) {
-                if !self.receive().await?.is_event() {
+                let frame = self.receive().await?;
+                if !self.skips(&frame) {
                     return Err(Lost);
                 }
             }
@@ -266,7 +306,10 @@ impl Browser {
         let attached: Attached = self
             .call("Target.attachToTarget", Some(params), end)
             .await?;
-        self.session = Some(attached.session_id.clone());
+        self.session = Some(Session {
+            id: attached.session_id.clone(),
+            gone: false,
+        });
         Ok(attached.session_id)
     }
 
