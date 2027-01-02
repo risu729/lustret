@@ -1,6 +1,6 @@
 # Idle recovery with a real Chrome process
 
-Run the [temporary task coordinator](../../../../runtime/temporary-task.mjs) and
+Run the [temporary task coordinator](../../../../runtime/temporary-task.ts) and
 [guest supervisor](https://github.com/risu729/lustret/blob/9a8f34503e1d347b23789d6e34069ec6aae904f0/guest/supervisor/main.go)
 with a disposable SQLite database and a new isolated guest for each Chrome
 launch. The test simulates inactivity, time, authorization and the snapshot

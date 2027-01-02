@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker, ready};
 
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 /// Neither side sends more than this before the other has passed it on. Keep it
-/// equal to the window in runtime/network.mjs.
+/// equal to the window in runtime/network.ts.
 pub const WINDOW: usize = 256 << 10;
 pub const PIECE: usize = 32 << 10;
 
@@ -133,8 +133,7 @@ impl AsyncRead for Tunnel {
             && let Some(data) = self.received.front_mut()
         {
             let size = data.len().min(buffer.remaining());
-            buffer.put_slice(&data[..size]);
-            data.advance(size);
+            buffer.put_slice(&data.split_to(size));
             if data.is_empty() {
                 self.received.pop_front();
             }
@@ -181,7 +180,7 @@ impl AsyncWrite for Tunnel {
             return Poll::Pending;
         }
         let sent = ready!(self.socket.poll_ready_unpin(context)).and_then(|()| {
-            let message = Message::Binary(Bytes::copy_from_slice(&data[..size]));
+            let message = Message::Binary(Bytes::copy_from_slice(data.split_at(size).0));
             self.socket.start_send_unpin(message)
         });
         if sent.is_err() {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, stripTypeScriptTypes } from "node:module";
 import { Miniflare, Log, LogLevel } from "miniflare";
 
 const info = (row) => console.log(JSON.stringify(row));
@@ -21,10 +21,15 @@ assert.equal(readFileSync("/proc/net/route", "utf8").trim().split("\n").length, 
 const local = createRequire(import.meta.url);
 const deps = createRequire(local.resolve("miniflare"));
 const sha = (data) => createHash("sha256").update(data).digest("hex");
-const esm = (name) => ({ type: "esm", contents: readFileSync("/" + name, "utf8") });
+// workerd takes JavaScript only.
+const plain = (name, text) => (name.endsWith(".ts") ? stripTypeScriptTypes(text) : text);
+const esm = (name) => ({
+  type: "esm",
+  contents: plain(name, readFileSync("/" + name, "utf8")),
+});
 // The launcher mounts only this fixture and the three product modules read-only.
 const modules = Object.fromEntries(
-  ["worker.mjs", "runtime/managed-package.mjs", "runtime/guest.mjs", "managed/receipt.mjs"].map(
+  ["worker.mjs", "runtime/managed-package.ts", "runtime/guest.ts", "managed/receipt.ts"].map(
     (k) => [k, esm(k)],
   ),
 );
@@ -33,9 +38,9 @@ info({
   miniflare: local("miniflare/package.json").version,
   bundledWorkerd: deps("workerd/package.json").version,
   directWorkerd: local("workerd/package.json").version,
-  source: sha(modules["runtime/managed-package.mjs"].contents),
-  guest: sha(modules["runtime/guest.mjs"].contents),
-  receipt: sha(modules["managed/receipt.mjs"].contents),
+  source: sha(modules["runtime/managed-package.ts"].contents),
+  guest: sha(modules["runtime/guest.ts"].contents),
+  receipt: sha(modules["managed/receipt.ts"].contents),
 });
 function asset(dir, size) {
   mkdirSync(dir);

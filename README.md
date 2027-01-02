@@ -7,18 +7,18 @@ through [Pateat](https://github.com/risu729/pateat).
 The [Linux browser image](guest/) packages Chrome Stable and the matching
 browse extension and relay. Tests run against isolated synthetic profiles.
 An [offline verifier](managed/) checks a proposed managed Pateat release.
-Before Chrome starts, the [launch helper](runtime/managed-package.mjs)
+Before Chrome starts, the [launch helper](runtime/managed-package.ts)
 checks the local copy and streams a missing or changed package to the
 [guest installer](guest/README.md#installing-managed-pateat).
-The [task coordinator](runtime/temporary-task.mjs)
+The [task coordinator](runtime/temporary-task.ts)
 binds each browser operation to one temporary profile. It permits the
 same task to resume after an idle stop for 24 hours from the last use.
-The [browser controller](runtime/browser-run.mjs) holds the private
+The [browser controller](runtime/browser-run.ts) holds the private
 connection to Chrome and saves only after it confirms a clean exit.
-One [list](runtime/browsers.mjs) limits the browsers that run at once and
+One [list](runtime/browsers.ts) limits the browsers that run at once and
 lends a named profile to one task from startup to confirmed shutdown. A later
 task can reuse its snapshot.
-One [Worker](runtime/worker.mjs) runs all of this. It checks the owner's Access
+One [Worker](runtime/worker.ts) runs all of this. It checks the owner's Access
 assertion and offers the [browser tools](mcp/) over MCP. Each task runs in a
 Durable Object of its own, and its Container reaches sites only through the
 Worker.

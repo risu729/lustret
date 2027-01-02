@@ -1,8 +1,8 @@
 # Offline verification of a managed Pateat release
 
-[verifyManaged](verify.mjs) checks local bytes against the
+[verifyManaged](verify.ts) checks local bytes against the
 [managed release design](../docs/research/lustret-pateat.md). Run
-`node --test managed/verify.test.mjs` with Node 26. The tests use synthetic
+`vitest run --project unit managed/` with Node 26. The tests use synthetic
 releases.
 
 Pass `verifyManaged({ pin, checksums, zip, crx })` two strings and two
@@ -19,7 +19,7 @@ Buffers. The proposed combined release contract requires the following.
   inspection. It must fit in 25 MiB and have the single RSA-2048 CRX3
   proof emitted by the local Chrome packer. Node verifies the signature
   over the signed header and archive and checks the ID against the key.
-- [archive.mjs](archive.mjs) reads the signed ZIP in memory without writing
+- [archive.ts](archive.ts) reads the signed ZIP in memory without writing
   files. It accepts only the plain form that Chrome's packer writes: no
   encryption, comment, extra data or gap, and the same values before a file
   and in the list at the end. It checks the real size and CRC of each file,
@@ -46,7 +46,7 @@ It does not fetch, publish, install or activate a release.
 
 [pateat.lock](pateat.lock) holds the pin. Each build of the Worker, also the one
 in `mise run check:worker` for the required CI check, runs
-[fetch.mjs](fetch.mjs). It reads the release from GitHub, requires it to be
+[fetch.ts](fetch.ts). It reads the release from GitHub, requires it to be
 published, immutable and without other files, and passes the bytes to
 `verifyManaged`. A token in `GITHUB_TOKEN` is optional and goes only to GitHub's
 API.
@@ -54,10 +54,10 @@ API.
 ## Before Chrome starts
 
 Keep this receipt and the verified CRX together in one trusted deployment.
-The [private launch helper](../runtime/managed-package.mjs) takes that
+The [private launch helper](../runtime/managed-package.ts) takes that
 receipt, an asset binding, the leased guest and a signal for lease loss
 or timeout. A receipt from a browser tool, profile or guest is never valid
-input. The [shared parser](receipt.mjs) checks only its shape and limits.
+input. The [shared parser](receipt.ts) checks only its shape and limits.
 
 1. Call the [guest installer](../guest/README.md#installing-managed-pateat)
    in `check` mode. An exact local match finishes without a fetch.

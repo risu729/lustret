@@ -66,10 +66,9 @@ fn verified(release: &Release, input: &mut dyn Read, output: &mut dyn Write) -> 
 }
 
 fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let digits = bytes.iter().flat_map(|byte| [byte >> 4, byte & 15]);
     digits
-        .map(|digit| char::from(DIGITS[usize::from(digit)]))
+        .filter_map(|digit| char::from_digit(digit.into(), 16))
         .collect()
 }
 

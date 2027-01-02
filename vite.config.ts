@@ -5,8 +5,8 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [cloudflare(), tailwindcss()],
   oxc: { jsx: { runtime: "automatic" } },
-  // The verified release of managed Pateat (managed/fetch.mjs) and the files of
-  // Selkies' page (mcp/desk-files.mjs).
+  // The verified release of managed Pateat (managed/fetch.ts) and the files of
+  // Selkies' page (mcp/desk-files.ts).
   publicDir: "release/assets",
   environments: {
     // The owner's pages become static assets, with the licenses of what they contain.

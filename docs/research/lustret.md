@@ -185,25 +185,25 @@ to change:
 
 On the private side a Durable Object must own an admitted operation
 independently of the call, because Cloudflare can stop the work of a call whose
-client has left. The [ledger](../../runtime/operations.mjs)
+client has left. The [ledger](../../runtime/operations.ts)
 stores whether a completed operation ended with an error or needs a person, so
 that `status` can tell after a lost reply. It names the reason of every refusal.
 
 ### One Durable Object per task
 
-The [session](../../runtime/session.mjs) is the object of one task. It
+The [session](../../runtime/session.ts) is the object of one task. It
 implements every tool except `list_profiles` against an interface for the guest.
 The
 [session trial](runtime.md#running-a-whole-task) ran it with real Chrome and
 browse. The
-[container adapter](../../runtime/container.mjs) starts, saves and stops the
+[container adapter](../../runtime/container.ts) starts, saves and stops the
 object's Container through
 [Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
 Only synthetic Containers have run it.
 
-The [Worker](../../runtime/worker.mjs) joins these parts. It creates a random
+The [Worker](../../runtime/worker.ts) joins these parts. It creates a random
 task ID and passes each call to the object of that task. A second class holds
-the owner's browsers and profiles. The [test](../../runtime/worker.test.mjs) ran
+the owner's browsers and profiles. The [test](../../runtime/worker.test.ts) ran
 it in the local Workers runtime with a synthetic guest. The records are deleted
 together with the [files of the task](lustret-files.md#the-files-in-the-guest).
 Asking for an unknown task creates an empty database. The records contain the
@@ -217,7 +217,7 @@ has stopped, until the agent acts again.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
-- The first script takes one of [five browsers](../../runtime/browsers.mjs) and
+- The first script takes one of [five browsers](../../runtime/browsers.ts) and
   its named profile before the operation is admitted. A refusal leaves the
   operation ID and a saved profile unused. Both return only after a confirmed
   shutdown.
@@ -261,7 +261,7 @@ has stopped, until the agent acts again.
   save five. A script is then stopped as with `cancel`. The other two end the
   task. A site reset cannot stop and may go on for 90 seconds after a `cancel`.
   All limits here are proposals to bound the cost.
-- One [browse client](../../runtime/script.mjs) runs per script. A script
+- One [browse client](../../runtime/script.ts) runs per script. A script
   without a tab goes on in the one of the last script, where the refs of its
   snapshot still count. After a handoff that is the tab that asked for the
   person, or the page that the owner opened again. It gets a new tab if that one
@@ -301,7 +301,7 @@ action. Neither script inspection nor a successful login establishes
 authorization to submit, delete, spend or publish. Recheck the target and the
 owner's scope before consequential actions.
 
-The [private SQLite prototype](../../runtime/operations.mjs) serializes one
+The [private SQLite prototype](../../runtime/operations.ts) serializes one
 operation per task. Status reports the oldest unresolved operation even after
 newer actions. Recovery cancels accepted work and marks dispatched work unknown.
 Identical input with a new ID stays blocked until the coordinator verifies the
@@ -334,7 +334,7 @@ object chooses the image and size of its Container at each start, and
 Cloudflare's SSH access to the Containers is off. `mise run check:worker` and
 `mise run check:runtime` build the Worker and validate the upload without
 credentials. The second one also builds the browser image and
-[runs everything together](../../runtime/built.mjs): an MCP client, the Worker
+[runs everything together](../../runtime/built.ts): an MCP client, the Worker
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
 starts from that copy. Another task keeps a download in its
@@ -347,7 +347,7 @@ settings.
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
-[turns it off](../../runtime/engine.mjs). The Containers reach no real site. The
+[turns it off](../../runtime/engine.ts). The Containers reach no real site. The
 check does not compare the contents of the saved profile, and it does not prove
 that the image runs in a Cloudflare Container. A
 [test on Cloudflare](lustret-files.md#the-earlier-check-in-the-worker) covered
@@ -437,7 +437,7 @@ The remaining choices are proposals. They are implemented and open to change.
 
 - `clear_site_data` runs as an operation of the task. It starts the browser if
   necessary and restores the profile first.
-- The [runtime](../../runtime/site.mjs) shows the registrable domain in ASCII
+- The [runtime](../../runtime/site.ts) shows the registrable domain in ASCII
   and Unicode before the deletion. A private suffix such as `github.io` counts
   as a public suffix. It refuses a public suffix, an IP address and a host
   without a dot.
@@ -476,7 +476,7 @@ network. Keep tabs, files and operation receipts task-local.
 Only one task at a time can use it. See the
 [evaluation of concurrent use](concurrent-tasks.md).
 
-One private [Durable Object per owner](../../runtime/browsers.mjs) counts the
+One private [Durable Object per owner](../../runtime/browsers.ts) counts the
 running browsers and holds the saved copy of every named profile. The first
 script of a task borrows the profile under a new random ID. The profile returns
 only after the guest is confirmed stopped. If a script or the owner has used the
@@ -538,7 +538,7 @@ handle. Neither the tab nor the conversation title grants access. Never let a
 tool choose these internal identities, a snapshot ID, a clock or an idle event.
 Keep the authority to restore outside the snapshot.
 
-The [SQLite transitions](../../runtime/unnamed.mjs) record an admitted
+The [SQLite transitions](../../runtime/unnamed.ts) record an admitted
 browser operation as use. Polls, shutdown, saving and restore completion
 cannot extend the deadline. During a clean idle stop the coordinator
 records the pending save, then commits the verified snapshot handle after
@@ -556,7 +556,7 @@ reference on the next check. Leave the stored bytes to
 
 The [Chrome restart trial](persistence.md#temporary-profile-resumption)
 combines isolated browser launches with the coordinator and a simulated
-clock. The [local tests](../../runtime/unnamed.test.mjs) exercise SQLite across
+clock. The [local tests](../../runtime/unnamed.test.ts) exercise SQLite across
 restarts with synthetic handles. A separate local trial on December 22 JST
 used Node 26.15.1, Miniflare 5.20261216.0 and workerd 1.20261216.1 with
 a SQLite Durable Object. Eight concurrent resumes yielded one success.
@@ -566,7 +566,7 @@ operation also survived a runtime restart. The trial did not test the
 task authority, an abrupt host failure, Container shutdown or actual
 snapshot retention.
 
-The [private task coordinator](../../runtime/temporary-task.mjs) commits
+The [private task coordinator](../../runtime/temporary-task.ts) commits
 operation admission and profile changes in the same SQLite transaction.
 Opening a task does not create a profile. A replay cannot extend its
 lifetime or receive a restore pointer. A stop waits for all outstanding
@@ -577,10 +577,10 @@ runtime can report an interruption only after it has disabled the old
 controller and confirmed that the same guest can be used safely. Otherwise
 end the task. A new controller closes a task that was restoring. Expiry
 and explicit closure retire the next operation ID and clear the pointer
-together. The [tests](../../runtime/temporary-task.test.mjs) simulate
+together. The [tests](../../runtime/temporary-task.test.ts) simulate
 storage failures during both admission and dispatch.
 
-The [browser controller](../../runtime/browser-run.mjs) owns the pipes of
+The [browser controller](../../runtime/browser-run.ts) owns the pipes of
 one Chrome run. Each close request carries a new random ID. Saving needs
 that ID in the reply, the end of the output and exit code zero. Output
 that arrives before the request, or names another ID, fails the run. It
