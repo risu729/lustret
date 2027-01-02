@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { logger } from "../mcp/log.mjs";
-import { serve } from "../mcp/server.mjs";
+import { createApp } from "../mcp/server.mjs";
 import { ownerBrowsers } from "./browsers.mjs";
 import {
   ask,
@@ -506,18 +506,13 @@ const runtimeOf = (env, { exports }) => {
         throw error;
       }
     },
-    // A link to a file, the list of tasks or the page of one.
-    async fetch(request) {
-      const { Browsers: shared, Task: tasks, Transfers: links } = exports;
-      const { pathname } = new URL(request.url);
-      if (pathname === listPath) return pass(env, sharedOf(shared), request);
-      const [, task] = takeoverPath.exec(pathname) ?? [];
-      if (task) return pass(env, tasks.getByName(task), request);
-      return transfer(request, {
+    file: (request) =>
+      transfer(request, {
         bucket: env.FILES,
-        find: (link) => ask(env, sharedOf(links), "find", link),
-      });
-    },
+        find: (link) => ask(env, sharedOf(exports.Transfers), "find", link),
+      }),
+    tasks: (request) => pass(env, sharedOf(exports.Browsers), request),
+    task: (task, request) => pass(env, exports.Task.getByName(task), request),
   };
 };
 
@@ -538,8 +533,12 @@ export class Runtime extends WorkerEntrypoint {
   }
   async fetch(request) {
     await this.#check(request.headers.get(header));
-    return await runtimeOf(this.env, this.ctx).fetch(request);
+    const runtime = runtimeOf(this.env, this.ctx);
+    const { pathname } = new URL(request.url);
+    if (pathname === listPath) return await runtime.tasks(request);
+    const [, task] = takeoverPath.exec(pathname) ?? [];
+    return await (task ? runtime.task(task, request) : runtime.file(request));
   }
 }
 
-export default { fetch: (request, env, ctx) => serve(request, env, runtimeOf(env, ctx)) };
+export default createApp(({ env, executionCtx }) => runtimeOf(env, executionCtx));
