@@ -260,7 +260,7 @@ impl Network {
             .http1_allow_spaces_after_header_name_in_responses(true);
         let sites = client.build(Sites(runtime));
         // The runtime may close an idle connection just before the next request.
-        // Those of Pateat change something, so none can be sent twice. A new
+        // Those of Pateat are all posts, so none can be sent twice. A new
         // connection does not leave the machine and costs little.
         client.pool_max_idle_per_host(0);
         let vault = client.build(Vault(runtime));

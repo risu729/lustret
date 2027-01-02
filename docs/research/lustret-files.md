@@ -280,10 +280,10 @@ proxy adds no header.
 - The end of Chrome's side ends the whole connection, also if the site is still
   sending. Chrome never closes only one direction. A program that does so would
   lose the rest of the answer.
-- The proxy gives up after 20 seconds if the Worker does not answer at all. Each
+- The proxy waits up to 20 seconds to reach the Worker, and then as long for its
+  answer about a site. It sets no limit on the answers to managed Pateat. Each
   request of managed Pateat has a connection of its own. An idle one can close
-  just as the next request arrives, and a request that changes something cannot
-  be sent twice.
+  just as the next request arrives, and a post cannot be sent twice.
 - Chrome's own loopback exception stays, because the browse extension talks to
   its relay there.
 - Direct Internet access stays off for now, so QUIC and WebRTC do not work. The
