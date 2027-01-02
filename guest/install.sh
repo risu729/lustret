@@ -88,6 +88,13 @@ address="$(first_line /usr/bin/dbus-daemon --config-file=/opt/lustret/bus.conf \
 	--print-address=1 --nofork --nopidfile)"
 test "${address%,guid=*}" = unix:path=/tmp/lustret-bus/socket
 
+# The memory has a watcher of its own user, which ends with its input.
+memory="$("${drop[@]}" --reuid 10004 --regid 10004 -- /opt/lustret/role memory </dev/null)"
+[[ ${memory} =~ ^[0-9]+\ [0-9]+\ [0-9]+\ -?[0-9]+$ ]]
+result=0
+"${as_guest[@]}" /opt/lustret/role memory </dev/null || result=$?
+test "${result}" = 2
+
 # The role gate returns 2. The real supervisor returns 1 for a blocked
 # profile. Make sure a guest reaches that refusal through the fixed path.
 install -d -o guest -g guest -m 0700 /home/guest/profile
