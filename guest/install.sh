@@ -15,8 +15,9 @@ install -m 0555 /supervisor /pateat /role /opt/lustret/
 install -m 0555 /report /opt/lustret/files
 install -m 0555 /selkies/selkies /opt/lustret/selkies
 install -D -m 0444 /selkies/LICENSE /usr/share/doc/selkies/LICENSE
-# The runtime mounts the files of the task on the last two.
-install -d -m 0755 /files /files/in /files/out
+# The files of the task, and what their program keeps beside them.
+install -d -m 0755 /files /var/lib/lustret
+install -d -o guest -g guest -m 0700 /files/in /files/out /var/lib/lustret/files
 install -D -m 0444 /checked/LICENSE /usr/share/doc/browse/LICENSE
 install -D -m 0444 /licenses /usr/share/doc/lustret/licenses
 install -D -m 0555 /scripts/browse.sh /usr/local/bin/browse
@@ -31,7 +32,7 @@ install -D -m 0444 /scripts/policies.json /etc/opt/chrome/policies/managed/lustr
 # separate system directory, writable only to the package installer.
 descriptors=/usr/share/google-chrome/extensions
 packages=/var/lib/lustret/pateat
-install -d -m 0755 /usr/share/google-chrome /var/lib/lustret
+install -d -m 0755 /usr/share/google-chrome
 install -d -o installer -g installer -m 0755 "${descriptors}" "${packages}"
 as_installer=("${drop[@]}" --reuid installer --regid installer --)
 for directory in "${descriptors}" "${packages}"; do
@@ -93,10 +94,11 @@ rmdir /home/guest/profile
 result=0
 "${as_installer[@]}" /opt/lustret/role supervisor || result=$?
 test "${result}" = 2
-# Without the mount there are no files to report.
-result=0
-"${as_guest[@]}" /opt/lustret/role files || result=$?
-test "${result}" = 1
+# The guest can use the folders for the files of a task, and its program empties them.
+"${as_guest[@]}" touch /files/in/a /files/out/b
+echo '{"clear":{}}' | "${as_guest[@]}" /opt/lustret/role files >/dev/null
+left="$(find /files/in /files/out /var/lib/lustret/files -mindepth 1)"
+test -z "${left}"
 # Without a running supervisor there is no relay to talk to.
 result=0
 "${as_guest[@]}" /opt/lustret/role browse </dev/null || result=$?
@@ -118,10 +120,3 @@ test "${version}" = "${expected}"
 read -r _ deb </scripts/chrome.lock
 chrome="$("${as_guest[@]}" /opt/google/chrome/chrome --version)"
 test "${chrome% }" = "Google Chrome ${deb%-*}"
-
-# Only the static executable and notices enter the browser image.
-install -D -m 0555 /filesystem/tigrisfs /usr/local/bin/tigrisfs
-cp -R /filesystem/licenses /usr/share/doc/tigrisfs
-filesystem="$("${as_guest[@]}" /usr/local/bin/tigrisfs --version 2>&1)"
-expected="$(cat /filesystem/version)"
-test "${filesystem}" = "${expected}"

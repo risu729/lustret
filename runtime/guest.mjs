@@ -67,89 +67,17 @@ export function openScreen(container, { act, look }, signal) {
   });
 }
 
-// The mount needs root until it has opened /dev/fuse. It then changes to a user
-// of its own, so that nothing beside Chrome can stop or read it. It holds no
-// real storage key: the runtime answers on this name, for this task only.
-// Only a client adds files to in/, and they must show up soon. Only this mount
-// writes below out/, so what it knows stays true. browse looks for a new file
-// about ten times around every write, and each time costs two calls otherwise.
-export const directories = { in: "1s", out: "24h" };
-const mount = (name) => [
-  "/usr/bin/setpriv",
-  "--clear-groups",
-  "--",
-  "/usr/bin/env",
-  "-i",
-  "HOME=/nonexistent",
-  "AWS_ACCESS_KEY_ID=none",
-  "AWS_SECRET_ACCESS_KEY=none",
-  "AWS_EC2_METADATA_DISABLED=true",
-  "/usr/local/bin/tigrisfs",
-  "-f",
-  "--endpoint=http://files.lustret.internal",
-  "--region=auto",
-  "--no-detect",
-  "--no-expire-multipart",
-  "--list-type=2",
-  "--no-checksum",
-  "--no-100-continue",
-  "--no-specials",
-  "--disable-xattr",
-  // Stream a download while Chrome writes it. A rename copies up to 5 GB at
-  // once.
-  "--part-sizes=8:10000",
-  "--multipart-copy-threshold=5000",
-  "--memory-limit=256",
-  `--stat-cache-ttl=${directories[name]}`,
-  "--file-mode=0600",
-  "--dir-mode=0700",
-  "--uid=10001",
-  "--gid=10001",
-  "--setuid=10003",
-  "--setgid=10003",
-  "-o",
-  "allow_other,default_permissions,nosuid,nodev,noexec",
-  `files:${name}`,
-  `/files/${name}`,
-];
-
-const quiet = { user: "0:0", cwd: "/", stdout: "ignore", stderr: "ignore" };
-
-export function openMount(container, name, signal) {
+// Carries the files of the task. It takes one order and ends with its input.
+export function openFiles(container, signal) {
   signal.throwIfAborted();
-  return container.exec(mount(name), { ...quiet, signal });
-}
-
-// The mount then writes what is left and exits.
-export function openUnmount(container, name, signal, options) {
-  signal.throwIfAborted();
-  return container.exec(["/usr/bin/umount", ...options, `/files/${name}`], { ...quiet, signal });
-}
-
-// Ends every mount. Every call that waits for one then fails at once. The end of an exec's
-// signal did not stop the mount in a local trial.
-export function openMountKill(container, signal) {
-  signal.throwIfAborted();
-  return container.exec(["/usr/bin/pkill", "-KILL", "-x", "tigrisfs"], { ...quiet, signal });
-}
-
-// Ends with 1 if the directory has no mount. The mount itself is not asked.
-export function openFind(container, name, signal) {
-  signal.throwIfAborted();
-  const argv = ["/usr/bin/grep", "-qF", ` /files/${name} `, "/proc/self/mounts"];
-  return container.exec(argv, { ...quiet, signal });
-}
-
-// Look for a name that no mount has. It ends as soon as the mount answers.
-export function openLook(container, name, signal) {
-  signal.throwIfAborted();
-  const path = `/files/${name}/.${crypto.randomUUID()}`;
-  return container.exec(["/usr/bin/stat", path], { ...quiet, signal });
-}
-
-export function openReport(container, signal) {
-  signal.throwIfAborted();
-  return container.exec([...guest, "files"], { ...quiet, stdout: "pipe", signal });
+  return container.exec([...guest, "files"], {
+    user: "0:0",
+    cwd: "/",
+    signal,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  });
 }
 
 // Chrome's profile, on its way from one image to another. The older image may
