@@ -60,7 +60,7 @@ jobs:
       security-events: write  # Publish CodeQL results.
     uses: $/.github/workflows/codeql.yml
   deploy:
-    name: Deploy Workers
+    name: Deploy Worker
     needs:
       - checks
       - security
@@ -102,7 +102,7 @@ jobs:
           for part in ${NETWORKS//=/ }; do
             echo "::add-mask::${part}"
           done
-      - name: Build the production Workers to compare them
+      - name: Build the production Worker to compare it
         id: build
         env:
           NETWORKS: ${{ secrets.NETWORKS }}
@@ -144,7 +144,7 @@ jobs:
         run: |-
           kept="$(bash .github/scripts/kept-image.sh)"
           echo "kept=${kept}" >> "${GITHUB_OUTPUT}"
-      - name: Build the production Workers and a new image if needed
+      - name: Build the production Worker and a new image if needed
         if: ${{ steps.change.outputs.required != 'false' }}
         env:
           BROWSER_IMAGE: ${{ steps.image.outputs.kept }}
@@ -152,17 +152,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: mise run build
-      # The public Worker calls the private one. Release the private one first.
-      - name: Deploy the private Worker and its image
-        if: ${{ steps.change.outputs.required != 'false' }}
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CONTENTS: ${{ steps.build.outputs.contents }}
-          FILES_HOST: ${{ secrets.FILES_HOST }}
-        shell: bash
-        run: mise exec -- node .github/scripts/deploy.mjs runtime
-      - name: Deploy the public Worker
+      - name: Deploy the Worker and its image
         if: ${{ steps.change.outputs.required != 'false' }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -174,4 +164,4 @@ jobs:
           ACCESS_AUDIENCE: ${{ secrets.ACCESS_AUDIENCE }}
           OWNER_SUBJECT: ${{ secrets.OWNER_SUBJECT }}
         shell: bash
-        run: mise exec -- node .github/scripts/deploy.mjs mcp
+        run: mise exec -- node .github/scripts/deploy.mjs

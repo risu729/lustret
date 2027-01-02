@@ -219,7 +219,7 @@ through public artifacts. No account or cloud credential is required.
 - [selkies.lock](selkies.lock) pins the
   [Selkies release](https://github.com/selkies-project/selkies/releases) and the
   SHA-256 of its Linux x64 wheel, from which [selkies.sh](selkies.sh) takes the
-  one program and its license (MPL-2.0). The build of the public Worker takes
+  one program and its license (MPL-2.0). The build of the Worker takes
   the files of Selkies' page [out of the same wheel](../mcp/desk-files.mjs), so
   both always have one version.
 - [Packing](pack.sh) uses Chrome as an unprivileged user in a stage with

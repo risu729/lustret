@@ -28,12 +28,11 @@ const env = {
   OBJECTS_KEY: "c".repeat(64),
 };
 
-function sent(worker, values = env) {
+test("the release sends each secret of the configuration", () => {
   let result;
   let path;
-  deploy(worker, values, (name, file, commit, digest) => {
+  deploy(env, (file, commit, digest) => {
     path = file;
-    assert.equal(name, worker);
     assert.equal(commit, env.GITHUB_SHA);
     assert.equal(digest, env.CONTENTS);
     const opened = openSync(file);
@@ -42,27 +41,17 @@ function sent(worker, values = env) {
     closeSync(opened);
   });
   assert.equal(existsSync(path), false);
-  return result;
-}
-
-for (const name of ["mcp", "runtime"]) {
-  test(`the release of ${name} sends each secret of its configuration`, () => {
-    const config = new URL(`../../${name}/cloudflare.config.ts`, import.meta.url);
-    const secrets = [...readFileSync(config, "utf8").matchAll(/(\w+): bindings\.secret\(\)/gu)];
-    assert.deepEqual(
-      sent(name),
-      Object.fromEntries(secrets.map(([, secret]) => [secret, env[secret]])),
-    );
-  });
-}
+  const config = new URL("../../cloudflare.config.ts", import.meta.url);
+  const secrets = [...readFileSync(config, "utf8").matchAll(/(\w+): bindings\.secret\(\)/gu)];
+  assert.deepEqual(result, Object.fromEntries(secrets.map(([, secret]) => [secret, env[secret]])));
+});
 
 test("a missing or padded setting stops the release before cf runs", () => {
   for (const value of [undefined, "", " files.example.test", "files.example.test\n"])
     assert.throws(
-      () => deploy("runtime", { ...env, FILES_HOST: value }, assert.fail),
+      () => deploy({ ...env, FILES_HOST: value }, assert.fail),
       /^Error: Missing or padded: FILES_HOST$/u,
     );
-  assert.throws(() => deploy("other", env, assert.fail), /Unknown Worker/u);
 });
 
 test("cf leaves the commit and the digest on the version", (t) => {
@@ -75,7 +64,7 @@ test("cf leaves the commit and the digest on the version", (t) => {
   const log = join(directory, "arguments");
   writeFileSync(join(directory, "cf"), `#!/bin/sh\necho "$@" >'${log}'\n`, { mode: 0o700 });
   process.env.PATH = `${directory}:${PATH}`;
-  deploy("mcp", env);
+  deploy(env);
   const sentArguments = readFileSync(log, "utf8");
   assert.ok(sentArguments.includes(` --message ${env.GITHUB_SHA} --tag ${env.CONTENTS} `));
 });
@@ -85,7 +74,7 @@ test("the settings are removed after a failed release", () => {
   const failure = new Error("failed");
   assert.throws(
     () =>
-      deploy("mcp", env, (_, file) => {
+      deploy(env, (file) => {
         path = file;
         throw failure;
       }),
@@ -95,59 +84,46 @@ test("the settings are removed after a failed release", () => {
 });
 
 const commit = env.GITHUB_SHA;
-const earlier = commit.replace("0", "f");
 const digest = env.CONTENTS;
 
-// Cloudflare with these messages and tags on the active versions, which run an
-// image.
-function cloudflare(messages, containers, tags = { runtime: digest, mcp: digest }) {
+// Cloudflare with this message and tag on the active version, which runs an image.
+// Without a message the Worker has no version.
+function cloudflare(message, containers, tag = digest) {
   return (url, { headers }) => {
     const { host, pathname } = new URL(url);
     assert.equal(host, "api.cloudflare.com");
     assert.equal(headers.Authorization, `Bearer ${env.CLOUDFLARE_API_TOKEN}`);
-    const [worker, kind, id] = pathname.split("/scripts/lustret-")[1].split("/");
-    if (!(worker in messages)) return new Response("synthetic-account", { status: 404 });
+    const [kind, id] = pathname.split("/scripts/lustret-runtime/")[1].split("/");
+    if (!message) return new Response("synthetic-account", { status: 404 });
     const newest = { versions: [{ version_id: "newest", percentage: 100 }] };
     const older = { versions: [{ version_id: "older", percentage: 100 }] };
     if (kind === "deployments") return Response.json({ result: { deployments: [newest, older] } });
     assert.equal(id, "newest");
-    const annotations = { "workers/message": messages[worker], "workers/tag": tags[worker] };
+    const annotations = { "workers/message": message, "workers/tag": tag };
     const resources = { script_runtime: { containers } };
     return Response.json({ result: { id, annotations, resources } });
   };
 }
 
-test("a complete release is the commit and the digest that both Workers name", async () => {
-  const both = { runtime: commit, mcp: commit };
-  assert.equal(await released(env, cloudflare(both)), `${commit} ${digest}`);
-  // Without a tag on both, or after only one Worker followed a new setting.
-  for (const tags of [
-    {},
-    { runtime: digest },
-    { runtime: "b".repeat(64), mcp: digest },
-    { runtime: "by hand", mcp: "by hand" },
+test("the last release is known by its commit and its digest", async () => {
+  assert.equal(await released(env, cloudflare(commit)), `${commit} ${digest}`);
+  for (const [message, tag] of [
+    [commit, null],
+    [commit, "by hand"],
+    ["by hand", digest],
+    [undefined, digest],
   ])
     // oxlint-disable-next-line no-await-in-loop -- One answer after another.
-    assert.equal(await released(env, cloudflare(both, undefined, tags)), null);
+    assert.equal(await released(env, cloudflare(message, undefined, tag)), null);
 });
-
-for (const [name, messages] of [
-  ["only the private Worker was released", { runtime: commit, mcp: earlier }],
-  ["the public Worker has no version", { runtime: commit }],
-  ["no Worker has a version", {}],
-  ["somebody released by hand", { runtime: "by hand", mcp: "by hand" }],
-])
-  test(`a release is not complete when ${name}`, async () => {
-    assert.equal(await released(env, cloudflare(messages)), null);
-  });
 
 const task = (browser) => [{ class_name: "Other" }, { class_name: "Task", images: { browser } }];
 
-test("the image to keep is the browser of the private Worker that runs", async () => {
+test("the image to keep is the browser of the version that runs", async () => {
   const image = `registry.cloudflare.com/${"d".repeat(32)}/lustret-guest-browser@sha256:${"e".repeat(64)}`;
-  const kept = (containers) => currentImage(env, cloudflare({ runtime: commit }, containers));
+  const kept = (containers) => currentImage(env, cloudflare(commit, containers));
   assert.equal(await kept(task(image)), `${commit} ${image}`);
-  assert.equal(await currentImage(env, cloudflare({ runtime: "by hand" }, task(image))), null);
+  assert.equal(await currentImage(env, cloudflare("by hand", task(image))), null);
   // Anything else has no fixed content, or is not from this registry.
   for (const containers of [
     undefined,
@@ -159,7 +135,7 @@ test("the image to keep is the browser of the private Worker that runs", async (
   ])
     // oxlint-disable-next-line no-await-in-loop -- One answer after another.
     assert.equal(await kept(containers), null);
-  assert.equal(await currentImage(env, cloudflare({})), null);
+  assert.equal(await currentImage(env, cloudflare()), null);
 });
 
 test("the release reads the IDs of both Workers", async () => {
