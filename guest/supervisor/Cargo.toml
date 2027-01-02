@@ -24,7 +24,7 @@ tokio-util = "=0.7.20"
 tower-service = "=0.3.3"
 
 [lints.clippy]
-# A panic would end the browser and lose its profile. clippy.toml excepts the
+# A panic can end the browser and lose its profile. clippy.toml excepts the
 # tests.
 expect_used = "warn"
 indexing_slicing = "warn"
