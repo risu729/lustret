@@ -170,7 +170,6 @@ test("The path for files needs no login and only passes on links", async () => {
   const counted = [];
   const env = {
     ...conf,
-    FILES_HOST: "files.example.test",
     FILES_LIMIT: {
       async limit({ key }) {
         counted.push(key);
@@ -276,15 +275,6 @@ test("The path for files needs no login and only passes on links", async () => {
   // Without the limit the path stays closed.
   assert.equal((await get(env.MCP_HOST, { FILES_LIMIT: undefined })).status, 500);
   assert.equal(seen.length, 5);
-  // The links of the version before this one.
-  counted.length = 0;
-  assert.equal((await get(env.FILES_HOST, { path: `/${secret}` })).status, 200);
-  assert.deepEqual(seen[5], ["GET", `/${secret}`]);
-  for (const path of ["/", "/mcp", `/${secret}b`, `/task/${task}`])
-    // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
-    assert.equal((await get(env.FILES_HOST, { path })).status, 404, path);
-  assert.equal((await get("undefined", { FILES_HOST: undefined })).status, 404);
-  assert.equal(seen.length, 6);
 });
 
 test("Only the owner's Access assertion reaches the transport", async () => {

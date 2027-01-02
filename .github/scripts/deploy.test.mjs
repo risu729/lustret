@@ -20,7 +20,6 @@ const env = {
   GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
   CONTENTS: "a".repeat(64),
   MCP_HOST: "mcp.example.test",
-  FILES_HOST: "files.example.test",
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
@@ -46,10 +45,10 @@ test("the release sends each secret of the configuration", () => {
 });
 
 test("a missing or padded setting stops the release before cf runs", () => {
-  for (const value of [undefined, "", " files.example.test", "files.example.test\n"])
+  for (const value of [undefined, "", " mcp.example.test", "mcp.example.test\n"])
     assert.throws(
-      () => deploy({ ...env, FILES_HOST: value }, assert.fail),
-      /^Error: Missing or padded: FILES_HOST$/u,
+      () => deploy({ ...env, MCP_HOST: value }, assert.fail),
+      /^Error: Missing or padded: MCP_HOST$/u,
     );
   const account = { ...env, CLOUDFLARE_ACCOUNT_ID: "synthetic/../account" };
   assert.throws(() => deploy(account, assert.fail), /^Error: CLOUDFLARE_ACCOUNT_ID is not an ID$/u);

@@ -12,14 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const worker = "lustret-runtime";
-const settings = [
-  "MCP_HOST",
-  "FILES_HOST",
-  "ACCESS_ISSUER",
-  "ACCESS_AUDIENCE",
-  "OWNER_SUBJECT",
-  "OBJECTS_KEY",
-];
+const settings = ["MCP_HOST", "ACCESS_ISSUER", "ACCESS_AUDIENCE", "OWNER_SUBJECT", "OBJECTS_KEY"];
 
 const isId = (text) => /^[0-9a-f]{32}$/u.test(text);
 const isCommit = (text) => /^[0-9a-f]{40}$/u.test(text);

@@ -13,10 +13,6 @@ second Access application lets everyone through to them, and the Worker answers
 404 to everything there that is not a link. For all other paths the Worker
 checks the login itself too. Any other host gets a 404.
 
-Until 2027-01 the links had a host of their own, `FILES_HOST`. For one release
-it still answers the links that the version before has given out. Remove it with
-its setting after that.
-
 Another Worker of the account could bind to its Durable Objects, so they answer
 only calls with a [key](../runtime/caller.ts) that only this Worker has. Each
 release makes a new one, and no other place keeps it.
@@ -69,12 +65,12 @@ missing stops the release, so these must exist beforehand:
   [managed Pateat](#managed-pateat)
 
 The owner's infrastructure repository declares the bucket, both Access
-applications, the `production` environment and both public hosts. A release
-names no host, and cf 1.4.0 then leaves the attached ones as they are.
+applications, the `production` environment and the public host. A release
+names no host, and cf 1.4.0 then leaves the attached one as it is.
 
-`MCP_HOST` and `FILES_HOST` must equal the attached hosts. The Worker
+`MCP_HOST` must equal the attached host. The Worker
 answers 404 on any other host, and a release does not notice the difference.
-After a change of a host, change the setting and run the workflow by hand.
+After a change of the host, change the setting and run the workflow by hand.
 
 A new version resets its Durable Objects at once
 (`--durable-objects-code-update-mode immediate`). By default an active object
@@ -99,7 +95,6 @@ settings again.
 | Setting | Meaning |
 | --- | --- |
 | `MCP_HOST` | Host of the tools, the owner's pages and the links to files |
-| `FILES_HOST` | Earlier host of the links to files |
 | `ACCESS_ISSUER`, `ACCESS_AUDIENCE` | What the Access assertion must name |
 | `OWNER_SUBJECT` | The only user |
 | `NETWORKS` | More networks for `open_session`, such as `first=<ID> second=<ID>`. Can be empty. Used by the build |
@@ -108,7 +103,7 @@ The release also sends the new key for the objects.
 
 The token can edit the Worker, write Containers in the account and bind
 Workers to any network of the account. Cloudflare has no narrower permission for
-the last two. It cannot change the routes of the two hosts.
+the last two. It cannot change the routes of the host.
 
 ## Sites
 

@@ -2,7 +2,6 @@
 // (cloudflare.config.ts).
 export interface Env {
   MCP_HOST: string;
-  FILES_HOST: string;
   ACCESS_ISSUER: string;
   ACCESS_AUDIENCE: string;
   OWNER_SUBJECT: string;

@@ -272,10 +272,7 @@ function fileLinks(runtimeOf: RuntimeOf) {
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "Cross-Origin-Resource-Policy": "same-origin",
   });
-  const link = ":link{[0-9a-f]{64}}";
-  // The earlier host of the links has them at its top.
-  for (const path of [linkPath(link), `/${link}`])
-    app.all(path, limited, (c) => runtimeOf(c).file(c.req.raw));
+  app.all(linkPath(":link{[0-9a-f]{64}}"), limited, (c) => runtimeOf(c).file(c.req.raw));
   return app;
 }
 
@@ -421,12 +418,9 @@ export function createApp(runtimeOf: RuntimeOf, resolveKeys?: ResolveKeys) {
   return {
     fetch(request: Request, env: Env, ctx: ExecutionContext) {
       const { origin, pathname } = new URL(request.url);
-      const { MCP_HOST: main, FILES_HOST: links } = env;
       let host = nothing;
-      if (main && origin === `https://${main}`)
+      if (env.MCP_HOST && origin === `https://${env.MCP_HOST}`)
         host = pathname.startsWith(linkRoot) ? files : owner;
-      // Only for the links that the version before this one has given out.
-      else if (links && origin === `https://${links}`) host = files;
       return host.fetch(request, env, ctx);
     },
   };
