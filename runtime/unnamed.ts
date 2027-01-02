@@ -1,9 +1,8 @@
-import type { Scope, Store } from "./operations.ts";
+import type { Store } from "./operations.ts";
 import { admitIf } from "./refusal.ts";
 
-// Private task storage. The caller must authenticate the owner, resolve the
-// original task and load its current authorization generation before each call.
-// Never accept the clock, scope, snapshot ID or lifecycle events from a tool.
+// The browser of a task without a named profile, in the task's own object.
+// Never accept the clock, snapshot ID or lifecycle events from a tool.
 const lifetime = 24 * 60 * 60 * 1000;
 
 function valid(value: unknown) {
@@ -38,31 +37,14 @@ function summary(row: Row): Summary {
 // row for an unnamed profile and never stores Chrome data or credentials.
 export function unnamedProfile(storage: Store, clock: () => number = Date.now) {
   const { sql } = storage;
-  sql.exec(`CREATE TABLE IF NOT EXISTS unnamed_profile (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
-    phase TEXT NOT NULL CHECK (phase IN ('active','saving','idle','restoring','closed')),
-    revision INTEGER NOT NULL, last_used INTEGER NOT NULL,
-    snapshot TEXT,
-    CHECK ((phase = 'idle') = (snapshot IS NOT NULL))
-  )`);
-
   function now() {
     const at = clock();
     requireState(Number.isSafeInteger(at) && at >= 0 && Number.isSafeInteger(at + lifetime));
     return at;
   }
 
-  function read({ owner, task, authorization }: Scope) {
-    requireState(valid(owner) && valid(task) && valid(authorization));
-    const [row] = sql
-      .exec<Row>(
-        "SELECT * FROM unnamed_profile WHERE owner = ? AND task = ? AND authorization = ?",
-        owner,
-        task,
-        authorization,
-      )
-      .toArray();
+  function read() {
+    const [row] = sql.exec<Row>("SELECT * FROM unnamed_profile").toArray();
     admitIf(row, "no_task");
     return row;
   }
@@ -82,8 +64,8 @@ export function unnamedProfile(storage: Store, clock: () => number = Date.now) {
     return revision;
   }
 
-  function checked<Result>(scope: Scope, apply: (row: Row, at: number) => Result) {
-    const row = read(scope);
+  function checked<Result>(apply: (row: Row, at: number) => Result) {
+    const row = read();
     if (row.phase === "closed") return null;
     const at = now();
     if (at >= row.last_used + lifetime) {
@@ -95,20 +77,19 @@ export function unnamedProfile(storage: Store, clock: () => number = Date.now) {
     return apply(row, at);
   }
 
-  function current<Result>(scope: Scope, apply: (row: Row, at: number) => Result) {
-    const result = storage.transactionSync(() => checked(scope, apply));
+  function current<Result>(apply: (row: Row, at: number) => Result) {
+    const result = storage.transactionSync(() => checked(apply));
     // Throwing inside transactionSync would roll back the expiry.
     requireState(result !== null);
     return result;
   }
 
   function transition<Result>(
-    scope: Scope,
     revision: number,
     phase: Phase,
     apply: (row: Row, at: number) => Result,
   ) {
-    return current(scope, (row, at) => {
+    return current((row, at) => {
       requireState(row.revision === revision && row.phase === phase);
       return apply(row, at);
     });
@@ -117,53 +98,44 @@ export function unnamedProfile(storage: Store, clock: () => number = Date.now) {
   return {
     // Call only on a newly admitted browser operation. Task status, polling
     // and container background work never count as use.
-    start({ owner, task, authorization }: Scope) {
-      requireState(valid(owner) && valid(task) && valid(authorization));
+    start() {
       return storage.transactionSync(() => {
         requireState(!sql.exec("SELECT 1 FROM unnamed_profile").toArray().length);
-        sql.exec(
-          "INSERT INTO unnamed_profile VALUES (1, ?, ?, ?, 'active', 1, ?, NULL)",
-          owner,
-          task,
-          authorization,
-          now(),
-        );
+        sql.exec("INSERT INTO unnamed_profile VALUES (1, 'active', 1, ?, NULL)", now());
         return 1;
       });
     },
     // Private reconciliation after a restart needs the revision, never a
     // snapshot handle. A read must not renew a task or mark a guest ready.
-    status(scope: Scope) {
-      return current(scope, summary);
+    status() {
+      return current(summary);
     },
     // The task coordinator must tell a never-started browser from a terminal
     // one and commit expiry across both tables before it rejects a command.
-    inspect(scope: Scope): State {
+    inspect(): State {
       return storage.transactionSync(() => {
         if (!sql.exec("SELECT 1 FROM unnamed_profile").toArray().length) return { phase: "new" };
-        return checked(scope, summary) ?? { phase: "closed" };
+        return checked(summary) ?? { phase: "closed" };
       });
     },
-    use(scope: Scope, revision: number) {
-      return transition(scope, revision, "active", (row, at) => next(row, "active", at));
+    use(revision: number) {
+      return transition(revision, "active", (row, at) => next(row, "active", at));
     },
     // Only a quiescent idle stop may enter the snapshot path. Close and
     // revocation must use end(), including during a save.
-    beginIdleStop(scope: Scope, revision: number) {
-      return transition(scope, revision, "active", (row) => next(row, "saving", row.last_used));
+    beginIdleStop(revision: number) {
+      return transition(revision, "active", (row) => next(row, "saving", row.last_used));
     },
     // Report only a verified snapshot after clean Chrome shutdown and
     // confirmed guest stop. A delayed save cannot extend the deadline.
-    saved(scope: Scope, revision: number, snapshot: string) {
+    saved(revision: number, snapshot: string) {
       requireState(valid(snapshot));
-      return transition(scope, revision, "saving", (row) =>
-        next(row, "idle", row.last_used, snapshot),
-      );
+      return transition(revision, "saving", (row) => next(row, "idle", row.last_used, snapshot));
     },
     // Consume the pointer before restoring. A crash cannot make this copy
     // available for another attempt. The next run needs a fresh idle save.
-    resume(scope: Scope, revision: number) {
-      return transition(scope, revision, "idle", (row, at) => {
+    resume(revision: number) {
+      return transition(revision, "idle", (row, at) => {
         const { snapshot } = row;
         requireState(snapshot !== null);
         return { snapshot, revision: next(row, "restoring", at) };
@@ -171,43 +143,31 @@ export function unnamedProfile(storage: Store, clock: () => number = Date.now) {
     },
     // A fresh, admitted browser command starts the restore. Its completion
     // alone never extends the deadline. Recheck before enabling traffic.
-    restored(scope: Scope, revision: number) {
-      return transition(scope, revision, "restoring", (row) => next(row, "active", row.last_used));
+    restored(revision: number) {
+      return transition(revision, "restoring", (row) => next(row, "active", row.last_used));
     },
     // The restore has failed before anything ran, so its copy waits again, until
     // the same time as before.
-    postponed(
-      scope: Scope,
-      revision: number,
-      { snapshot, expiresAt }: { snapshot: string; expiresAt: number },
-    ) {
+    postponed(revision: number, { snapshot, expiresAt }: { snapshot: string; expiresAt: number }) {
       requireState(valid(snapshot));
-      return transition(scope, revision, "restoring", (row) =>
+      return transition(revision, "restoring", (row) =>
         next(row, "idle", expiresAt - lifetime, snapshot),
       );
     },
     // The same for the first start of a browser.
-    forget(scope: Scope, revision: number) {
-      return transition(scope, revision, "active", () => {
+    forget(revision: number) {
+      return transition(revision, "active", () => {
         requireState(revision === 1);
         sql.exec("DELETE FROM unnamed_profile");
       });
     },
     // An authoritative task end always wins over a stale timer or save.
     // Keep the tombstone so an old task cannot call start() a second time.
-    end(scope: Scope) {
+    end() {
       return storage.transactionSync(() => {
         // A close can arrive before the first admitted command reaches us.
-        // The task authority has already resolved the original scope.
-        const { owner, task, authorization } = scope;
-        requireState(valid(owner) && valid(task) && valid(authorization));
-        sql.exec(
-          "INSERT INTO unnamed_profile VALUES (1, ?, ?, ?, 'closed', 1, 0, NULL) ON CONFLICT(singleton) DO NOTHING",
-          owner,
-          task,
-          authorization,
-        );
-        const row = read(scope);
+        sql.exec("INSERT OR IGNORE INTO unnamed_profile VALUES (1, 'closed', 1, 0, NULL)");
+        const row = read();
         if (row.phase !== "closed") next(row, "closed", row.last_used);
       });
     },

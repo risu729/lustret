@@ -75,6 +75,11 @@ would keep the old code for up to five minutes, while the others have the new
 one. Two versions have different keys for the objects, so they refuse each
 other. Never split the traffic between two versions.
 
+An object brings its tables to the newest form when it starts
+([migrations](../runtime/migrations.ts)). An older version of the Worker may not
+know that form. So undo a release that added a step by a new release, never by a
+rollback.
+
 [Logs](logs.md) tells where to look when a task failed.
 
 ## Settings
@@ -107,11 +112,6 @@ that a task can choose. A name has lowercase letters and digits, and an agent
 reads it in `list_profiles`. After a change of the setting run the workflow by
 hand. If a network is removed, the profiles that use it cannot open until a task
 chooses another one for them.
-
-A version from before 2026-12-29 does not know these choices and opens such a
-profile through the default network, which can end its logins. It also needs the
-secret `BLOCKED_HOSTS`, the owner's hosts that Chrome may not open, or its
-release stops. Set that again before such a rollback.
 
 Every deployment with such a binding needs
 [Connectivity Directory Admin](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/).
