@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { networkBindings, networksOf, routeOf } from "./networks.mjs";
+import { networkBindings, networksOf, routeOf } from "./networks.ts";
 
 const one = "10000000-0000-4000-8000-000000000001";
 const two = "20000000-0000-4000-8000-000000000002";

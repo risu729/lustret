@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
-import { saveIdle, startBrowser } from "./browser-run.mjs";
-import { temporaryTask } from "./temporary-task.mjs";
+import { saveIdle, startBrowser } from "./browser-run.ts";
+import { temporaryTask } from "./temporary-task.ts";
 import { sqlite } from "./test-storage.mjs";
 
 const ended = { failed: false, personNeeded: false };

@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 /// Neither side sends more than this before the other has passed it on. Keep it
-/// equal to the window in runtime/network.mjs.
+/// equal to the window in runtime/network.ts.
 pub const WINDOW: usize = 256 << 10;
 pub const PIECE: usize = 32 << 10;
 

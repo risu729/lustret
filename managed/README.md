@@ -54,7 +54,7 @@ API.
 ## Before Chrome starts
 
 Keep this receipt and the verified CRX together in one trusted deployment.
-The [private launch helper](../runtime/managed-package.mjs) takes that
+The [private launch helper](../runtime/managed-package.ts) takes that
 receipt, an asset binding, the leased guest and a signal for lease loss
 or timeout. A receipt from a browser tool, profile or guest is never valid
 input. The [shared parser](receipt.ts) checks only its shape and limits.

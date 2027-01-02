@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { answerService } from "./service.mjs";
+import { answerService } from "./service.ts";
 
 const extension = "abcdefghijklmnop".repeat(2);
 const url = "http://pateat.invalid/v1/settings";

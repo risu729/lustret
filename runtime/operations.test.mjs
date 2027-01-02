@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "vitest";
 import { refusals } from "../mcp/tools.ts";
-import { operations } from "./operations.mjs";
+import { operations } from "./operations.ts";
 import { sqlite } from "./test-storage.mjs";
-import { unnamedProfile } from "./unnamed.mjs";
+import { unnamedProfile } from "./unnamed.ts";
 
 const scope = Object.freeze({ owner: "one", task: "first", authorization: "current" });
 const denied = /Unavailable operation/u;

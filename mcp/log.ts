@@ -34,6 +34,9 @@ function kinds(error: unknown) {
   return found.length ? found.join(" < ") : "unknown";
 }
 
+/** The kind of an error, for a line that must not have its text. */
+export const nameOf = (error: unknown) => (error instanceof Error ? error.name : undefined);
+
 export type Fields = Record<string, unknown>;
 export type Log = (message: string, fields?: Fields & { error?: unknown }) => void;
 

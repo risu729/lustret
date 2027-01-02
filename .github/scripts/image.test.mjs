@@ -76,7 +76,7 @@ test("the checks leave out the image only if nothing of its test has changed", (
   const used = [
     "guest/installed.py",
     "managed/fetch.ts",
-    "runtime/worker.mjs",
+    "runtime/worker.ts",
     "mcp/page/app.tsx",
     "package.json",
     "bun.lock",

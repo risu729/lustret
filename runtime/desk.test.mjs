@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { inputOf, openDesk, unhurried, watches } from "./desk.mjs";
+import { inputOf, openDesk, unhurried, watches } from "./desk.ts";
 
 test("only what the owner does counts as input", () => {
   for (const [message, expected] of [

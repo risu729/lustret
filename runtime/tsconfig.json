@@ -1,0 +1,15 @@
+{
+  // The private side runs in workerd too, which has some of Node's modules.
+  "extends": "@risu729/tsconfigs/bundler",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "outDir": "../.build/types/runtime",
+    "rootDir": "..",
+    "types": ["node", "@cloudflare/workers-types"]
+  },
+  "include": ["*.ts"],
+  "exclude": ["*.test.ts", "*.fixture.ts"],
+  "references": [{ "path": "../mcp" }, { "path": "../managed" }]
+}

@@ -22,8 +22,8 @@ timeout -k 5s 120s bwrap \
 	--ro-bind /etc/ld.so.cache /etc/ld.so.cache --file 3 /etc/hosts \
 	--ro-bind /usr/share/ca-certificates/mozilla/ISRG_Root_X1.crt /etc/ssl/certs/ca-certificates.crt \
 	--ro-bind "${node}" /node --ro-bind "${modules}" /node_modules \
-	--ro-bind "${root}/runtime/managed-package.mjs" /runtime/managed-package.mjs \
-	--ro-bind "${root}/runtime/guest.mjs" /runtime/guest.mjs \
+	--ro-bind "${root}/runtime/managed-package.ts" /runtime/managed-package.ts \
+	--ro-bind "${root}/runtime/guest.ts" /runtime/guest.ts \
 	--ro-bind "${root}/managed/receipt.ts" /managed/receipt.ts \
 	--ro-bind "${fixture}/probe.mjs" /probe.mjs --ro-bind "${fixture}/worker.mjs" /worker.mjs \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --perms 0700 --tmpfs /work \

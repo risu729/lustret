@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
 import { test, vi } from "vitest";
-import { carry, connectSite } from "./network.mjs";
+import { carry, connectSite } from "./network.ts";
 
 const window = 256 << 10;
 

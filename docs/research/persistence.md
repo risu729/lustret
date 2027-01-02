@@ -72,7 +72,7 @@ and retention nor the recovery of a login, tab or form.
 ### Keeping the connection while idle
 
 On 2026-12-23 UTC the [connection trial](fixtures/idle-connection/) ran the
-[browser controller](../../runtime/browser-run.mjs) in SQLite-backed
+[browser controller](../../runtime/browser-run.ts) in SQLite-backed
 Durable Objects with Node 26.15.1, Miniflare 5.20261216.0 and workerd
 1.20261217.1. One object of each kind ran for 205 seconds before a request
 asked it to close. No client was connected in between.

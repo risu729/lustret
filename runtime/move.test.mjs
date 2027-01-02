@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
-import { moveProfile, profileLoan } from "./move.mjs";
+import { moveProfile, profileLoan } from "./move.ts";
 
 // A Container whose guest commands run here, with its own home directory.
 async function guest(t, { change = (_step, process) => process } = {}) {

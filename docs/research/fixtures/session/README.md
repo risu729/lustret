@@ -1,9 +1,9 @@
 # A whole task with real Chrome
 
-Run the [task session](../../../../runtime/session.mjs), the
-[script client](../../../../runtime/script.mjs), the
-[browser controller](../../../../runtime/browser-run.mjs), the
-[container adapter](../../../../runtime/container.mjs) and the
+Run the [task session](../../../../runtime/session.ts), the
+[script client](../../../../runtime/script.ts), the
+[browser controller](../../../../runtime/browser-run.ts), the
+[container adapter](../../../../runtime/container.ts) and the
 [guest supervisor](../../../../guest/supervisor/) with real Chrome and browse.
 The clock and the Container API are [simulated](stand-in.mjs), including the
 program that carries the task's files. The stand-in only lists and empties the

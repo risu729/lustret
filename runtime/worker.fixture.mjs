@@ -1,9 +1,9 @@
 // The Worker with a synthetic guest, and a caller for its binding.
-import { keepScreen } from "./screen.mjs";
-import { ask, header, makeGuest } from "./caller.mjs";
-import * as worker from "./worker.mjs";
+import { keepScreen } from "./screen.ts";
+import { ask, header, makeGuest } from "./caller.ts";
+import * as worker from "./worker.ts";
 
-export { Files, Network, Runtime, Transfers } from "./worker.mjs";
+export { Files, Network, Runtime, Transfers } from "./worker.ts";
 
 export class Browsers extends worker.Browsers {
   reset() {
