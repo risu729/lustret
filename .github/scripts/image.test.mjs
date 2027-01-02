@@ -86,7 +86,7 @@ test("the checks leave out the image only if nothing of its test has changed", (
     ".github/scripts/check-image.sh",
     ".github/scripts/image-scope.sh",
   ];
-  for (const path of [...used, "docs/research/fixtures/delivery/trial.py"]) {
+  for (const path of [...used, "guest/trial/trial.py"]) {
     const before = git(origin, "rev-parse", "HEAD");
     commit(path);
     assert.equal(required(before), true, path);
