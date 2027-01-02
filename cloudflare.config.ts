@@ -35,7 +35,7 @@ export default defineConfig({
     previewUrls: false,
     // See docs/logs.md. The query of a connection names the site, and that of the
     // owner's page can name a file.
-    observability: { enabled: true, redactQueryString: true },
+    observability: { enabled: true, redactQueryString: true, issues: { enabled: true } },
     // Every request goes through the check of the login first. The package of managed
     // Pateat is among the assets too, and no request gets it.
     assets: { htmlHandling: "none", notFoundHandling: "none", runWorkerFirst: true },

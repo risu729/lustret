@@ -51,6 +51,24 @@ time. There `$workers.outcome` tells whether Cloudflare ended it, for example
 because of its memory. Such a line has no `task`: Cloudflare replaces IDs in an
 address by `REDACTED`. `$metadata.requestId` joins it to Lustret's lines.
 
+## Issues
+
+[Workers Issues](https://developers.cloudflare.com/workers/observability/issues/)
+groups the failures: each line with the level `error`, each uncaught exception,
+each answer with a 5xx status and each run that Cloudflare ended. The owner
+decided on 2027-01-02 to turn it on. Nobody had been told about failures, such
+as 224 lines with "Network connection lost." within 6.5 days
+([pateat#2739](https://github.com/risu729/pateat/issues/2739)). An agent looks
+at the issues once a day, with
+`GET /accounts/{account_id}/workers/observability/issues?status=active&service=lustret-runtime`.
+
+An issue has nothing that the logs do not have. Its occurrences go after seven
+days like the lines, but the issue stays with its title, the time of the first
+and the last one and their number. For a line, the title is the line itself with
+most values replaced by their kind, such as `<string>`. For an uncaught
+exception it is the message, so what such a message says stays for longer than
+the logs.
+
 ## What is in them
 
 Lustret's own lines hold only what it made up itself: kinds, IDs, times and
