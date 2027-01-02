@@ -171,8 +171,12 @@ impl AsyncWrite for Tunnel {
             None if self.closing => return Poll::Ready(Err(broken())),
             None => {}
         }
+        if data.is_empty() {
+            // The runtime takes an empty message for an error.
+            return Poll::Ready(Ok(0));
+        }
         let size = data.len().min(self.credit).min(PIECE);
-        if size == 0 && !data.is_empty() {
+        if size == 0 {
             self.writer = Some(context.waker().clone());
             return Poll::Pending;
         }
@@ -193,6 +197,12 @@ impl AsyncWrite for Tunnel {
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.send(context);
+        if self.end.is_none() && ready!(self.socket.poll_flush_unpin(context)).is_err() {
+            // The next read or write tells how the connection has ended. An error
+            // here could cut off the site's last answer.
+            self.receive(context);
+            self.end.get_or_insert(End::Broken);
+        }
         Poll::Ready(Ok(()))
     }
 
