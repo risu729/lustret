@@ -277,7 +277,8 @@ impl Browser {
     }
 
     /// Gives Chrome's window the whole screen. The flag for it would also apply
-    /// to every small window that a site opens.
+    /// to every small window that a site opens. Only the look depends on this, so
+    /// a missing tab or a refusal is no failure.
     pub async fn fill(&mut self, end: Instant) -> Result<(), Lost> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -285,14 +286,23 @@ impl Browser {
             window_id: i64,
         }
         // The extension's own pages may still be closing.
-        let pages = self.targets("about:blank", end).await?;
-        let first = json!({ "targetId": pages.first().ok_or(Lost)?.id });
-        let window: Window = self
-            .call("Browser.getWindowForTarget", Some(first), end)
+        let pages = self.pages(end).await?;
+        let blank = pages.iter().find(|page| page.url == "about:blank");
+        let Some(page) = blank.or(pages.first()) else {
+            return Ok(());
+        };
+        let first = json!({ "targetId": page.id });
+        let window = self
+            .exchange("Browser.getWindowForTarget", Some(first), end)
             .await?;
+        let Some(Ok(window)) = window.map(serde_json::from_value::<Window>) else {
+            return Ok(());
+        };
         let bounds = json!({ "left": 0, "top": 0, "width": 1920, "height": 1080 });
         let params = json!({ "windowId": window.window_id, "bounds": bounds });
-        self.order("Browser.setWindowBounds", params, end).await
+        self.exchange("Browser.setWindowBounds", Some(params), end)
+            .await
+            .map(drop)
     }
 
     /// Sends the next commands to this page.
@@ -349,4 +359,59 @@ pub fn answered(mut answer: impl FnMut(Value) -> Vec<String> + Send + 'static) -
         }
     });
     browser
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn fills_the_screen_if_it_can() {
+        let page = |id, url| json!({ "targetId": id, "type": "page", "url": url });
+        let (site, blank) = (page("S", "https://a.test/"), page("B", "about:blank"));
+        for (pages, refused, want) in [
+            (vec![site.clone(), blank], "", "B"),
+            (vec![site.clone()], "", "S"),
+            (vec![], "", "nothing"),
+            (vec![site.clone()], "Browser.getWindowForTarget", "nothing"),
+            (vec![site], "Browser.setWindowBounds", "S"),
+        ] {
+            let (said, heard) = std::sync::mpsc::channel();
+            let mut browser = answered(move |command| {
+                let method = command["method"].as_str().unwrap();
+                let result = match method {
+                    "Target.getTargets" => json!({ "targetInfos": pages }),
+                    "Browser.getWindowForTarget" => {
+                        let id = command["params"]["targetId"].as_str().unwrap();
+                        said.send(id.to_owned()).unwrap();
+                        json!({ "windowId": 7 })
+                    }
+                    "Browser.setWindowBounds" => {
+                        assert_eq!(command["params"]["windowId"], 7);
+                        said.send("filled".to_owned()).unwrap();
+                        json!({})
+                    }
+                    _ => panic!("unexpected {method}"),
+                };
+                let (id, error) = (&command["id"], json!({ "code": -32000 }));
+                let reply = if method == refused {
+                    json!({ "id": id, "error": error })
+                } else {
+                    json!({ "id": id, "result": result })
+                };
+                vec![reply.to_string()]
+            });
+            let end = Instant::now() + Duration::from_secs(1);
+            assert_eq!(browser.fill(end).await, Ok(()));
+            drop(browser);
+            let heard: Vec<_> = heard.iter().collect();
+            let filled = heard.last().is_some_and(|last| last == "filled");
+            assert_eq!(filled, want != "nothing", "{heard:?}");
+            if filled {
+                assert_eq!(heard[0], want);
+            }
+        }
+    }
 }

@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+  <title>Browser signals</title>
+  <pre id="out">Reading…</pre>
+  <script src="probe.js"></script>
+  <script>
+    globalThis.probe().then((result) => {
+      document.getElementById("out").textContent = JSON.stringify(result, null, 1);
+    });
+  </script>
+</html>
