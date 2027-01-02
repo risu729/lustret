@@ -15,7 +15,7 @@ import {
   watches,
 } from "./desk.ts";
 import { type TaskFiles, valid } from "./files.ts";
-import type { Receipt, Scope } from "./operations.ts";
+import type { Receipt } from "./operations.ts";
 import { admitIf, Refusal } from "./refusal.ts";
 import { siteOf } from "./site.ts";
 import type { Acted, Input, Outcome, Screenshot, Stopped, Tab, Tabs } from "./script.ts";
@@ -69,15 +69,13 @@ export interface Usage {
   use: "running" | "idle" | "ending" | "unknown";
   freeAt: string | null;
 }
-/** The task that opens, and the saved profile that it uses. */
-export interface Opened extends Scope {
-  profile: string | null;
-}
 /** What the tools of an open task can ask of it. */
 type OwnTool = Exclude<Tool, "open_session" | "list_profiles">;
 type Given<Name extends OwnTool = OwnTool> = Omit<Arguments<Name>, "task">;
 
 interface Options {
+  /** The name of this object. */
+  task: string;
   storage: DurableObjectStorage;
   guest: Guest;
   browsers: {
@@ -215,6 +213,7 @@ async function limited<Value>(call: () => Promise<Value>, limit = callLimit) {
 // replaces the one alarm of the object, which calls alarm.
 // log writes a line to Workers Logs. See mcp/log.ts for what it may get.
 export function session({
+  task,
   storage,
   guest,
   browsers,
@@ -226,32 +225,6 @@ export function session({
   wait = (time, signal) => sleep(time, null, { ref: false, signal }),
 }: Options) {
   const { sql } = storage;
-  // held names the run that the browsers object may count, from before its start
-  // until its guest is confirmed stopped. used is 1 once a browser may have
-  // changed the named profile. copy is its new saved copy. clean is when to
-  // delete the files and every record. It is empty while a browser may run.
-  sql.exec(`CREATE TABLE IF NOT EXISTS session (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    owner TEXT NOT NULL, task TEXT NOT NULL, authorization TEXT NOT NULL,
-    profile TEXT, held TEXT, used INTEGER NOT NULL, copy TEXT, clean INTEGER
-  )`);
-  // What the last script that asked for a person said, on which page and when.
-  sql.exec(`CREATE TABLE IF NOT EXISTS request (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), message TEXT, address TEXT,
-    at INTEGER NOT NULL
-  )`);
-  // The page that was open when the browser stopped, until the agent acts again.
-  sql.exec(`CREATE TABLE IF NOT EXISTS last_page (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), address TEXT NOT NULL
-  )`);
-  // An earlier version kept that in another table without the time.
-  if (sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'takeover'").toArray().length)
-    sql.exec("INSERT OR IGNORE INTO request SELECT 1, message, address, ? FROM takeover", clock());
-  // The scripts that the browsers object has not counted yet, and how long they ran.
-  sql.exec(`CREATE TABLE IF NOT EXISTS scripts (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), number INTEGER NOT NULL,
-    time INTEGER NOT NULL
-  )`);
   const named = namedAccounts(sql, clock);
   const coordinator = temporaryTask(storage, clock);
   if (sql.exec("SELECT 1 FROM session WHERE held IS NOT NULL").toArray().length)
@@ -296,9 +269,10 @@ export function session({
   // The list is only a way to find this task, so nothing waits for it.
   function tell() {
     const seen = overview();
-    const text = JSON.stringify(seen);
-    if (!seen || text === told.text) return;
-    const { task, ...state } = seen;
+    if (!seen) return;
+    const state: Seen = seen;
+    const text = JSON.stringify(state);
+    if (text === told.text) return;
     const version = Math.max(clock(), told.version + 1);
     told = { text, version };
     async function send(left: number): Promise<void> {
@@ -314,21 +288,18 @@ export function session({
     waitUntil(send(3));
   }
 
+  // The ID of the named profile, or null without one. It throws without a task.
   function read() {
     admitIf(!cleaned, "no_task");
-    const [row] = sql
-      .exec<Record<keyof Scope, string> & Record<"profile", string | null>>(
-        "SELECT owner, task, authorization, profile FROM session",
-      )
-      .toArray();
+    const [row] = sql.exec<{ profile: string | null }>("SELECT profile FROM session").toArray();
     admitIf(row, "no_task");
-    return { ...row };
+    return row.profile;
   }
   // End a task whose browser belonged to an earlier instance.
   function current() {
-    const scope = read();
-    if (!run) coordinator.restarted(scope);
-    return scope;
+    const profile = read();
+    if (!run) coordinator.restarted();
+    return profile;
   }
   // A login that Pateat runs keeps the browser open, for a limited time, and then
   // long enough for the agent to see how it ended.
@@ -421,7 +392,8 @@ export function session({
     if (run === lost) run = null;
     kept = null;
     lost.lease.abort();
-    coordinator.end(read());
+    read();
+    coordinator.end();
     announce();
     // On failure the alarm tries again.
     await exclusive(stopGuest).catch(ignore);
@@ -461,7 +433,7 @@ export function session({
   // Take one of the owner's browsers, with the newest copy of a named profile. Call
   // this in exclusive, and only without a browser. ahead is for one that nothing
   // uses yet. Such a browser of another task gives way to every other call.
-  async function hold({ profile, task }: Opened, ahead = false) {
+  async function hold(profile: string | null, ahead = false) {
     // Before the call, so that a crash after this line gives it back.
     setAlarm(clock() + minute);
     const held = crypto.randomUUID();
@@ -481,7 +453,7 @@ export function session({
   }
   // unnamed is the launch of a task without a named profile.
   function newRun(
-    { profile }: Opened,
+    profile: string | null,
     { lost = false, snapshot, optional }: Extract<Taken, { snapshot: unknown }>,
     unnamed: Launch = { kind: "fresh" },
   ): Run {
@@ -548,11 +520,11 @@ export function session({
   // The first operation usually comes seconds after the task was opened. Whatever
   // goes wrong here, that operation then starts its browser itself.
   async function prepareEarly() {
-    const scope = current();
-    const taken = await hold(scope, true);
+    const profile = current();
+    const taken = await hold(profile, true);
     if (taken.refused) return;
     // The task can have ended during that wait.
-    coordinator.status(scope);
+    coordinator.status();
     // This copy has failed several times. Its next try gives it up, which is not for
     // a browser that perhaps nobody uses.
     if (taken.optional) {
@@ -560,7 +532,7 @@ export function session({
       return;
     }
     const idleAt = clock() + idleMinutes * minute;
-    const owned: Run = { ...newRun(scope, taken), early: true, idleAt };
+    const owned: Run = { ...newRun(profile, taken), early: true, idleAt };
     early = owned;
     async function failed(error: unknown) {
       if (early === owned) await drop("early browser not started", { error });
@@ -592,7 +564,6 @@ export function session({
   async function perform(
     owned: Run,
     operation: Operation,
-    scope: Opened,
     { launch, profile }: Admitted,
     send: Send,
     idleLimit: number,
@@ -614,11 +585,11 @@ export function session({
     const { revision: admitted = 0 } = profile;
     // Nothing was sent, so this cancels the operation. A restored profile is
     // not ready before its first operation, so there it also ends the task.
-    if (stopping.signal.aborted) return finish(coordinator.interrupted(scope, id, admitted), null);
+    if (stopping.signal.aborted) return finish(coordinator.interrupted(id, admitted), null);
     if (!owned.emptied || !script) use();
     // The agent goes on somewhere else, or deletes what that site has kept.
     if (!owner) sql.exec("DELETE FROM last_page");
-    const { revision } = coordinator.dispatch(scope, id, admitted).profile;
+    const { revision } = coordinator.dispatch(id, admitted).profile;
     const gone = Promise.withResolvers<never>();
     const leave = () => gone.reject(new Error("Lost browser"));
     lease.addEventListener("abort", leave, { once: true });
@@ -643,9 +614,9 @@ export function session({
     if (run !== owned) throw new Error("Lost browser");
     label(owned, outcome.tabs);
     owned.used = outcome.used ?? owned.used;
-    if (outcome.stopped) return finish(coordinator.interrupted(scope, id, revision), null);
+    if (outcome.stopped) return finish(coordinator.interrupted(id, revision), null);
     const { failed, personNeeded, message, address = null } = outcome;
-    const ended = coordinator.complete(scope, id, { failed, personNeeded });
+    const ended = coordinator.complete(id, { failed, personNeeded });
     if (message !== undefined) {
       sql.exec("INSERT OR REPLACE INTO request VALUES (1, ?, ?, ?)", message, address, clock());
       owned.hadPage = true;
@@ -665,8 +636,8 @@ export function session({
 
   // The saved copy could not be used this time. Nothing ran, so both the copy and
   // the task are as before the call.
-  async function postpone(owned: Run, id: string, scope: Opened, admitted: Admitted) {
-    coordinator.postpone(scope, id, admitted);
+  async function postpone(owned: Run, id: string, admitted: Admitted) {
+    coordinator.postpone(id, admitted);
     postponed = id;
     missed = true;
     sql.exec("UPDATE session SET clean = ?", clock() + 2 * day);
@@ -680,14 +651,13 @@ export function session({
   async function own(
     owned: Run,
     running: Operation,
-    scope: Opened,
     admitted: Admitted,
     send: Send,
     idleLimit: number,
   ) {
     const { id: operation, kind, startedAt } = running;
     try {
-      return await perform(owned, running, scope, admitted, send, idleLimit);
+      return await perform(owned, running, admitted, send, idleLimit);
     } catch (error) {
       // Otherwise the alarm or the end of the browser was first, which has a line of
       // its own, or the task was closed.
@@ -696,7 +666,7 @@ export function session({
       log(message, { operation, kind, ms: clock() - startedAt, ...cause });
       const unavailable = error instanceof Refusal && error.reason === "logins_unavailable";
       if (unavailable && run === owned && !owned.closing) {
-        const waits = await postpone(owned, operation, scope, admitted).catch(() => false);
+        const waits = await postpone(owned, operation, admitted).catch(() => false);
         if (waits) throw error;
       }
       // close_session stops this browser once it has kept the files.
@@ -731,13 +701,13 @@ export function session({
     type Ended = Awaited<ReturnType<typeof own>>;
     type Admission = { reply: Ended } | { outcome: Promise<Ended> };
     const admission = await exclusive(async (): Promise<Admission> => {
-      const scope = current();
+      const profile = current();
       admitIf(!run?.closing, "no_task");
       // The agent still has the ID that the takeover used.
       admitIf(!run?.operation?.owner || run.operation.id !== operation, "owner_in_control");
       // Everything else is a replay or a refusal and needs no browser.
       let taken: Extract<Taken, { snapshot: unknown }> | null = null;
-      const wanted = coordinator.status(scope).next === operation;
+      const wanted = coordinator.status().next === operation;
       if (wanted) admitIf(tab === undefined || tab === newTab || run?.tabs.has(tab), "no_tab");
       if (wanted && !run && !early) {
         await vacate().catch(() => {
@@ -746,14 +716,14 @@ export function session({
         // The next one would overwrite this, and then nobody could give it back.
         const { held } = sql.exec<{ held: string | null }>("SELECT held FROM session").one();
         admitIf(held === null, "profile_unavailable");
-        const answer = await hold(scope);
+        const answer = await hold(profile);
         if (answer.refused) throw new Refusal(answer.refused, { holder: answer.holder });
         taken = answer;
       }
       let admitted: Admitted & Receipt & { accepted: boolean };
       try {
         // This also refuses a task that ended during the waits above.
-        admitted = coordinator.admit(scope, operation, digest, repeats);
+        admitted = coordinator.admit(operation, digest, repeats);
       } catch (error) {
         await stopGuest().catch(ignore);
         throw error;
@@ -777,7 +747,7 @@ export function session({
       if (admitted.launch) {
         named.forget();
         if (!early && !taken) throw new Error("Unavailable browser");
-        run = early ?? (taken && newRun(scope, taken, admitted.launch));
+        run = early ?? (taken && newRun(profile, taken, admitted.launch));
         if (early) reportUse();
         early = null;
         sql.exec("UPDATE session SET clean = NULL");
@@ -801,7 +771,6 @@ export function session({
       const work = own(
         run,
         running,
-        scope,
         admitted,
         (browser, stopping) => send(browser, stopping, target),
         (keepOpenMinutes ?? idleMinutes) * minute,
@@ -820,7 +789,7 @@ export function session({
     // An owner who has not opened the page again can still do that later.
     if (address) sql.exec("INSERT OR REPLACE INTO last_page VALUES (1, ?)", address);
   }
-  async function stopIdle(owned: Run, scope: Opened, savingAt: number) {
+  async function stopIdle(owned: Run, profile: string | null, savingAt: number) {
     // No operation can start any more when this is called.
     async function close() {
       const browser = browserOf(owned);
@@ -828,31 +797,30 @@ export function session({
       await browser.close();
     }
     try {
-      const { revision = 0 } = coordinator.status(scope).profile;
+      const { revision = 0 } = coordinator.status().profile;
       const { lease } = owned;
       // One turn without a wait writes both records, or neither.
       function saved(...args: Parameters<typeof coordinator.saved>) {
         const state = coordinator.saved(...args);
-        if (scope.profile !== null) sql.exec("UPDATE session SET copy = ?", args[2]);
+        if (profile !== null) sql.exec("UPDATE session SET copy = ?", args[1]);
         // A first call that was cancelled has sent nothing.
         if (!owned.emptied) use();
         return state;
       }
       await saveIdle({
         task: { ...coordinator, saved },
-        scope,
         revision,
         lease: lease.signal,
         browser: { close },
         guest: { snapshot: () => guest.snapshot(), stop },
       });
-      if (owned.closing) coordinator.end(scope);
+      if (owned.closing) coordinator.end();
       else sql.exec("UPDATE session SET clean = ?", clock() + 2 * day);
       log("browser saved", { ms: clock() - savingAt });
     } catch (error) {
       log("browser not saved", { ms: clock() - savingAt, error });
       // Without a confirmed save the task has ended.
-      coordinator.end(scope);
+      coordinator.end();
     }
     if (run === owned) run = null;
     announce();
@@ -941,7 +909,8 @@ export function session({
         await Promise.race([running.work, wait(statusLimit, ended.signal)]);
         ended.abort();
       } else if (run?.browser && !running && run.savingAt === null) await run.browser.report();
-      const state = coordinator.status(current(), operation);
+      current();
+      const state = coordinator.status(operation);
       const { phase } = state.profile;
       const browser =
         phase === "new" ? "not_started" : run && run.savingAt === null ? "running" : "stopped";
@@ -954,15 +923,15 @@ export function session({
       };
     },
     async cancel({ operation }) {
-      const scope = current();
-      coordinator.status(scope, operation);
+      current();
+      coordinator.status(operation);
       const running = run?.operation;
       admitIf(running && running.id === operation, "not_running");
       admitIf(!running.owner, "owner_in_control");
       requestStop(running);
       schedule();
       await running.work;
-      return receipt(coordinator.status(scope, operation));
+      return receipt(coordinator.status(operation));
     },
     async create_upload({ name, bytes }) {
       current();
@@ -982,13 +951,13 @@ export function session({
       return download;
     },
     async close_session() {
-      const scope = read();
-      if (run && scope.profile !== null) {
+      const profile = read();
+      if (run && profile !== null) {
         run.closing ??= closeNamed(run);
         waitUntil(run.closing);
         await run.closing;
       }
-      coordinator.end(scope);
+      coordinator.end();
       const closed = run;
       run = null;
       kept = null;
@@ -1059,7 +1028,8 @@ export function session({
   function view() {
     let state;
     try {
-      state = coordinator.status(current());
+      current();
+      state = coordinator.status();
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       return null;
@@ -1071,18 +1041,16 @@ export function session({
     const asks = owner ? owner.asked : !working && state.operation?.personNeeded === true;
     return { state, owner, operation, working, asks };
   }
-  // The scope outlives the records, so that the list can lose this task.
-  let known: { task: string; profile: string | null } | null = null;
+  // It outlives the records, so that the list can lose this task.
+  let known: { profile: string | null } | null = null;
   function overview() {
     if (!cleaned)
       [known = null] = sql
-        .exec<Record<"task", string> & Record<"profile", string | null>>(
-          "SELECT task, profile FROM session",
-        )
+        .exec<{ profile: string | null }>("SELECT profile FROM session")
         .toArray();
     if (!known) return null;
     const seen = view();
-    const { task, profile } = known;
+    const { profile } = known;
     const running = run !== null;
     let state: State = running ? "idle" : null;
     let since = run?.since ?? null;
@@ -1102,7 +1070,7 @@ export function session({
     } else if (!running && seen?.state.profile.phase === "idle")
       // Nothing goes on, but until then the owner can start the browser again.
       until = seen.state.profile.expiresAt;
-    return { task, profile, state: seen && state, running, since, until };
+    return { profile, state: seen && state, running, since, until };
   }
   // Everything that a page of the owner shows. note says how the last takeover
   // of this page ended, or why it could not start. since is when the last script
@@ -1114,7 +1082,7 @@ export function session({
     const browser = browserState();
     const lost = browser === "stopped" ? lostPage(asks) : null;
     return {
-      profile: read().profile,
+      profile: read(),
       browser,
       // A script of the agent runs.
       working,
@@ -1167,7 +1135,8 @@ export function session({
   }
 
   async function take(page: Page) {
-    const { next: operation, operation: last } = coordinator.status(current());
+    current();
+    const { next: operation, operation: last } = coordinator.status();
     if (operation === null) return;
     const asks = last?.personNeeded === true;
     const owner = takeover({
@@ -1327,17 +1296,10 @@ export function session({
       // One that an earlier instance has left.
       else if (!run) await exclusive(vacate).catch(ignore);
     },
-    open(scope: Opened) {
-      const { owner, task, authorization, profile } = scope;
+    open(profile: string | null) {
       // A second open fails on the primary key.
-      sql.exec(
-        "INSERT INTO session VALUES (1, ?, ?, ?, ?, NULL, 0, NULL, NULL)",
-        owner,
-        task,
-        authorization,
-        profile,
-      );
-      const { next } = coordinator.open(scope);
+      sql.exec("INSERT INTO session VALUES (1, ?, NULL, 0, NULL, NULL)", profile);
+      const { next } = coordinator.open();
       rest(2 * day);
       return { task, next };
     },
