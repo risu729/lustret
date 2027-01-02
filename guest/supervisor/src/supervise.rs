@@ -205,8 +205,7 @@ mod tests {
             }
             _ => reply(version),
         }
-        // The test has no mount.
-        let params = r#"{"behavior":"deny"}"#;
+        let params = r#"{"behavior":"allow","downloadPath":"/files/out"}"#;
         let method = "Browser.setDownloadBehavior";
         expect(
             &mut input,

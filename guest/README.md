@@ -2,7 +2,7 @@
 
 The [Dockerfile](Dockerfile) builds the Linux x64 browser component. It includes
 Google Chrome Stable, Xvfb, a D-Bus daemon, CJK fonts, the native browse CLI and
-relay, the matching local Chrome extension, the TigrisFS binary and
+relay, the matching local Chrome extension and
 [Selkies](https://github.com/selkies-project/selkies). The
 [process supervisor](supervisor/src/main.rs) can start and close one browser
 with its relay. The image has no automatic session entrypoint. The managed CRX
@@ -12,9 +12,9 @@ is supplied at launch.
 
 The [private launcher](../runtime/guest.mjs) fixes the executable, working
 directory, role and streams for each Container exec. Chrome's supervisor and the
-browse client use UID and GID 10001. The installer uses 10002. The
-[file mount](../docs/research/lustret-files.md#the-file-mount) starts as root,
-because it opens `/dev/fuse`, and then changes to 10003. All participating
+browse client use UID and GID 10001. So does the program that carries the
+[files of the task](../docs/research/lustret-files.md#the-files-in-the-guest).
+The installer uses 10002. All participating
 processes stay inside a single trusted guest.
 
 With Durable Object scheduling, the
@@ -39,7 +39,7 @@ package, verifies that the supervisor refuses a deliberately locked
 profile, and tests both wrong-role combinations. Repeat in a real
 Container before deployment. It must permit the privilege reductions,
 including clearing groups and bounding capabilities. Check the browser
-sandbox, relay, mounts, file descriptors and all child processes separately.
+sandbox, relay, file descriptors and all child processes separately.
 
 ## Installing managed Pateat
 
@@ -185,7 +185,6 @@ python3 -B -m unittest discover -s guest -p 'test_*.py'
 docker build --platform linux/amd64 --pull --no-cache -t lustret-browser:test guest
 docker run --rm --network none lustret-browser:test browse --version
 docker run --rm --network none lustret-browser:test /opt/google/chrome/chrome --version
-docker run --rm --network none lustret-browser:test tigrisfs --version
 bash guest/check-image.sh lustret-browser:test
 ```
 
@@ -275,43 +274,9 @@ that field is absent. Google packages use the separate Chrome lock and download
 step. The probe checks candidates. Package downloads and their digest checks
 happen during the build.
 
-## TigrisFS
-
-[The lock](tigrisfs.lock) pairs the release tag and full commit ID.
-Update both together. [The build](tigrisfs/build.sh) verifies that the tag
-resolves to the pinned commit and downloads the dependencies defined in
-the upstream Go module. The offline stage starts with a fresh archive
-of that commit, checks the module cache and builds a static Linux amd64
-binary with the pinned Go toolchain.
-
-[The patch check](tigrisfs/apply.sh) requires the exact SHA-256 of
-[the reviewed change](https://github.com/tigrisdata/tigrisfs/pull/80)
-and checks all hunks before applying them. A changed diff, incompatible context
-or existing support for the flag stops the build. Review each update against
-[the original measurements](../docs/research/delivery-controls.md#tigrisfs-update).
-Once upstream supports the behavior, remove the local patch and version suffix
-together and keep the wire tests.
-
-Test the standalone stage with BuildKit, independently of Chrome.
-
-```sh
-docker build --platform linux/amd64 --target tigrisfs --no-cache --progress=plain guest
-```
-
-The build requires a passing result for both named Go tests and all seven cases.
-A renamed or skipped case stops the build even if the test process exits
-successfully. The upstream tests cover the default, `--no-100-continue` and
-explicit false. [The wire test](tigrisfs/wire_test.go) uses the upstream S3
-client with anonymous requests and an HTTP/1.1 loopback receiver that withholds
-the interim response. It checks the header, first byte delay, body size and
-digest on small and large PUTs and a multipart upload. The build leaves the flag
-off and [the launcher](../runtime/guest.mjs) sets it. It can send a body before
-the server rejects the headers. The tests do not mount FUSE or contact a storage
-service.
-
 ## What the checks cover
 
-The image build checks all three executable versions without networking.
+The image build checks all executable versions without networking.
 [The image check](check-image.sh) inspects the actual local image by ID. It
 scans every saved layer for private key headers and known signing, relay and
 profile paths, including entries deleted by a later layer. It stages only
@@ -342,7 +307,7 @@ use bubblewrap. Both checks keep Chrome's sandbox enabled.
 
 ### Local browser verification on 2026-12-21 UTC
 
-Before the TigrisFS change, a Linux amd64 build used the trixie-slim digest
+Before TigrisFS was added, a Linux amd64 build used the trixie-slim digest
 `faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`,
 Google Chrome Stable 159.0.8154.112-1 and browse 0.5.1. The local TLS
 proxy required the host CA bundle as a temporary read-only mount in
@@ -370,18 +335,6 @@ loopback HTTPS replay, APT rejected the test server before sending a
 request with an unrelated CA bundle. With the matching test bundle,
 APT accepted all three signed indexes.
 
-### Local TigrisFS verification on 2026-12-21 UTC
-
-Two builds of `1.2.8-lustret.f4a9141` with Go 1.27.5 in separate
-directories produced the same notices and binary, SHA-256
-`a42d27623e89fc30a538d3fd45fdd158fc76b38f45aa1b308ee2dd936d0a5809`.
-The second build ran with only loopback available. The first body byte
-of a 4 MiB PUT arrived after 10.021 seconds by default and 2.619 ms with
-the flag. An 8 MiB UploadPart took 2.016 ms to the first byte with the
-flag. All payloads matched. The installation check used a temporary
-filesystem and confirmed the executable version and notices for all 76
-dependency modules. These measurements cover the standalone component.
-
 ## Licensing
 
 The original build and verification code uses the [MIT License](../LICENSE).
@@ -391,9 +344,4 @@ The image carries the archive's notice in `/usr/share/doc/browse/LICENSE`.
 Google Chrome remains subject to
 [Google's terms](https://www.google.com/chrome/terms/).
 Debian packages retain their individual notices under `/usr/share/doc`.
-TigrisFS and the upstream change use the
-[Apache License 2.0](https://github.com/tigrisdata/tigrisfs/blob/v1.2.8/LICENSE).
-`/usr/share/doc/tigrisfs` records the change, the TigrisFS and GeeseFS
-notices, the Go license and the licenses of the selected dependency
-modules, including replacements.
 `/usr/share/doc/lustret/licenses` has those of the supervisor's crates.
