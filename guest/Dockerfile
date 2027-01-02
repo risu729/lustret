@@ -39,6 +39,12 @@ COPY --chmod=0444 selkies.lock selkies.sh ./
 USER 10001
 RUN bash selkies.sh
 
+FROM download AS cargo-about
+WORKDIR /home/guest
+COPY --chmod=0444 cargo-about.lock cargo-about.sh ./
+USER 10001
+RUN bash cargo-about.sh
+
 FROM rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS supervisor
 ENV HOME=/tmp/build CARGO_HOME=/tmp/build/cargo CARGO_TARGET_DIR=/tmp/build/target
 USER nobody
@@ -47,12 +53,12 @@ WORKDIR /tmp/build/supervisor
 COPY --chmod=0444 chrome.lock /tmp/build/
 # Directories need the mode to be traversed.
 COPY --chmod=0555 supervisor ./
-RUN cargo fetch --locked --target x86_64-unknown-linux-gnu
+# cargo-about also reads the crates of other targets before it leaves them out.
+RUN cargo fetch --locked
 RUN --network=none cargo test --frozen --release \
-    && cargo build --frozen --release \
-    && for notice in /tmp/build/cargo/registry/src/*/*/LICEN[CS]E*; do \
-    printf '%s\n\n' "${notice#/tmp/build/cargo/registry/src/*/}" && cat "$notice" && echo; \
-    done >/tmp/build/licenses
+    && cargo build --frozen --release
+COPY --from=cargo-about --chmod=0555 /home/guest/cargo-about /tmp/build/
+RUN --network=none /tmp/build/cargo-about generate --frozen --fail --output-file /tmp/build/licenses about.hbs
 
 FROM base AS chrome
 RUN --mount=type=bind,from=chrome-package,source=/deb,target=/deb \
