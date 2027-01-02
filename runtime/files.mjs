@@ -2,12 +2,18 @@
 // for one version of a file, so a later change under the same name gets a new
 // one.
 const listLimit = 100;
-// How much the guest of one task may write in total. A rename writes the file
-// again.
+// How much the guest of one task may write in total. A changed or renamed file
+// counts again.
 const budget = 20 * 1024 ** 3;
-// The names that the public contract accepts.
+// The names that the public contract accepts, and that Linux can give a file.
 // oxlint-disable-next-line no-control-regex -- A file name must not carry control characters.
-const valid = /^[^/\\\u0000-\u001f\u007f]{1,255}$/;
+const plain = /^[^/\\\u0000-\u001f\u007f]{1,255}$/u;
+export const valid = (name) =>
+  plain.test(name) &&
+  name.isWellFormed() &&
+  name !== "." &&
+  name !== ".." &&
+  new TextEncoder().encode(name).length <= 255;
 
 export function taskFiles({ sql, bucket, prefix, issue }) {
   sql.exec(`CREATE TABLE IF NOT EXISTS files (
@@ -16,6 +22,19 @@ export function taskFiles({ sql, bucket, prefix, issue }) {
   sql.exec(`CREATE TABLE IF NOT EXISTS files_written (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1), bytes INTEGER NOT NULL
   )`);
+  // Every link that was given out. Its upload may not have come.
+  sql.exec("CREATE TABLE IF NOT EXISTS uploads (path TEXT PRIMARY KEY)");
+  const known = () =>
+    new Map(
+      sql
+        .exec("SELECT name, etag FROM files")
+        .toArray()
+        .map(({ name, etag }) => [name, etag]),
+    );
+
+  const spent = () => sql.exec("SELECT bytes FROM files_written").toArray()[0]?.bytes ?? 0;
+
+  const drop = (name) => sql.exec("DELETE FROM files WHERE name = ?", name);
 
   return {
     list: () =>
@@ -25,40 +44,57 @@ export function taskFiles({ sql, bucket, prefix, issue }) {
         .map(({ file, name, bytes }) => ({ file, name, bytes })),
     // Record a write before it starts. False if it is over the budget.
     allow(bytes) {
-      const [row] = sql.exec("SELECT bytes FROM files_written").toArray();
-      const total = (row?.bytes ?? 0) + bytes;
+      const total = spent() + bytes;
       if (total > budget) return false;
       sql.exec("INSERT OR REPLACE INTO files_written VALUES (1, ?)", total);
       return true;
     },
-    // The guest reports every file it has now. Trust only what the bucket has.
-    async record(reported) {
-      const names = reported.filter(({ name }) => valid.test(name)).slice(0, listLimit);
+    // Whether a file that comes in parts fits. Each part counts once it comes.
+    fits: (bytes) => spent() + bytes <= budget,
+    // What a browser of the task should find on its disk, as paths below /files.
+    wanted: () => [
+      ...sql
+        .exec("SELECT path FROM uploads ORDER BY rowid")
+        .toArray()
+        .map(({ path }) => path),
+      ...[...known().keys()].map((name) => `out/${name}`),
+    ],
+    // The guest reports every file that it has stored, and which are gone. Trust only
+    // what the bucket has. A file of an earlier browser can be in neither list.
+    async record(reported, gone = []) {
+      const names = reported.filter(({ name }) => valid(name)).slice(0, listLimit);
+      const before = known();
       const found = await Promise.all(
-        names.map(async ({ name, bytes }) => {
-          const object = await bucket.head(`${prefix}out/${name}`);
-          return object?.size === bytes ? { name, bytes, etag: object.etag } : null;
+        names.map(async (file) => {
+          if (before.get(file.name) === file.etag) return file;
+          const object = await bucket.head(`${prefix}out/${file.name}`);
+          return object?.size === file.bytes && object.etag === file.etag ? file : null;
         }),
       );
       // No wait from here on, so that two reports cannot mix.
-      const known = new Map(
-        sql
-          .exec("SELECT name, etag FROM files")
-          .toArray()
-          .map(({ name, etag }) => [name, etag]),
-      );
-      const current = new Map(found.filter(Boolean).map((file) => [file.name, file]));
-      for (const [name, etag] of known)
-        if (current.get(name)?.etag !== etag) sql.exec("DELETE FROM files WHERE name = ?", name);
-      for (const { name, bytes, etag } of current.values())
-        if (known.get(name) !== etag)
-          sql.exec("INSERT INTO files VALUES (?, ?, ?, ?)", crypto.randomUUID(), name, bytes, etag);
+      const now = known();
+      for (const name of gone) drop(name);
+      for (const [index, { name }] of names.entries()) {
+        const file = found[index];
+        if (file && now.get(name) === file.etag) continue;
+        drop(name);
+        if (file)
+          sql.exec(
+            "INSERT INTO files VALUES (?, ?, ?, ?)",
+            crypto.randomUUID(),
+            name,
+            file.bytes,
+            file.etag,
+          );
+      }
     },
     // The path in the guest names no other upload, whatever the client calls it.
     async upload({ name, bytes }) {
       if (!this.allow(bytes)) return null;
       const path = `in/${crypto.randomUUID()}/${name}`;
-      return { path: `/files/${path}`, ...(await issue({ key: prefix + path, bytes })) };
+      const link = await issue({ key: prefix + path, bytes });
+      sql.exec("INSERT INTO uploads VALUES (?)", path);
+      return { path: `/files/${path}`, ...link };
     },
     async download(file) {
       const [row] = sql.exec("SELECT name, bytes, etag FROM files WHERE id = ?", file).toArray();

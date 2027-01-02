@@ -1,13 +1,13 @@
 #!/bin/bash
 # Test a browser image without a network. Build it from nothing first, or with
-# --built take the one that the build of the private Worker made. A release
+# --built take the one that the build of the Worker made. A release
 # uploads that image as it is.
 set -euo pipefail
 # Only the checks beside this one need the token.
 unset GITHUB_TOKEN
 if [[ ${1-} == --built ]]; then
 	id="$(jq --exit-status --raw-output .images.browser.localReference \
-		runtime/.cloudflare/output/v1/containers/lustret-guest/container.config.json)"
+		.cloudflare/output/v1/containers/lustret-guest/container.config.json)"
 else
 	image="$(mktemp)"
 	trap 'rm -f -- "${image}"' EXIT

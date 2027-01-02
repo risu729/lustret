@@ -122,6 +122,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
       ended: exit.promise,
       hold: () => log.push("hold"),
       report: async () => faults.report?.(),
+      keep: async () => faults.keep?.(),
       run(input, signal) {
         log.push(["run", input]);
         return Promise.race([lost.promise, Promise.try(() => run(input, signal))]);
@@ -215,7 +216,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
       wait,
     });
   };
-  // Every reply must fit the contract with the public Worker.
+  // Every reply must fit the contract with the public side.
   state.call = async (name, args = {}) => {
     const { task: _task, ...rest } = { ...args };
     return parseReply(name, await state.task.call(name, rest));
@@ -238,7 +239,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
   state.reopen();
   shared.tasks.set(id, state);
   const opened = state.task.open({ ...scope, task: id, profile });
-  // The private Worker adds the network.
+  // The Worker adds the network.
   v.parse(outputs.open_session, { ...opened, network: "default" });
   state.first = opened.next;
   return state;
@@ -458,7 +459,7 @@ test("status waits for the end of a running script", async (t) => {
   const other = await state.call("status", { operation: crypto.randomUUID() });
   assert.deepEqual(other, { refused: "no_operation" });
   assert.equal(await Promise.race([...asked, turn().then(() => "waiting")]), "waiting");
-  // The public Worker gives up after 45 seconds.
+  // The public side gives up after 45 seconds.
   assert.deepEqual(waits, [40_000, 40_000]);
   held.resolve(outcome());
   const { next, result } = await running;
@@ -892,7 +893,7 @@ test("a link needs a task, and a download also works after its end", async (t) =
   const upload = { name: "a.txt", bytes: 1 };
   assert.equal((await state.call("create_upload", upload)).path, `/files/in/${linked}/a.txt`);
   assert.deepEqual(state.names(), []);
-  const names = [".", "..", "a\uffff", "a\ud800"];
+  const names = [".", "..", "a\ud800", "結".repeat(86)];
   const refused = names.map((name) => state.call("create_upload", { ...upload, name }));
   assert.deepEqual(
     await Promise.all(refused),
@@ -1145,10 +1146,51 @@ test("close ends the task during a script and can be repeated", async (t) => {
   const state = setup(t, { run: never });
   const running = state.execute(state.first);
   await state.reached("run");
-  assert.deepEqual(await state.call("close_session"), { closed: true });
+  // The script gets some time to stop.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const closing = state.call("close_session");
+  await turn();
+  assert.equal(state.lease.aborted, false);
+  t.mock.timers.tick(minute / 2);
+  assert.deepEqual(await closing, { closed: true });
   assert.deepEqual(await running, { refused: "no_task" });
   assert.deepEqual(await state.call("close_session"), { closed: true });
   assert.deepEqual(await state.execute(state.first), { refused: "no_task" });
+});
+
+test("closing keeps the last files of a browser that is not saved", async (t) => {
+  const held = gate();
+  const state = setup(t, {
+    run: (_input, signal) => aborted(signal, { stopped: true, tabs: [] }),
+    keep: () => {
+      state.log.push("keep");
+      return held.promise;
+    },
+  });
+  const running = state.execute(state.first);
+  await state.reached("run");
+  const closing = state.call("close_session");
+  await state.reached("keep");
+  // The alarm does not stop it too early.
+  const alarm = state.until(100 + 3 * minute);
+  await turn();
+  assert.equal(state.lease.aborted, false);
+  assert(!state.names().includes("stop"));
+  held.resolve();
+  assert.deepEqual(await closing, { closed: true });
+  assert.deepEqual(await running, { refused: "no_task" });
+  await alarm;
+  assert.equal(state.lease.aborted, true);
+  assert(!state.names().includes("snapshot"));
+  assert(free(state));
+});
+
+test("files that cannot be kept do not keep the browser", async (t) => {
+  const state = setup(t, { keep: failed });
+  await state.execute(state.first);
+  assert.deepEqual(await state.call("close_session"), { closed: true });
+  assert.equal(state.lease.aborted, true);
+  assert(free(state));
 });
 
 test("close during the wait for a slot starts nothing", async (t) => {

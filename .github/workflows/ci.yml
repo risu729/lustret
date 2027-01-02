@@ -64,7 +64,7 @@ jobs:
       security-events: write  # Publish CodeQL results.
     uses: $/.github/workflows/codeql.yml
   deploy:
-    name: Deploy Workers
+    name: Deploy Worker
     needs:
       - checks
       - security
@@ -128,7 +128,7 @@ jobs:
             echo "newer=${newer}"
             echo "contents=${contents}"
           } >> "${GITHUB_OUTPUT}"
-      - name: Build the production Workers and compare them
+      - name: Build the production Worker and compare it
         id: build
         if: ${{ steps.last.outputs.newer == 'false' }}
         env:
@@ -159,13 +159,13 @@ jobs:
           kept="$(bash .github/scripts/kept-image.sh)"
           echo "kept=${kept}" >> "${GITHUB_OUTPUT}"
       # The rest of the build stays as it was compared.
-      - name: Put the kept image into the private Worker, or build a new one
+      - name: Put the kept image into the Worker, or build a new one
         if: ${{ steps.build.outputs.required == 'true' }}
         env:
           BROWSER_IMAGE: ${{ steps.image.outputs.kept }}
           NETWORKS: ${{ secrets.NETWORKS }}
         shell: bash
-        run: mise run build:runtime
+        run: mise run build:image
       # Debian can have changed since the checks, which may have built none.
       # Only they run a whole task in an image.
       - name: Test the new image
@@ -174,17 +174,7 @@ jobs:
           && !steps.image.outputs.kept }}
         shell: bash
         run: bash .github/scripts/check-image.sh --built
-      # The public Worker calls the private one. Release the private one first.
-      - name: Deploy the private Worker and its image
-        if: ${{ steps.build.outputs.required == 'true' }}
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CONTENTS: ${{ steps.build.outputs.contents }}
-          FILES_HOST: ${{ secrets.FILES_HOST }}
-        shell: bash
-        run: mise exec -- node .github/scripts/deploy.mjs runtime
-      - name: Deploy the public Worker
+      - name: Deploy the Worker and its image
         if: ${{ steps.build.outputs.required == 'true' }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -196,4 +186,4 @@ jobs:
           ACCESS_AUDIENCE: ${{ secrets.ACCESS_AUDIENCE }}
           OWNER_SUBJECT: ${{ secrets.OWNER_SUBJECT }}
         shell: bash
-        run: mise exec -- node .github/scripts/deploy.mjs mcp
+        run: mise exec -- node .github/scripts/deploy.mjs

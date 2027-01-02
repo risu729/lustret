@@ -1,4 +1,4 @@
-// Run both built Workers and the built image together, with the names, exports
+// Run the built Worker and the built image together, with the names, exports
 // and bindings of their deployment configurations. The build and the upload's
 // dry run do not compare those with the code.
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { Miniflare } from "miniflare";
 import { build, id, pack, release } from "../managed/release.fixture.mjs";
 import { verifyManaged } from "../managed/verify.mjs";
 import { docker, engine } from "./engine.mjs";
-import { ids, OBJECTS_KEY, runtimeId, signer, signingKeys, tokens } from "./signer.fixture.mjs";
+import { ids, OBJECTS_KEY, runtimeId, signer, tokens } from "./signer.fixture.mjs";
 
 const settings = {
   MCP_HOST: "mcp.example.test",
@@ -27,11 +27,13 @@ const settings = {
   OBJECTS_KEY,
 };
 
-async function built(directory, handler = assert.fail) {
-  const output = new URL(`../${directory}/.cloudflare/output/v1/workers/default/`, import.meta.url);
+const output = new URL("../.cloudflare/output/v1/", import.meta.url);
+const workerOutput = new URL("workers/default/", output);
+
+async function built(handler) {
   const [config, contents] = await Promise.all([
-    readFile(new URL("worker.config.json", output), "utf8").then(JSON.parse),
-    readFile(new URL("bundle/index.js", output), "utf8"),
+    readFile(new URL("worker.config.json", workerOutput), "utf8").then(JSON.parse),
+    readFile(new URL("bundle/index.js", workerOutput), "utf8"),
   ]);
   assert.equal(config.workersDev, false);
   assert.equal(config.previewUrls, false);
@@ -40,8 +42,7 @@ async function built(directory, handler = assert.fail) {
   const local = {
     secret: (name) => ({ type: "text", value: settings[name] }),
     "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
-    "oidc-token": (_, { audience }) =>
-      tokens(audience, directory === "mcp" ? ids.MCP_WORKER_ID : runtimeId),
+    "oidc-token": (_, { audience }) => tokens(audience, runtimeId),
   };
   const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
     name,
@@ -52,7 +53,7 @@ async function built(directory, handler = assert.fail) {
       ...config,
       assets: {
         ...config.assets,
-        directory: fileURLToPath(new URL("assets", output)),
+        directory: fileURLToPath(new URL("assets", workerOutput)),
         hasUserWorker: true,
       },
       env: Object.fromEntries(env),
@@ -107,13 +108,17 @@ chrome.tabs.onUpdated.addListener(async (tab) => {
   return { crx, receipt: verifyManaged(release(crx, Buffer.from("synthetic"))) };
 }
 
-// The release that the build contains, as the assets of the private Worker.
+// The release that the build contains, beside the files of the owner's pages.
 async function pinned() {
-  const output = new URL(".cloudflare/output/v1/workers/default/", import.meta.url);
-  const assets = new URL("assets/", output);
-  assert.deepEqual(await readdir(assets), ["pateat-managed.crx"]);
+  const assets = new URL("assets/", workerOutput);
+  assert.deepEqual((await readdir(assets)).toSorted(), [
+    "assets",
+    "desk",
+    "mcp",
+    "pateat-managed.crx",
+  ]);
   const [config, crx] = await Promise.all([
-    readFile(new URL("worker.config.json", output), "utf8").then(JSON.parse),
+    readFile(new URL("worker.config.json", workerOutput), "utf8").then(JSON.parse),
     readFile(new URL("pateat-managed.crx", assets)),
   ]);
   const { value: receipt } = config.env.PATEAT;
@@ -122,11 +127,12 @@ async function pinned() {
 }
 
 // Both Workers of the owner that managed Pateat needs, and the assets, as one Worker.
-async function managed(runtime, { crx, receipt }) {
-  Object.assign(runtime.config.env, {
+async function managed(worker, { crx, receipt }) {
+  delete worker.config.assets;
+  Object.assign(worker.config.env, {
     PATEAT: { type: "json", value: receipt },
     ASSETS: { type: "worker", worker: "recludat" },
-    SERVICE: { ...runtime.config.env.SERVICE, worker: "recludat" },
+    SERVICE: { ...worker.config.env.SERVICE, worker: "recludat" },
   });
   const contents = await readFile(new URL("vault.fixture.mjs", import.meta.url), "utf8");
   return {
@@ -155,19 +161,13 @@ async function within(what, work) {
 async function connected(t, { pateat = null } = {}) {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
-  const [front, back] = await Promise.all([
-    built("mcp", () => Response.json(keys)),
-    built("runtime", (request) => signingKeys(request) ?? assert.fail(request.url)),
-  ]);
-  const { Task } = back.config.exports;
+  const worker = await built(({ url }) => {
+    assert.equal(url, `${settings.ACCESS_ISSUER}/cdn-cgi/access/certs`);
+    return Response.json(keys);
+  });
+  const { Task } = worker.config.exports;
   const guest = JSON.parse(
-    await readFile(
-      new URL(
-        `.cloudflare/output/v1/containers/${Task.container}/container.config.json`,
-        import.meta.url,
-      ),
-      "utf8",
-    ),
+    await readFile(new URL(`containers/${Task.container}/container.config.json`, output), "utf8"),
   );
   assert.equal(guest.schedulingPolicy, "durable-object");
   assert.deepEqual(guest.ssh, { enabled: false });
@@ -191,17 +191,16 @@ async function connected(t, { pateat = null } = {}) {
   let server;
   t.after(async () => {
     try {
-      await within("The end of the Workers", server?.dispose());
+      await within("The end of the Worker", server?.dispose());
     } finally {
       await within("The end of the relay", relay.close()).finally(() =>
         rm(directory, { recursive: true }),
       );
     }
   });
-  delete back.config.assets;
-  const parts = ["PATEAT", "ASSETS", "VAULT", "VAULT_TOKEN", "SERVICE", "SERVICE_TOKEN"];
-  if (!pateat) for (const part of parts) delete back.config.env[part];
-  const vaults = pateat ? [await managed(back, pateat)] : [];
+  const parts = ["PATEAT", "VAULT", "VAULT_TOKEN", "SERVICE", "SERVICE_TOKEN"];
+  if (!pateat) for (const part of parts) delete worker.config.env[part];
+  const vaults = pateat ? [await managed(worker, pateat)] : [];
   async function serve(list) {
     await server?.dispose();
     Task.container = { images: list.map(({ name, image }) => ({ name, image })) };
@@ -209,7 +208,7 @@ async function connected(t, { pateat = null } = {}) {
       cf: false,
       containerEngine: `unix://${socket}`,
       resourcePersistencePath: join(directory, "storage"),
-      workers: [front, back, ...networks, signer, ...vaults],
+      workers: [worker, ...networks, signer, ...vaults],
     });
   }
   await serve(images);
@@ -243,8 +242,8 @@ async function connected(t, { pateat = null } = {}) {
   // What a client does with a link. It sends no login.
   const send = (url, init) => within(`The answer of ${url}`, server.dispatchFetch(url, init));
   // What the owner's page asks. A path that starts a WebSocket needs its origin.
-  const visit = (path, headers = {}, init = {}) =>
-    send(`https://${settings.MCP_HOST}${path}`, {
+  const visit = (path, headers = {}, init = {}, host = settings.MCP_HOST) =>
+    send(`https://${host}${path}`, {
       ...init,
       headers: { "cf-access-jwt-assertion": jwt, ...headers },
     });
@@ -257,6 +256,7 @@ async function connected(t, { pateat = null } = {}) {
 }
 
 const limit = { timeout: 90_000 };
+const sum = (data) => createHash("sha256").update(data).digest("hex");
 
 test("a task that is closed unused leaves nothing of its browser", limit, async (t) => {
   const { use, guests } = await connected(t);
@@ -362,10 +362,11 @@ test("a client's files reach Chrome and its downloads reach the client", limit, 
   const save = await use("execute", {
     task,
     operation: next,
-    // Longer than one part, so that Chrome's rename follows a multipart upload.
+    // Longer than one part, so that the guest sends several.
     script: `await page.evaluate(() => {
   document.body.innerHTML = "<a id=save download='結果 1.txt'>Save</a><input type=file>";
-  const large = new Blob(["synthetic ".repeat(1_000_000)]);
+  const numbers = Uint32Array.from({ length: 10_000_000 }, (_, index) => index);
+  const large = new Blob([numbers]);
   document.querySelector("a").href = URL.createObjectURL(large);
 });
 await page.click("#save");
@@ -393,21 +394,21 @@ return JSON.stringify(attached);`,
   }
   assert.deepEqual(listed(), ["shot.png", "結果 1.txt"]);
   const { file, bytes } = files.find(({ name }) => name !== "shot.png");
-  assert.equal(bytes, 10_000_000);
-  // The copy of the profile is taken without the mount.
+  assert.equal(bytes, 40_000_000);
   assert.equal((await use("close_session", { task })).closed, true);
   const { url, name } = await use("create_download", { task, file });
   assert.equal(name, "結果 1.txt");
   const download = await send(url);
   assert.equal(download.headers.get("content-disposition"), "attachment");
-  assert.equal(download.headers.get("content-length"), "10000000");
-  assert((await download.text()) === "synthetic ".repeat(1_000_000));
+  assert.equal(download.headers.get("content-length"), "40000000");
+  const numbers = Uint32Array.from({ length: 10_000_000 }, (_, index) => index);
+  assert.equal(sum(Buffer.from(await download.arrayBuffer())), sum(Buffer.from(numbers.buffer)));
   assert.equal((await send(`${url}x`)).status, 404);
   assert.equal((await send(url, { method: "PUT", body: "" })).status, 405);
-  // The host serves no tool, and the host of the tools serves no file.
+  // The host serves no tool, and the host of the tools asks for a login first.
   assert.equal((await send(`https://${settings.FILES_HOST}/mcp`)).status, 404);
-  assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 404);
-  // Many guesses from one address stop before the private Worker. The limit
+  assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 401);
+  // Many guesses from one address stop before the list of links. The limit
   // counts whole minutes, and these are too many for two of them.
   const guess = `https://${settings.FILES_HOST}/${"0".repeat(64)}`;
   const guesses = await Promise.all(Array.from({ length: 130 }, () => send(guess)));
@@ -474,7 +475,8 @@ function heard(socket, fits) {
 
 // A page of the owner in the browser of a task whose script asks for a person.
 async function helped(t, script) {
-  const { use, visit } = await connected(t);
+  const server = await connected(t);
+  const { use, visit } = server;
   const { task, next: operation } = await use("open_session", {});
   const asked = await use("execute", { task, operation, script }, true);
   const { origin, pathname: path } = new URL(asked.takeover);
@@ -511,7 +513,12 @@ async function helped(t, script) {
     const { tab } = tabs.at(-1);
     return (await use("execute", { task, operation: next, tab, script: after })).result.text;
   }
-  return { use, visit, task, origin, path, state, picture, act, goOn };
+  async function stop() {
+    const stopped = state(({ browser }) => browser === "stopped");
+    page.send(JSON.stringify({ stop: true }));
+    await stopped;
+  }
+  return { ...server, task, origin, path, state, picture, act, goOn, stop };
 }
 const click = ["m,900,600,1,0", "m,900,600,0,0"];
 
@@ -535,6 +542,12 @@ await handoff("Type something");`;
   const served = await Promise.all(files.map((file) => visit(file)));
   assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
   assert.equal((await visit(`${path}/look/api/status`)).status, 200);
+  // The package of managed Pateat is an asset too, but nobody gets it.
+  const hosts = [settings.MCP_HOST, settings.FILES_HOST];
+  const packages = await Promise.all(
+    hosts.map((host) => visit("/pateat-managed.crx", {}, {}, host)),
+  );
+  assert.deepEqual(new Set(packages.map((answer) => answer.status)), new Set([404]));
 
   // Somebody who only looks types nothing.
   const looking = await picture("look");
@@ -584,7 +597,7 @@ await handoff("Choose a file");`,
     JSON.stringify({ action: "open", paths: ["c d.txt"] }),
   );
   await send("/upload", "from outside", { "x-upload-path": "e.txt" });
-  // A large file comes in parts, which the storage behind the mount must join.
+  // A large file comes in parts, which Selkies joins.
   const large = crypto.getRandomValues(new Uint8Array(2 ** 16));
   const parts = [Buffer.concat(Array.from({ length: 160 }, () => large)), Buffer.from(large)];
   const total = parts[0].length + parts[1].length;
@@ -621,6 +634,47 @@ return page.evaluate(async () => {
   assert.deepEqual(kept.map(({ name }) => name).toSorted(), ["a b.png", "e.txt", "f.bin"]);
   await use("close_session", { task });
 });
+
+test(
+  "the next browser of a task has its files, and the copy between has none",
+  limit,
+  async (t) => {
+    const { use, send, guests, task, stop } = await helped(
+      t,
+      `await page.screenshot({ path: "/files/out/結果 1.png" });
+await handoff("Stop the browser");`,
+    );
+    const { files, next } = await use("status", { task });
+    assert.deepEqual(
+      files.map(({ name }) => name),
+      ["結果 1.png"],
+    );
+    const upload = await use("create_upload", { task, name: "a.txt", bytes: 9 });
+    assert.equal((await send(upload.url, { method: "PUT", body: "synthetic" })).status, 201);
+    await stop();
+    const again = await use("execute", {
+      task,
+      operation: next,
+      script: `await page.evaluate(() => {
+  document.body.innerHTML = "<input type=file multiple>";
+});
+await page.setInputFiles("input", ["/files/out/結果 1.png", ${JSON.stringify(upload.path)}]);
+return page.evaluate(() => {
+  const { files } = document.querySelector("input");
+  return Array.from(files, ({ name, size }) => name + " " + size).join();
+});`,
+    });
+    assert.equal(again.result.text, `結果 1.png ${files[0].bytes},a.txt 9`);
+    // The same version keeps its ID.
+    assert.deepEqual(again.files, files);
+    const copy = guests().at(-1)[1];
+    assert.match(copy, /^workerd-container-snap-/u);
+    const folders = ["/files/in", "/files/out", "/var/lib/lustret/files"];
+    const find = ["--user", "0:0", "--entrypoint", "/usr/bin/find", copy, ...folders];
+    assert.equal(await docker("run", "--rm", "--network", "none", ...find), folders.join("\n"));
+    await use("close_session", { task });
+  },
+);
 
 test("only the managed extension reaches the vault and its service", limit, async (t) => {
   const { use, asked } = await connected(t, { pateat: synthetic() });
