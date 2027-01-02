@@ -168,9 +168,24 @@ The [local run](lustret.md#building-the-worker) uses real Chrome against the
 local R2 of the Workers runtime. It downloads 40 MB in two parts and compares
 the SHA-256 after the task has ended. It also saves a screenshot, attaches it
 and an upload to a page, does that again in the next browser of the task and
-looks for files in the copy between the two. The checks do not cover a real
-Cloudflare Container, where neither the speed nor the longest possible request
-has been measured.
+looks for files in the copy between the two.
+
+One task with a synthetic profile ran in the deployed Container on 2027-01-02
+UTC, 20 minutes after the release. Every SHA-256 was the same on both sides, and
+the log had no failure:
+
+- An upload of 50 MB took 7.6 seconds from a cloud machine. The first script
+  gave it to a page.
+- The page then downloaded 300 MB of random bytes, which makes ten parts. The
+  script took 12.8 seconds. The whole operation took 27.8, so getting the upload
+  and storing the download took 15 at most. The reply listed the file. A client
+  fetched it in 21 seconds.
+- A script that saves a screenshot into `out/` took 0.4 seconds in total.
+- After three minutes without use the browser was saved in 8.6 seconds. The next
+  one had all files again, and its first script was done 5.9 seconds after the
+  call.
+
+The longest possible request and files above 300 MB have not been measured.
 
 #### The earlier mount
 
