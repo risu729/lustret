@@ -230,7 +230,7 @@ serve:ends) until test -e end; do sleep 0.05; done ;;
 serve:*) exec sleep 30 ;;
 pair:silent) exit 0 ;;
 pair:refused) echo "Pairing code: AB-12"; exit 3 ;;
-pair:waits) echo "Pairing code: AB-12"; exec sleep 30 ;;
+pair:waits | pair:dies) echo "Pairing code: AB-12"; exec sleep 30 ;;
 pair:*) echo "Pairing code: AB-12" ;;
 esac
 "#;
