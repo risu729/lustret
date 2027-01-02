@@ -226,12 +226,11 @@ mod tests {
 test "$HOME" = "$STATE" && test "$(pwd)" = "$STATE" || exit 9
 case "$1:$MODE" in
 serve:dies) exit 0 ;;
-serve:ends) until test -e paired; do sleep 0.05; done ;;
+serve:ends) until test -e end; do sleep 0.05; done ;;
 serve:*) exec sleep 30 ;;
 pair:silent) exit 0 ;;
 pair:refused) echo "Pairing code: AB-12"; exit 3 ;;
 pair:waits) echo "Pairing code: AB-12"; exec sleep 30 ;;
-pair:ends) echo "Pairing code: AB-12"; echo >paired ;;
 pair:*) echo "Pairing code: AB-12" ;;
 esac
 "#;
@@ -296,7 +295,7 @@ esac
             ("closed", true),
             ("silent", false),
             ("refused", false),
-            // The server ends after the pairing.
+            // The server ends after the start.
             ("ends", true),
             ("deaf", false),
             ("stale", false),
@@ -316,6 +315,7 @@ esac
             let end = Instant::now() + Duration::from_secs(1);
             assert_eq!(relay.connect(&mut browser, end).await, want);
             if mode == "ends" {
+                fs::write(state.join("end"), "").unwrap();
                 timeout(Duration::from_secs(1), relay.gone()).await.unwrap();
             }
             if mode == "pairs" {
