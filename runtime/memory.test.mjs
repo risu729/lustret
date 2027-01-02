@@ -72,38 +72,32 @@ test("a guest that does not stop holds nothing up for long", async () => {
   await stopping;
 });
 
-// The real script, on the memory of this machine.
-test(
-  "the guest tells new peaks until it is stopped",
-  { skip: process.platform !== "linux" },
-  async (t) => {
-    const heard = Promise.withResolvers();
-    let code = null;
-    const { lines, pending, watch } = watched(async (argv) => {
-      assert(argv.includes("--reuid=10004") && argv.includes("--bounding-set=-all"));
-      const child = spawn("/bin/bash", ["-c", argv.at(-1)], { stdio: ["pipe", "pipe", "inherit"] });
-      t.onTestFinished(() => child.kill(9));
-      child.stdout.once("data", heard.resolve);
-      const exitCode = new Promise((resolve) => {
-        child.on("close", (found) => {
-          code = found;
-          resolve(found);
-        });
+// guest/supervisor/src/memory.rs has the tests of what it measures.
+test("the guest measures until it is stopped", async (t) => {
+  const heard = Promise.withResolvers();
+  let code = null;
+  const { lines, pending, watch } = watched(async (argv) => {
+    assert(argv.includes("--reuid=10004") && argv.includes("--bounding-set=-all"));
+    assert.deepEqual(argv.slice(-2), ["/opt/lustret/role", "memory"]);
+    const script = "echo 16 32 7950 0; cat; exit 0";
+    const child = spawn("/bin/sh", ["-c", script], { stdio: ["pipe", "pipe", "inherit"] });
+    t.onTestFinished(() => child.kill(9));
+    child.stdout.once("data", heard.resolve);
+    const exitCode = new Promise((resolve) => {
+      child.on("close", (found) => {
+        code = found;
+        resolve(found);
       });
-      const [stdout, stdin] = [Readable.toWeb(child.stdout), Writable.toWeb(child.stdin)];
-      return { exitCode, stdout, stdin };
     });
-    await heard.promise;
-    await turn();
-    assert.deepEqual(lines, []);
-    await watch.stop();
-    // It has ended before a copy of the disk can be made.
-    assert.equal(code, 0);
-    await Promise.all(pending);
-    assert.equal(lines.length, 1);
-    const [[message, { used, filled, total, killed }]] = lines;
-    assert.equal(message, "memory used");
-    assert(used > 0 && used <= total && filled > 0 && filled <= total);
-    assert(killed === null || killed >= 0);
-  },
-);
+    const [stdout, stdin] = [Readable.toWeb(child.stdout), Writable.toWeb(child.stdin)];
+    return { exitCode, stdout, stdin };
+  });
+  await heard.promise;
+  await turn();
+  assert.deepEqual(lines, []);
+  await watch.stop();
+  // It has ended before a copy of the disk can be made.
+  assert.equal(code, 0);
+  await Promise.all(pending);
+  assert.deepEqual(lines, [["memory used", { used: 16, filled: 32, total: 7950, killed: 0 }]]);
+});

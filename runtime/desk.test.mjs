@@ -47,14 +47,22 @@ test("a page that only looks sends nothing but what the picture needs", () => {
 function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(137) } = {}) {
   const ended = Promise.withResolvers();
   const asked = [];
-  const state = { asked, ended, lease: new AbortController() };
+  const state = { asked, ended, lease: new AbortController(), passwords: [] };
   state.container = {
     async exec(argv, { user, signal }) {
-      assert.deepEqual([argv.at(-3), user], ["desk", "0:0"]);
-      state.passwords = argv.slice(-2);
+      assert.deepEqual([argv.at(-1), user], ["desk", "0:0"]);
       signal.addEventListener("abort", () => ended.resolve(exit()), { once: true });
       await exec();
-      return { exitCode: ended.promise };
+      let text = "";
+      const stdin = new WritableStream({
+        write(chunk) {
+          text += new TextDecoder().decode(chunk);
+        },
+        close() {
+          state.passwords = text.trimEnd().split("\n");
+        },
+      });
+      return { exitCode: ended.promise, stdin };
     },
     getTcpPort(port) {
       assert.equal(port, 8082);

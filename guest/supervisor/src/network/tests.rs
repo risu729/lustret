@@ -5,6 +5,7 @@ use std::time::Instant;
 use futures_util::StreamExt;
 use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::client::conn::http1::{SendRequest, handshake};
+use tokio::net::TcpSocket;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as Opening};
@@ -401,6 +402,7 @@ async fn stops_at_the_window() {
     .await;
     let runtime = Runtime {
         address: Some(runtime),
+        patience: PATIENCE,
     };
     let mut tunnel = runtime.dial("shop.example.com:443").await.unwrap();
     let write = tokio::spawn(async move { tunnel.write_all(&vec![0; 2 * WINDOW]).await });
@@ -437,6 +439,7 @@ async fn refuses_more_than_the_window() {
     .await;
     let mut tunnel = Runtime {
         address: Some(runtime),
+        patience: PATIENCE,
     }
     .dial("shop.example.com:443")
     .await
@@ -532,6 +535,88 @@ async fn repeats_a_request_that_met_a_closed_connection() {
     let answer = client.send_request(request).await.unwrap();
     assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
     assert_eq!(asked.lock().unwrap().len(), 3);
+}
+
+/// Pateat's requests change something, so none of them could be repeated.
+#[tokio::test]
+async fn never_sends_a_request_of_pateat_on_an_old_connection() {
+    let runtime = listen(|mut stream| async move {
+        read_head(&mut stream).await;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            .await
+            .unwrap();
+        let _ = stream.read_u8().await;
+    })
+    .await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = listener.local_addr().unwrap();
+    tokio::spawn(Network::new(Some(runtime)).serve(listener));
+    let mut client = chrome(proxy, Way::Forward).await;
+    for _ in 0..3 {
+        client.ready().await.unwrap();
+        let request = post(Way::Forward, VAULT, "/vault", Empty::<Bytes>::new());
+        let answer = client.send_request(request).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(answer.into_body().collect().await.unwrap().to_bytes(), "ok");
+    }
+}
+
+/// The runtime accepts the connection and then says nothing.
+#[tokio::test]
+async fn gives_up_on_a_silent_runtime() {
+    let silent = listen(|stream| async move {
+        std::future::pending::<()>().await;
+        drop(stream);
+    })
+    .await;
+    let runtime = Runtime {
+        address: Some(silent),
+        patience: Duration::from_millis(100),
+    };
+    let dialed = runtime.dial("shop.example.com:443");
+    let dialed = timeout(Duration::from_secs(5), dialed).await.unwrap();
+    assert!(!dialed.err().unwrap().is::<Refused>());
+}
+
+/// What the kernel has not taken yet must not count as sent.
+#[tokio::test]
+async fn flushes_only_once_everything_has_left() {
+    let size = 64 << 10;
+    let socket = TcpSocket::new_v4().unwrap();
+    // The system then takes only a part of it.
+    socket.set_recv_buffer_size(4 << 10).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(1).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (read, reading) = oneshot::channel::<()>();
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        reading.await.unwrap();
+        let mut total = 0;
+        while total < size {
+            total += socket.next().await.unwrap().unwrap().len();
+        }
+        (total, socket)
+    });
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_send_buffer_size(4 << 10).unwrap();
+    let stream = socket.connect(address).await.unwrap();
+    let (socket, _) = tokio_tungstenite::client_async("ws://network.test/", stream)
+        .await
+        .unwrap();
+    let mut tunnel = Tunnel::new(socket);
+    assert_eq!(tunnel.write(b"").await.unwrap(), 0);
+    tunnel.write_all(&vec![0; size]).await.unwrap();
+    let early = timeout(Duration::from_millis(100), tunnel.flush()).await;
+    assert!(early.is_err(), "flushed before the other side took it");
+    read.send(()).unwrap();
+    timeout(Duration::from_secs(5), tunnel.flush())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(peer.await.unwrap().0, size);
 }
 
 #[tokio::test]
