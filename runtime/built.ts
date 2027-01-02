@@ -306,9 +306,18 @@ try {
   left = await files.read(note);
 } catch {}
 await files.write(note, "a note for the next task");
-return [await page.textContent("h1"), await page.screenshot(), left];`,
+const colored = await page.evaluate(() => {
+  const draw = document.createElement("canvas").getContext("2d");
+  draw.font = "32px sans-serif";
+  draw.fillText("😀", 0, 40);
+  const { data } = draw.getImageData(0, 0, 64, 64);
+  return data.some((value, at) => at % 4 === 0 && value !== data[at + 2]);
+});
+return [await page.textContent("h1"), await page.screenshot(), left, colored ? "emoji in color" : "no emoji"];`,
     });
     assert.match(result.text, /nothing left/u);
+    // Chrome found the emoji font.
+    assert.match(result.text, /emoji in color/u);
     assert.equal(images[0].mimeType, "image/png");
     assert.match(result.text, new RegExp(heading, "u"));
     assert.equal(tabs.at(-1).title, "Order");
