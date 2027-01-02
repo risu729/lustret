@@ -3,25 +3,31 @@ import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
 import { containerGuest } from "./container.ts";
 
+type Options = Parameters<typeof containerGuest>[0];
+type Launch = Parameters<ReturnType<typeof containerGuest>["start"]>[0]["launch"];
+
 const digest = `sha256:${"a".repeat(64)}`;
 const image = `registry.example/browser@${digest}`;
 const copy = `copy ${digest}`;
 const fixed = {
-  instance: "standard-1",
+  instance: "standard-1" as const,
   entrypoint: ["/usr/bin/sleep", "infinity"],
   enableInternet: false,
 };
-const fresh = { kind: "fresh" };
+const fresh: Launch = { kind: "fresh" };
 const lost = { name: "Error", message: "Lost container" };
 
 // A process that has ended already.
 const quick = (code, text = "") => ({ exitCode: code, stdout: new Response(text).body });
 
-// What the guest does with the files of the task, as sync.test.mjs does in detail.
-function filesystem({ answer = () => [] }) {
+// What the guest does with the files of the task, as sync.test.ts does in detail.
+interface Faults {
+  answer?: (name: string, given: any) => unknown;
+}
+function filesystem({ answer = () => [] }: Faults) {
   const steps = [];
   const screens = [];
-  const memory = Promise.withResolvers();
+  const memory = Promise.withResolvers<ReadableStreamDefaultController>();
   return {
     steps,
     screens,
@@ -34,11 +40,11 @@ function filesystem({ answer = () => [] }) {
       }
       if (argv.at(-1).includes("exec rm -rf")) return quick(0);
       if (argv.at(-1) !== "files") return null;
-      const order = Promise.withResolvers();
+      const order = Promise.withResolvers<object>();
       const text = order.promise.then(async (given) => {
         const [name] = Object.keys(given);
         steps.push(name);
-        const lines = await answer(name, given[name]);
+        const lines = (await answer(name, given[name])) as unknown[];
         return lines.map((line) => `${JSON.stringify(line)}\n`).join("");
       });
       const stdin = new WritableStream({
@@ -55,6 +61,14 @@ function filesystem({ answer = () => [] }) {
   };
 }
 
+interface Setup extends Faults {
+  connect?: (given: any) => Promise<unknown>;
+  install?: (given: any) => Promise<unknown>;
+  begin?: (...args: any[]) => Promise<any>;
+  destroy?: () => Promise<void>;
+  wanted?: string[];
+  lender?: (...args: any[]) => object;
+}
 // A synthetic Container whose supervisor reports started at once. running and
 // monitor follow Cloudflare's reference.
 function setup({
@@ -65,7 +79,7 @@ function setup({
   wanted = [],
   lender = () => assert.fail("Nothing to move"),
   ...faults
-} = {}) {
+}: Setup = {}) {
   const lines = [];
   const recorded = [];
   const files = filesystem(faults);
@@ -73,13 +87,13 @@ function setup({
   const signals = [];
   const outputs = [];
   const lease = new AbortController();
-  let exited;
+  let exited: PromiseWithResolvers<void>;
   const container = {
     running: false,
     start(options) {
       if (container.running) throw new Error("already running");
       container.running = true;
-      exited = Promise.withResolvers();
+      exited = Promise.withResolvers<void>();
       calls.push(["start", options]);
     },
     monitor: () => exited.promise,
@@ -89,7 +103,7 @@ function setup({
       if (process) return process;
       if (argv.includes("desk")) {
         files.screens.push("open");
-        const { promise, resolve } = Promise.withResolvers();
+        const { promise, resolve } = Promise.withResolvers<number>();
         const end = () => {
           files.screens.push("end");
           resolve(137);
@@ -128,19 +142,19 @@ function setup({
     },
   };
   const guest = containerGuest({
-    container,
+    container: container as unknown as Options["container"],
     image,
-    instance: "standard-1",
+    instance: "standard-1" as unknown as Options["instance"],
     async connect(given) {
-      calls.push(["connect", given.container === container]);
+      calls.push(["connect", (given.container as unknown) === container]);
       await connect(given);
     },
     async install(given) {
-      calls.push(["install", given.container === container]);
+      calls.push(["install", (given.container as unknown) === container]);
       await install(given);
     },
-    files: { wanted: () => wanted, record: async (...args) => recorded.push(args) },
-    lender,
+    files: { wanted: () => wanted, record: async (...args) => void recorded.push(args) },
+    lender: lender as Options["lender"],
     log: (message) => lines.push(message),
   });
   return {
@@ -154,7 +168,7 @@ function setup({
     recorded,
     signals,
     names: () => calls.map(([name, detail]) => (name === "exec" ? detail : name)),
-    start: (launch = fresh) =>
+    start: (launch: Launch = fresh) =>
       guest.start({ launch, lease: lease.signal, waitUntil() {}, begin, changed() {} }),
     crash(error) {
       container.running = false;
@@ -189,7 +203,7 @@ test("the most memory of a Container is logged once it ends", async () => {
 });
 
 test("Chrome waits for Pateat, and neither for the screen nor for earlier files", async () => {
-  const installed = Promise.withResolvers();
+  const installed = Promise.withResolvers<void>();
   const { files, start } = setup({
     install: () => installed.promise,
     wanted: ["out/a"],
@@ -231,7 +245,7 @@ function confirm({ container, outputs }) {
     const process = await exec(argv, options);
     if (argv.at(-1) !== "supervisor") return process;
     const output = outputs.at(-1);
-    const exit = Promise.withResolvers();
+    const exit = Promise.withResolvers<number>();
     const stdin = new WritableStream({
       write(chunk) {
         const line = new TextDecoder().decode(chunk);
@@ -326,7 +340,7 @@ test("a restore names the copy and no image", async () => {
   assert.deepEqual(calls[0][1], { containerSnapshot: { id: "copy" }, ...fixed });
 });
 
-// It cannot be started here. move.test.mjs moves real files.
+// It cannot be started here. move.test.ts moves real files.
 function outdated() {
   const asked = [];
   const begun = [];
@@ -342,7 +356,7 @@ function outdated() {
   const fixture = setup({ lender, begin: async (emptied) => begun.push(emptied) });
   return { ...fixture, asked, begun };
 }
-const old = { kind: "restore", snapshot: `old sha256:${"b".repeat(64)}` };
+const old: Launch = { kind: "restore", snapshot: `old sha256:${"b".repeat(64)}` };
 const tries = [["old", ["start"]], "end", ["old", ["start"]], "end"];
 
 test("a copy from another image is moved before anything else", async () => {
@@ -381,9 +395,9 @@ test("a copy that is only slow to move is never given up", { timeout: 5000 }, as
   const begun = [];
   const fixture = setup({ lender: endless, begin: async (emptied) => begun.push(emptied) });
   const { exec } = fixture.container;
-  fixture.container.exec = async (argv, options) => {
+  fixture.container.exec = async (argv, options): Promise<any> => {
     if (!argv.at(-1).includes("/home/guest/profile.")) return exec(argv, options);
-    const ended = Promise.withResolvers();
+    const ended = Promise.withResolvers<number>();
     if (/mkdir|rm -rf/u.test(argv.at(-1))) ended.resolve(0);
     return { exitCode: ended.promise, stdin: new WritableStream(), kill: ended.resolve };
   };
@@ -451,7 +465,7 @@ for (const step of ["connect", "install"])
     assert(!files.screens.includes("chrome"));
   });
 
-const crashed = { kind: "restore", snapshot: copy };
+const crashed: Launch = { kind: "restore", snapshot: copy };
 for (const [when, faults] of Object.entries({
   "before the network": { connect: () => new Promise(() => {}) },
   "during the preparation": { install: () => new Promise(() => {}) },

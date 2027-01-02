@@ -4,7 +4,7 @@ import { answerService } from "./service.ts";
 
 const extension = "abcdefghijklmnop".repeat(2);
 const url = "http://pateat.invalid/v1/settings";
-const request = (address, { method = "POST", body, ...headers } = {}) =>
+const request = (address, { method = "POST", body, ...headers }: Record<string, string> = {}) =>
   new Request(address, {
     method,
     headers: { origin: `chrome-extension://${extension}`, "pateat-method": "GET", ...headers },

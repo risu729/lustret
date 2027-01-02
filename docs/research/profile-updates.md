@@ -92,7 +92,7 @@ The first use after an update moves the profile directory once, without
 `Default/Cache` and `Default/Code Cache`. Chrome fills those two again, and they
 seem to be [most of a profile](#a-large-profile-came-too-late).
 Everything else moves, because a list of what to keep could miss what a later
-Chrome adds. The code is in [move.mjs](../../runtime/move.ts).
+Chrome adds. The code is in [move.ts](../../runtime/move.ts).
 
 1. The task holds the profile and has started its Container from the current
    image. Neither Container gets internet access during the copy.

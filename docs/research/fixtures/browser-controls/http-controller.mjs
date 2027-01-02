@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { operations } from "../../../../runtime/operations.ts";
-import { nodeStorage } from "../../../../runtime/test-storage.mjs";
+import { nodeStorage } from "../../../../runtime/test-storage.ts";
 assert.equal(import.meta.dirname, "/controls");
 assert.equal(process.cwd(), "/work");
 assert(process.connected);
