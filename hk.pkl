@@ -28,7 +28,13 @@ local picked =
 
 steps = (picked) {
   ["cargo-clippy"] = (helpers.builtins().cargo_clippy) {
-    glob = List("guest/supervisor/**/*.rs", "guest/supervisor/Cargo.*", "guest/chrome.lock")
+    glob =
+      List(
+        "guest/supervisor/**/*.rs",
+        "guest/supervisor/*.toml",
+        "guest/supervisor/Cargo.lock",
+        "guest/chrome.lock",
+      )
     check =
       "cargo clippy --locked --manifest-path guest/supervisor/Cargo.toml --all-targets -- --deny warnings"
   }
