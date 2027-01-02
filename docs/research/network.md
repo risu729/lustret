@@ -222,7 +222,8 @@ one task after another to get a better address.
 [Issue 240](https://github.com/risu729/lustret/issues/240) recorded that the
 sign-in of `accounts.x.ai` ended differently on each exit on 2026-12-31. On
 2027-01-02 at 15:34 UTC a new task per exit asked once for public pages of the
-site. It started no sign-in.
+site, `/sign-in` with a `fetch` from the site's own `robots.txt`, so that no
+form opened. It started no sign-in.
 
 | Exit | 2026-12-31, in a sign-in | 2027-01-02, pages only |
 | --- | --- | --- |
