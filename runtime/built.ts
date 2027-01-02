@@ -276,9 +276,15 @@ test("a task that is closed unused leaves nothing of its browser", limit, async 
     await sleep(100);
   assert.equal((await use("close_session", { task })).closed, true);
   const next = await use("open_session", { profile });
-  const script = "return page.url();";
+  const script =
+    "return 'sees ' + await page.evaluate(() => navigator.webdriver + ' ' + innerHeight);";
   const { result } = await use("execute", { task: next.task, operation: next.next, script });
   assert.equal(result.loginsLost, undefined);
+  // A site cannot tell by this value that Chrome is controlled, and no bar that
+  // warns of the flag for it takes a part of the page.
+  const [, webdriver, height] = /sees (\w+) (\d+)/u.exec(result.text);
+  assert.equal(webdriver, "false");
+  assert.ok(Number(height) > 960, height);
   await use("close_session", { task: next.task });
   // The second one started before its script too, and not again for that.
   assert.deepEqual(
@@ -422,6 +428,34 @@ return JSON.stringify(attached);`,
   const guesses = await Promise.all(Array.from({ length: 130 }, () => send(guess)));
   const answers = new Set(guesses.map(({ status }) => status));
   assert.deepEqual(answers, new Set([404, 429]));
+});
+
+// Chrome's own settings page deletes the data. No other test runs the script there.
+test("Chrome deletes the data of one site only", limit, async (t) => {
+  const { use } = await connected(t);
+  const { task, next: first } = await use("open_session", {});
+  const read = `await page.evaluate(() => [document.cookie, localStorage.getItem("kept")])`;
+  const look = (write = "") => `const found = [];
+for (const site of ["shop.example.com", "other.example.net"]) {
+  await page.goto("http://" + site + "/");
+  ${write}
+  found.push(${read});
+}
+return JSON.stringify(found);`;
+  const write = `await page.evaluate(() => {
+  document.cookie = "kept=yes; max-age=9000";
+  localStorage.setItem("kept", "yes");
+});`;
+  const seeded = await use("execute", { task, operation: first, script: look(write) });
+  const data = ["kept=yes", "yes"];
+  assert.deepEqual(JSON.parse(seeded.result.text.split("\n")[0]), [data, data]);
+  const confirm = "example.com";
+  const site = `shop.${confirm}`;
+  const cleared = await use("clear_site_data", { task, operation: seeded.next, site, confirm });
+  assert.equal(cleared.operation.failed, false);
+  const { result } = await use("execute", { task, operation: cleared.next, script: look() });
+  assert.deepEqual(JSON.parse(result.text.split("\n")[0]), [["", null], data]);
+  await use("close_session", { task });
 });
 
 test("Chrome reaches sites by name through the network of its task", limit, async (t) => {

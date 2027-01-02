@@ -59,6 +59,18 @@ test("deletes one site", async () => {
   assert.equal(listeners.size, 0);
 });
 
+// As Chrome lists the browse extension in every browser of Lustret.
+test("leaves extensions alone", async () => {
+  const extension = site(undefined, ["chrome-extension://synthetic/"], 0);
+  const own = site("example.test", ["https://example.test/"]);
+  const { clear, sent } = page([[extension, own], [extension]]);
+  assert.equal(await clear(), true);
+  assert.deepEqual(sent, [
+    ["clearSiteGroupDataAndCookies", "key of example.test"],
+    ["setOriginPermissions", "https://example.test/", null, "default"],
+  ]);
+});
+
 test("also deletes what belongs to the name with the root's dot", async () => {
   const own = [
     site("example.test", ["https://example.test/"]),
