@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { fetchManaged } from "./fetch.mjs";
 import { build, digest, id, pack, release as releaseOf, version } from "./release.fixture.mjs";
 

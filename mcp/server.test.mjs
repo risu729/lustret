@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { test, vi } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { generateKeyPair, SignJWT } from "jose";
 import { createApp } from "./server.mjs";
@@ -144,7 +144,7 @@ async function connected(t, call) {
       fetch: (url, init) => ask(new Request(url, init), env),
     }),
   );
-  t.after(() => client.close());
+  t.onTestFinished(() => client.close());
   return { calls, client, use: (name, args) => client.callTool({ name, arguments: args }) };
 }
 
@@ -604,7 +604,7 @@ test("A long page title does not hide the reply", async (t) => {
 });
 
 test("Arguments outside the contract never reach the runtime or come back", async (t) => {
-  const notes = t.mock.method(console, "log", () => {}).mock;
+  const notes = vi.spyOn(console, "log").mockImplementation(() => {}).mock;
   const { use, calls } = await connected(t, () => assert.fail("The runtime was called"));
   const secret = "sentinel";
   const run = examples.execute[0];
@@ -637,7 +637,7 @@ test("Arguments outside the contract never reach the runtime or come back", asyn
     }),
   );
   assert.equal(calls.length, 0);
-  const lines = notes.calls.map(({ arguments: [line] }) => line);
+  const lines = notes.calls.map(([line]) => line);
   assert(lines.some(({ message, tool }) => message === "arguments refused" && tool === "execute"));
   assert(!JSON.stringify(lines).includes(secret));
 });
@@ -702,8 +702,8 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
 test("A failed or slow runtime never looks like an operation that did nothing", async (t) => {
   let call = lost;
   const { use, calls } = await connected(t, () => call());
-  const errors = t.mock.method(console, "error", () => {}).mock;
-  const notes = t.mock.method(console, "log", () => {}).mock;
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {}).mock;
+  const notes = vi.spyOn(console, "log").mockImplementation(() => {}).mock;
   const unsure = /may have run or may still run.*Call status/u;
   await Promise.all(
     Object.entries(examples).map(async ([name, [args]]) => {
@@ -715,11 +715,11 @@ test("A failed or slow runtime never looks like an operation that did nothing", 
   );
 
   // The log names each call that failed.
-  const logged = errors.calls.map(({ arguments: [line] }) => [line.message, line.tool, line.task]);
+  const logged = errors.calls.map(([line]) => [line.message, line.tool, line.task]);
   const expected = Object.entries(examples).map(([name, [args]]) => ["no answer", name, args.task]);
   assert.deepEqual(new Set(logged.map(String)), new Set(expected.map(String)));
 
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const before = calls.length;
   const reached = Promise.withResolvers();
   const running = Promise.withResolvers();
@@ -732,15 +732,14 @@ test("A failed or slow runtime never looks like an operation that did nothing", 
     answered = true;
   });
   await reached.promise;
-  t.mock.timers.tick(44_999);
+  vi.advanceTimersByTime(44_999);
   await setImmediate();
   assert.equal(answered, false);
-  t.mock.timers.tick(1);
+  vi.advanceTimersByTime(1);
   assert.match((await slow).content[0].text, unsure);
-  assert.deepEqual(
-    notes.calls.map(({ arguments: args }) => args),
-    [[{ message: "no answer yet", tool: "execute", task: examples.execute[0].task }]],
-  );
+  assert.deepEqual(notes.calls, [
+    [{ message: "no answer yet", tool: "execute", task: examples.execute[0].task }],
+  ]);
   // A late failure has no caller left. The Worker sends nothing twice.
   running.reject(new Error("late"));
   await setImmediate();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { lastPage, runScript } from "./script.mjs";
 
 const front = "await page.bringToFront()";

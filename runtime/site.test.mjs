@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import { siteOf } from "./site.mjs";
 
 test("a host belongs to its registrable domain", () => {

@@ -15,14 +15,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
-import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { test } from "vitest";
 import { moveProfile, profileLoan } from "./move.mjs";
 
 // A Container whose guest commands run here, with its own home directory.
 async function guest(t, { change = (_step, process) => process } = {}) {
   const home = await mkdtemp(join(tmpdir(), "lustret-move-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  t.onTestFinished(() => rm(home, { recursive: true, force: true }));
   const started = [];
   const steps = [];
   const container = {
@@ -41,7 +41,7 @@ async function guest(t, { change = (_step, process) => process } = {}) {
       steps.push(step);
       const child = spawn("/bin/bash", ["-c", script], { stdio: ["pipe", "pipe", "ignore"] });
       // Nobody reads the rest of a refused archive, so tar would wait for ever.
-      t.after(() => {
+      t.onTestFinished(() => {
         child.stdout.destroy();
         child.kill(9);
       });

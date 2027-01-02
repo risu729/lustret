@@ -183,7 +183,7 @@ user namespaces, and Xvfb and the shared libraries needed by Chrome on the host.
 
 ```sh
 cargo test --locked --manifest-path guest/supervisor/Cargo.toml
-node --test guest/*.test.mjs
+vitest run --project unit guest/
 python3 -B -m unittest discover -s guest -p 'test_*.py'
 docker build --platform linux/amd64 --pull --no-cache -t lustret-browser:test guest
 docker run --rm --network none lustret-browser:test browse --version

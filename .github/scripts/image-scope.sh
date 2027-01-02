@@ -12,7 +12,7 @@ fi
 if git rev-parse --quiet --verify --end-of-options "${base}^{tree}" >/dev/null &&
 	git diff --quiet --no-ext-diff "${base}" HEAD -- \
 		guest managed runtime mcp cloudflare.config.ts vite.config.ts \
-		package.json bun.lock bunfig.toml mise.toml mise.lock \
+		package.json bun.lock bunfig.toml mise.toml mise.lock vitest.config.ts \
 		.github/workflows/ci.yml \
 		.github/scripts/image-scope.sh .github/scripts/check-image.sh \
 		':(exclude)*.test.mjs' ':(exclude)guest/test_*.py' ':(exclude)*/README.md'; then

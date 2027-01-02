@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
+import { test, vi } from "vitest";
 import * as v from "valibot";
 import { outputs, parseReply } from "../mcp/tools.mjs";
 import { ownerBrowsers } from "./browsers.mjs";
@@ -333,45 +333,47 @@ test("the log tells how a browser and its operations went, and nothing else", as
   assert.deepEqual(await state.execute(third), { refused: "no_task" });
 });
 
-test("the log has the reason of every failure that a reply leaves out", async (t) => {
-  await t.test("a start", async (st) => {
-    const { first, execute, lines } = setup(st, { start: failed });
-    assert.deepEqual(await execute(first), { refused: "no_task" });
-    const operation = { operation: first, kind: "execute", ms: 0 };
-    assert.deepEqual(lines, [["browser not started", operation, "synthetic"]]);
-  });
-  await t.test("a script", async (st) => {
-    const { first, execute, lines } = setup(st, { run: failed });
-    assert.deepEqual(await execute(first), { refused: "no_task" });
-    const operation = { operation: first, kind: "execute", ms: 0 };
-    assert.deepEqual(lines.at(-1), ["operation lost", operation, "synthetic"]);
-  });
-  await t.test("a script that never stops", async (st) => {
-    const state = setup(st, { run: never });
-    const running = state.execute(state.first);
-    await state.reached("run");
-    await state.until(state.at + 15 * minute);
-    assert.deepEqual(await running, { refused: "no_task" });
-    const messages = state.lines.map((line) => line.toSpliced(1, 1));
-    const given = ["operation given up", "failure"];
-    assert.deepEqual(messages, [["browser started"], given, ["operation lost"]]);
-  });
-  await t.test("a save and a stop", async (st) => {
-    const state = setup(st, { snapshot: failed });
-    await state.execute(state.first);
-    state.faults.stop = failed;
-    await state.until(state.at + 3 * minute);
-    await Promise.all(state.pending);
-    const found = state.lines.filter(([, , error]) => error).map(([message]) => message);
-    assert.deepEqual(new Set(found), new Set(["browser not saved", "browser not stopped"]));
-  });
-  await t.test("a new instance", async (st) => {
-    const state = setup(st);
-    await state.execute(state.first);
-    state.lines.length = 0;
-    state.reopen();
-    assert.deepEqual(state.lines, [["browser left by an earlier instance", {}, "failure"]]);
-  });
+test("the log has the reason of every failure that a reply leaves out: a start", async (t) => {
+  const { first, execute, lines } = setup(t, { start: failed });
+  assert.deepEqual(await execute(first), { refused: "no_task" });
+  const operation = { operation: first, kind: "execute", ms: 0 };
+  assert.deepEqual(lines, [["browser not started", operation, "synthetic"]]);
+});
+
+test("the log has the reason of every failure that a reply leaves out: a script", async (t) => {
+  const { first, execute, lines } = setup(t, { run: failed });
+  assert.deepEqual(await execute(first), { refused: "no_task" });
+  const operation = { operation: first, kind: "execute", ms: 0 };
+  assert.deepEqual(lines.at(-1), ["operation lost", operation, "synthetic"]);
+});
+
+test("the log has the reason of every failure that a reply leaves out: a script that never stops", async (t) => {
+  const state = setup(t, { run: never });
+  const running = state.execute(state.first);
+  await state.reached("run");
+  await state.until(state.at + 15 * minute);
+  assert.deepEqual(await running, { refused: "no_task" });
+  const messages = state.lines.map((line) => line.toSpliced(1, 1));
+  const given = ["operation given up", "failure"];
+  assert.deepEqual(messages, [["browser started"], given, ["operation lost"]]);
+});
+
+test("the log has the reason of every failure that a reply leaves out: a save and a stop", async (t) => {
+  const state = setup(t, { snapshot: failed });
+  await state.execute(state.first);
+  state.faults.stop = failed;
+  await state.until(state.at + 3 * minute);
+  await Promise.all(state.pending);
+  const found = state.lines.filter(([, , error]) => error).map(([message]) => message);
+  assert.deepEqual(new Set(found), new Set(["browser not saved", "browser not stopped"]));
+});
+
+test("the log has the reason of every failure that a reply leaves out: a new instance", async (t) => {
+  const state = setup(t);
+  await state.execute(state.first);
+  state.lines.length = 0;
+  state.reopen();
+  assert.deepEqual(state.lines, [["browser left by an earlier instance", {}, "failure"]]);
 });
 
 test("a result waits for a caller that has given up until the next operation", async (t) => {
@@ -1147,11 +1149,11 @@ test("close ends the task during a script and can be repeated", async (t) => {
   const running = state.execute(state.first);
   await state.reached("run");
   // The script gets some time to stop.
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const closing = state.call("close_session");
   await turn();
   assert.equal(state.lease.aborted, false);
-  t.mock.timers.tick(minute / 2);
+  vi.advanceTimersByTime(minute / 2);
   assert.deepEqual(await closing, { closed: true });
   assert.deepEqual(await running, { refused: "no_task" });
   assert.deepEqual(await state.call("close_session"), { closed: true });
@@ -1344,12 +1346,12 @@ test("a save that never ends loses the profile after five minutes", async (t) =>
 });
 
 test("a shutdown that never answers does not block later calls", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const state = setup(t, { stop: never });
   await state.execute(state.first);
   const closing = assert.rejects(state.call("close_session"), /Late reply/u);
   await state.reached("stop");
-  t.mock.timers.tick(minute / 2);
+  vi.advanceTimersByTime(minute / 2);
   await closing;
   assert.deepEqual(await state.call("status"), { refused: "no_task" });
   assert(!free(state));
@@ -1443,7 +1445,7 @@ test("nobody is asked about a run without a recorded task", async (t) => {
 });
 
 test("a task that gives no answer delays the refusal by five seconds", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const one = setup(t, work());
   await one.execute(one.first);
   const asked = gate();
@@ -1454,7 +1456,7 @@ test("a task that gives no answer delays the refusal by five seconds", async (t)
   const two = setup(t, work({ pool: one.pool, usage }));
   const waiting = two.execute(two.first);
   await asked.promise;
-  t.mock.timers.tick(5000);
+  vi.advanceTimersByTime(5000);
   assert.deepEqual(await waiting, { refused: "profile_in_use", use: "unknown", freeAt: null });
 });
 
@@ -2698,35 +2700,36 @@ test("a copy that is to be given up waits for the first operation", async (t) =>
   assert.deepEqual(started(state), [{ kind: "restore", snapshot: "bad", optional: true }]);
 });
 
-test("closing a task ends its unused browser", async (t) => {
-  await t.test("that is ready", async (st) => {
-    const state = await early(st, { profile: "shop" });
-    await state.call("close_session");
-    assert.deepEqual(state.names(), ["start", "stop"]);
-    assert(free(state));
-  });
-  await t.test("that still starts", async (st) => {
-    const state = setup(st, { prepare: () => fails(state) });
-    state.task.startEarly();
-    await state.reached("start");
-    await state.call("close_session");
-    assert(free(state));
-  });
-  await t.test("that has not been taken yet", async (st) => {
-    const state = setup(st);
-    state.task.startEarly();
-    await state.call("close_session");
-    assert(!state.names().includes("start"));
-    assert(free(state));
-  });
-  await t.test("whose end is not certain", async (st) => {
-    const state = await early(st, { stop: failed });
-    await assert.rejects(state.call("close_session"), /synthetic/u);
-    assert(!free(state));
-    state.faults.stop = null;
-    await state.until(state.at + minute);
-    assert(free(state));
-  });
+test("closing a task ends its unused browser: that is ready", async (t) => {
+  const state = await early(t, { profile: "shop" });
+  await state.call("close_session");
+  assert.deepEqual(state.names(), ["start", "stop"]);
+  assert(free(state));
+});
+
+test("closing a task ends its unused browser: that still starts", async (t) => {
+  const state = setup(t, { prepare: () => fails(state) });
+  state.task.startEarly();
+  await state.reached("start");
+  await state.call("close_session");
+  assert(free(state));
+});
+
+test("closing a task ends its unused browser: that has not been taken yet", async (t) => {
+  const state = setup(t);
+  state.task.startEarly();
+  await state.call("close_session");
+  assert(!state.names().includes("start"));
+  assert(free(state));
+});
+
+test("closing a task ends its unused browser: whose end is not certain", async (t) => {
+  const state = await early(t, { stop: failed });
+  await assert.rejects(state.call("close_session"), /synthetic/u);
+  assert(!free(state));
+  state.faults.stop = null;
+  await state.until(state.at + minute);
+  assert(free(state));
 });
 
 test("an unused browser gives way to an operation of another task", async (t) => {
@@ -2769,7 +2772,7 @@ test("a browser in use does not give way", async (t) => {
 });
 
 test("no second browser starts while an unused one might still come up", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const starts = Promise.withResolvers();
   const state = setup(t, { prepare: () => starts.promise });
   state.task.startEarly();
@@ -2777,13 +2780,13 @@ test("no second browser starts while an unused one might still come up", async (
   const dropped = state.until(state.at + 3 * minute);
   await eventually(() => messages(state).includes("early browser not used"));
   await turn();
-  t.mock.timers.tick(minute / 2);
+  vi.advanceTimersByTime(minute / 2);
   await dropped;
   async function late() {
     let reply = null;
     state.execute(state.first).then((given) => (reply = given));
     return eventually(() => {
-      t.mock.timers.tick(1000);
+      vi.advanceTimersByTime(1000);
       return reply;
     });
   }
