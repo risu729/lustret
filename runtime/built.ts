@@ -751,7 +751,7 @@ test("the pinned Pateat signs in to a site in Chrome", limit, async (t) => {
     operation,
     script: `await page.goto("http://login.example.com/");`,
   });
-  // Pateat reports how each login ended.
+  // Pateat reports a login that ended, with its result.
   const report = "http://pateat.invalid/v1/recipes/synthetic/logins";
   const until = Date.now() + 45_000;
   let calls = [];
