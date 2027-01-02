@@ -56,7 +56,7 @@ Docker on Linux.
 
 ## Licensing
 
-Original work is available under the [MIT License](LICENSE). The TigrisFS patch
-includes
+Original work is available under the [MIT License](LICENSE). A patch for
+TigrisFS from an earlier trial includes
 [third-party code and notices](docs/research/fixtures/tigrisfs/).
 Browser binaries and extension packages are not distributed here.
