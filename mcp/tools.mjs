@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-// The contract between the public Worker and the private runtime. The runtime
+// The contract between the public side (server.mjs) and the runtime. The runtime
 // checks every handle against its own records. This side only bounds the shape.
 // A reply outside these bounds is withheld, so the runtime must shorten lists
 // and names itself. It must also run an admitted operation in a Durable Object

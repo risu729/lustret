@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { generateKeyPair, SignJWT } from "jose";
-import { serve } from "./server.mjs";
+import { createApp } from "./server.mjs";
 import { inputs, refusals } from "./tools.mjs";
 
 const conf = {
@@ -11,11 +11,18 @@ const conf = {
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
   MCP_HOST: "mcp.example.test",
-  RUNTIME_TOKEN: { getToken: async () => "synthetic token" },
 };
 const endpoint = new URL(`https://${conf.MCP_HOST}/mcp`);
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const keys = () => async () => publicKey;
+// runtime is what would run the tasks.
+const ask = (asked, { runtime, ...env }) => createApp(() => runtime, keys).fetch(asked, env);
+// A runtime that answers every request the same way.
+const answering = (answer) => ({
+  file: answer,
+  tasks: answer,
+  task: (_, asked) => answer(asked),
+});
 const now = Math.floor(Date.now() / 1000);
 
 function token(extra = {}, key = privateKey) {
@@ -119,9 +126,8 @@ async function connected(t, call) {
   const calls = [];
   const env = {
     ...conf,
-    RUNTIME: {
-      call(name, args, caller) {
-        assert.equal(caller, "synthetic token");
+    runtime: {
+      call(name, args) {
         calls.push([name, args]);
         return call(name, args);
       },
@@ -135,7 +141,7 @@ async function connected(t, call) {
   await client.connect(
     new StreamableHTTPClientTransport(endpoint, {
       requestInit: { headers: { "cf-access-jwt-assertion": jwt } },
-      fetch: (url, init) => serve(new Request(url, init), env, { resolveKeys: keys }),
+      fetch: (url, init) => ask(new Request(url, init), env),
     }),
   );
   t.after(() => client.close());
@@ -154,19 +160,16 @@ test("The host for files only passes on links", async () => {
         return { success: counted.length < 6 };
       },
     },
-    RUNTIME: {
-      async fetch(got) {
-        assert.equal(got.headers.get("lustret-caller-token"), "synthetic token");
-        seen.push([got.method, new URL(got.url).pathname]);
-        return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
-      },
-    },
+    runtime: answering(async (got) => {
+      seen.push([got.method, new URL(got.url).pathname]);
+      return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
+    }),
   };
   const link = `/${"a".repeat(64)}`;
   const get = (host, { path = link, address = "192.0.2.1", ...extra } = {}) =>
-    serve(
+    ask(
       new Request(`https://${host}${path}`, {
-        headers: { "cf-connecting-ip": address, "lustret-caller-token": "chosen by a client" },
+        headers: { "cf-connecting-ip": address },
       }),
       {
         ...env,
@@ -181,11 +184,12 @@ test("The host for files only passes on links", async () => {
     ["attachment", "no-store", "nosniff"],
   );
   assert.match(headers.get("content-security-policy"), /sandbox/u);
-  assert.equal((await get(env.MCP_HOST)).status, 404);
+  // The host of the tools asks for the login first.
+  assert.equal((await get(env.MCP_HOST)).status, 401);
   // One shared host would put the links beside the tools.
-  assert.equal((await get(env.MCP_HOST, { FILES_HOST: env.MCP_HOST })).status, 404);
+  assert.equal((await get(env.MCP_HOST, { FILES_HOST: env.MCP_HOST })).status, 401);
   assert.equal((await get("undefined", { FILES_HOST: undefined })).status, 404);
-  // Nothing else reaches the private Worker, not even to be counted.
+  // Nothing else reaches the runtime, not even to be counted.
   for (const path of ["/", "/mcp", `${link}b`, `${link}/`, link.toUpperCase()])
     // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
     assert.equal((await get(env.FILES_HOST, { path })).status, 404, path);
@@ -220,6 +224,8 @@ test("Only the owner's Access assertion reaches the transport", async () => {
   const foreign = await generateKeyPair("RS256");
   const rejected = [
     [request(jwt, new URL("/other", endpoint)), 404],
+    [request(jwt, new URL(`/${"a".repeat(64)}`, endpoint), { method: "GET" }), 404],
+    [request(null, new URL("/other", endpoint)), 401],
     [request(jwt, new URL("/mcp?source=other", endpoint)), 404],
     [request(jwt, "https://different.example.test/mcp"), 404],
     [request(jwt, "http://mcp.example.test/mcp"), 404],
@@ -252,7 +258,7 @@ test("Only the owner's Access assertion reaches the transport", async () => {
   ];
   await Promise.all(
     rejected.map(async ([sent, status]) => {
-      const response = await serve(sent, conf, { resolveKeys: keys });
+      const response = await ask(sent, conf);
       assert.equal(response.status, status);
       assert.equal(response.headers.get("cache-control"), "no-store");
       assert.equal(await response.text(), "");
@@ -266,17 +272,17 @@ test("Only the owner's Access assertion reaches the transport", async () => {
       ["ACCESS_ISSUER", "http://owner-test.cloudflareaccess.com"],
       ["ACCESS_AUDIENCE", ""],
     ].map(async ([name, value]) => {
-      const response = await serve(request(jwt), { ...conf, [name]: value }, { resolveKeys: keys });
+      const response = await ask(request(jwt), { ...conf, [name]: value });
       assert.equal(response.status, 503);
     }),
   );
 });
 
 test("The owner's page is served without anything about the task", async () => {
-  const known = new Set(["/page/index.html", "/assets/index-a_1.js"]);
+  const known = new Set(["/mcp/page/index.html", "/assets/index-a_1.js"]);
   const env = {
     ...conf,
-    RUNTIME: { fetch: () => assert.fail("The runtime was called") },
+    runtime: answering(() => assert.fail("The runtime was called")),
     ASSETS: {
       async fetch(url) {
         const { pathname } = new URL(url);
@@ -285,11 +291,9 @@ test("The owner's page is served without anything about the task", async () => {
     },
   };
   const get = async (path) =>
-    serve(request(await token(), new URL(path, endpoint), { method: "GET" }), env, {
-      resolveKeys: keys,
-    });
+    ask(request(await token(), new URL(path, endpoint), { method: "GET" }), env);
   const served = await get(`/task/${task}`);
-  assert.equal(await served.text(), "/page/index.html");
+  assert.equal(await served.text(), "/mcp/page/index.html");
   const policy = served.headers.get("content-security-policy");
   for (const part of ["default-src 'none'", "frame-ancestors 'none'", "script-src 'self'"])
     assert(policy.split("; ").includes(part));
@@ -297,7 +301,7 @@ test("The owner's page is served without anything about the task", async () => {
   assert.equal(served.headers.get("cache-control"), "no-store");
   for (const path of ["/", `/profile/${file}`])
     // oxlint-disable-next-line no-await-in-loop -- Two local requests.
-    assert.equal(await (await get(path)).text(), "/page/index.html");
+    assert.equal(await (await get(path)).text(), "/mcp/page/index.html");
   // The name of a built file changes with it, so a browser can keep the file.
   const script = await get("/assets/index-a_1.js");
   assert.equal(await script.text(), "/assets/index-a_1.js");
@@ -310,7 +314,7 @@ test("The owner's page is served without anything about the task", async () => {
     "/profile/shopping",
     "/profile",
     "/other",
-    "/page/index.html",
+    "/mcp/page/index.html",
     "/task/x",
   ])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
@@ -323,22 +327,19 @@ test("Only the owner's page can open a connection to a task", async () => {
   const switched = { status: 101 };
   const env = {
     ...conf,
-    RUNTIME: {
-      async fetch({ url, headers }) {
-        seen.push([url, Object.fromEntries(headers)]);
-        return switched;
-      },
-    },
+    runtime: answering(async ({ url, headers }) => {
+      seen.push([url, Object.fromEntries(headers)]);
+      return switched;
+    }),
   };
   const base = new URL(`/task/${task}/`, endpoint);
   const open = async (headers, path = "live") =>
-    serve(
+    ask(
       request(await token(), new URL(path, base), {
         method: "GET",
         headers,
       }),
       env,
-      { resolveKeys: keys },
     );
   const { origin } = endpoint;
   const upgrade = "websocket";
@@ -356,7 +357,7 @@ test("Only the owner's page can open a connection to a task", async () => {
   assert.equal((await open({ upgrade }, list)).status, 403);
   assert.equal(await open({ upgrade, origin }, list), switched);
   const until = `?until=${(now + 600) * 1000}`;
-  const sent = { upgrade, "lustret-caller-token": "synthetic token" };
+  const sent = { upgrade };
   assert.deepEqual(seen, [
     [`https://runtime.internal/task/${task}/live${until}`, sent],
     [`https://runtime.internal/task/${task}/${screen}${until}`, sent],
@@ -368,15 +369,11 @@ test("Only the owner's page can open a connection to a task", async () => {
 test("The page gets the list once without a WebSocket", async () => {
   const env = {
     ...conf,
-    RUNTIME: {
-      fetch: async ({ url, headers }) =>
-        Response.json([new URL(url).pathname, headers.get("lustret-caller-token")]),
-    },
+    runtime: answering(async ({ url }) => Response.json([new URL(url).pathname])),
   };
-  const get = async (jwt) =>
-    serve(request(jwt, new URL("/live", endpoint), { method: "GET" }), env, { resolveKeys: keys });
+  const get = async (jwt) => ask(request(jwt, new URL("/live", endpoint), { method: "GET" }), env);
   const list = await get(await token());
-  assert.deepEqual(await list.json(), ["/live", "synthetic token"]);
+  assert.deepEqual(await list.json(), ["/live"]);
   assert.equal(list.headers.get("cache-control"), "no-store");
   assert.equal((await get(null)).status, 401);
 });
@@ -384,7 +381,7 @@ test("The page gets the list once without a WebSocket", async () => {
 test("The screen's files never come from the guest", async () => {
   const env = {
     ...conf,
-    RUNTIME: { fetch: async () => new Response("alert(1)") },
+    runtime: answering(async () => new Response("alert(1)")),
     DESK: { version: "1.2.3", inline: [] },
     ASSETS: {
       async fetch(url) {
@@ -395,13 +392,7 @@ test("The screen's files never come from the guest", async () => {
     },
   };
   const get = async (path, method = "GET") =>
-    serve(
-      request(await token(), new URL(path, `${endpoint.origin}/task/${task}/`), { method }),
-      env,
-      {
-        resolveKeys: keys,
-      },
-    );
+    ask(request(await token(), new URL(path, `${endpoint.origin}/task/${task}/`), { method }), env);
   const hand = crypto.randomUUID();
   for (const path of ["look/", `act/${hand}/`]) {
     // oxlint-disable-next-line no-await-in-loop -- Two local requests.
@@ -427,6 +418,35 @@ test("The screen's files never come from the guest", async () => {
     assert.equal((await get(path)).status, 404, path);
 });
 
+test("A page's request reaches the task as it was sent, and nothing else of it", async () => {
+  const seen = [];
+  const env = {
+    ...conf,
+    runtime: answering(async ({ url, headers }) => {
+      seen.push([url, Object.fromEntries(headers)]);
+      return new Response("synthetic");
+    }),
+  };
+  const hand = crypto.randomUUID();
+  const get = async (to, method = "GET") =>
+    ask(request(await token(), new URL(to, endpoint), { method }), env);
+  const path = `/task/${task}/act/${hand}/api/files/a%20b%2Fc%252F.txt`;
+  const saved = await get(`${path}?until=1&path=x`);
+  assert.equal(await saved.text(), "synthetic");
+  assert.match(saved.headers.get("content-security-policy"), /sandbox/u);
+  assert.equal(saved.headers.get("referrer-policy"), "no-referrer");
+  const until = (now + 600) * 1000;
+  assert.deepEqual(seen, [[`https://runtime.internal${path}?until=${until}&path=x`, {}]]);
+  // An encoded ID is not the one of a task.
+  const encoded = task.replaceAll("1", "%31");
+  for (const other of [`/task/${encoded}`, `/task/${encoded}/live`, path.replace(task, encoded)])
+    // oxlint-disable-next-line no-await-in-loop -- A few local requests.
+    assert.equal((await get(other)).status, 404, other);
+  assert.equal((await get(path, "POST")).status, 405);
+  assert.equal((await get(`/task/${task}/act/${hand}/`, "POST")).status, 405);
+  assert.equal(seen.length, 1);
+});
+
 test("A task that needs a person comes with the link to its page", async (t) => {
   const needed = { ...ran, ...ended("completed", false, true) };
   const { use } = await connected(t, async () => needed);
@@ -436,7 +456,7 @@ test("A task that needs a person comes with the link to its page", async (t) => 
 });
 
 test("An older protocol version cannot start or call anything", async () => {
-  const env = { ...conf, RUNTIME: { call: () => assert.fail("The runtime was called") } };
+  const env = { ...conf, runtime: { call: () => assert.fail("The runtime was called") } };
   const headers = {
     "cf-access-jwt-assertion": await token(),
     "content-type": "application/json",
@@ -461,7 +481,7 @@ test("An older protocol version cannot start or call anything", async () => {
         headers: { ...headers, ...(version ? { "mcp-protocol-version": version } : {}) },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       });
-      const response = await serve(sent, env, { resolveKeys: keys });
+      const response = await ask(sent, env);
       assert.equal(response.status, 400);
       assert.ok((await response.json()).error);
     }),
@@ -734,10 +754,10 @@ test("A request body has a limit that fits the longest script", async (t) => {
     (await use("execute", { ...run, script: "\u0001".repeat(64 * 1024) })).isError,
     false,
   );
-  const env = { ...conf, RUNTIME: { call: () => assert.fail("The runtime was called") } };
+  const env = { ...conf, runtime: { call: () => assert.fail("The runtime was called") } };
   const sent = request(await token(), endpoint, {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ padding: "a".repeat(512 * 1024) }),
   });
-  assert.equal((await serve(sent, env, { resolveKeys: keys })).status, 413);
+  assert.equal((await ask(sent, env)).status, 413);
 });

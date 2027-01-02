@@ -42,7 +42,7 @@ const looking = new Set(["SETTINGS", "START_VIDEO", "STOP_VIDEO", "REQUEST_KEYFR
 export const watches = (message) =>
   typeof message === "string" && looking.has(/^\w*/u.exec(message)[0]);
 
-// The files that Selkies moves for a page that acts. The public Worker decides
+// The files that Selkies moves for a page that acts. The public side decides
 // which requests it passes on.
 export const movesFiles = (path) => /^\/api\/(?:files|file-|upload)/u.test(path);
 

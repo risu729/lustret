@@ -12,6 +12,8 @@ chrome=$(realpath -e -- "$1")
 [[ -x "${chrome}/chrome" && -d "${chrome}/extensions" ]] || usage
 script=$(realpath -e -- "$0")
 fixture=$(dirname -- "${script}")
+# The test of the browser image uses these two as well.
+shared=$(realpath -e -- "${fixture}/../../../../guest/trial")
 extra=()
 bound=75s
 driver=(/usr/bin/python3 -BEs /trial/trial.py "$2")
@@ -50,13 +52,18 @@ pair | rotate | probe | passive | reload) ;;
 	;;
 esac
 
+scripts=()
+for file in "${fixture}"/*.py "${shared}"/*.py; do
+	scripts+=(--ro-bind "${file}" "/trial/${file##*/}")
+done
 network=$(readlink /proc/self/ns/net)
 exec timeout -k 5s "${bound}" bwrap \
 	--unshare-net --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
 	--new-session --die-with-parent --clearenv --proc /proc --dev /dev \
 	--ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
 	--ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
-	--ro-bind "${fixture}" /trial --ro-bind "${chrome}" /opt/google/chrome "${extra[@]}" \
+	--tmpfs /trial "${scripts[@]}" --remount-ro /trial \
+	--ro-bind "${chrome}" /opt/google/chrome "${extra[@]}" \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt \
 	--tmpfs /opt/google/chrome/extensions --perms 0700 --tmpfs /work \
 	--chdir /work --setenv HOME /work --setenv PATH /usr/bin:/bin \

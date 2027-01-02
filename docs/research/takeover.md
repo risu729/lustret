@@ -312,7 +312,7 @@ which was removed once Selkies had worked on Cloudflare.
 - **Files of the page.** Selkies' scripts act in the owner's browser on the host
   of the MCP endpoint, with the owner's login. Lustret does not trust the guest,
   so they do not come from there. The build takes them
-  [out of the pinned program](../../mcp/desk-files.mjs), and the public Worker
+  [out of the pinned program](../../mcp/desk-files.mjs), and the Worker
   serves them as static assets, after its check of the login. Their path has the
   version of Selkies and not the task. So a browser loads their 2 MB once and
   keeps them. Until 2026-12-25 every opened task and every takeover loaded them
@@ -344,7 +344,7 @@ which was removed once Selkies had worked on Cloudflare.
   The panel "Files" of Selkies shows `/files/out`, where
   the downloads of the task are. The owner can take them from there or add
   files.
-- **Requests for files.** The public Worker passes on
+- **Requests for files.** The Worker passes on
   [seven kinds of requests](../../mcp/desk.mjs) of a page that acts, with parts
   of up to 64 MiB, and sending needs the page's own origin. The guest could
   answer with a page that runs with the owner's login. So a file always arrives
@@ -357,7 +357,7 @@ which was removed once Selkies had worked on Cloudflare.
   Cloudflare it always varies. It leaves an upload alone that comes through a
   proxy without a length, so the [runtime](../../runtime/desk.mjs) passes on
   every file like that. A broken upload without a length ends like a complete
-  one. So the [public Worker](../../mcp/desk.mjs) sends a small file as the only
+  one. So the [Worker](../../mcp/desk.mjs) sends a small file as the only
   part of a larger one, with its size in a header, and Selkies refuses less.
 - **Closing Chrome.** The owner can now close the last tab, and Chrome then
   ends. That counts as a lost browser: the task ends, and a named profile keeps
@@ -381,7 +381,7 @@ the emulated screen of a phone the picture is small, and Selkies shows a button
 for the keyboard in the bottom right corner. Choosing a file for a page and
 downloading one worked in Chromium. Date pickers, a real phone and Safari were
 not tried.
-[The image's test](../../runtime/built.mjs) goes through both Workers to Selkies
+[The image's test](../../runtime/built.mjs) goes through the Worker to Selkies
 in the image, compares its files with the record, types into a page, chooses a
 file for one and reads it after the takeover.
 
