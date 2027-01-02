@@ -113,7 +113,7 @@ export const container = {
   },
   async exec(argv, { signal }) {
     // Nobody looks at the browser here.
-    if (argv.includes("desk")) return { exitCode: Promise.resolve(1) };
+    if (argv.includes("desk")) return { exitCode: Promise.resolve(1), stdin: new WritableStream() };
     const [role] = argv.slice(argv.indexOf("/opt/lustret/role") + 1);
     if (role === "files") return carry();
     assert(argv.includes("/opt/lustret/role") && Object.hasOwn(programs, role));

@@ -2,12 +2,13 @@
 //! of the guest's fixed programs.
 
 use std::fs::{File, Permissions};
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
+use rustix::process::{DumpableBehavior, set_dumpable_behavior};
 use supervisor::{browse, bus, receipt, screen, share};
 
 const GUEST: &str = "10001";
@@ -19,7 +20,10 @@ const FILES: &str = "/opt/lustret/files";
 const DESK: &str = "/opt/lustret/selkies";
 
 /// Selkies shows the whole screen of the supervisor's X server. Sites in Chrome
-/// may reach its port, so it needs passwords that only the runtime knows.
+/// may reach its port, so it needs passwords that only the runtime knows. Other
+/// programs of the guest can read the arguments of every process. They could also
+/// read its environment, but Linux refuses that for a program whose file they may
+/// run and not read. The image installs Selkies that way.
 #[rustfmt::skip]
 const DESK_ARGUMENTS: [&str; 28] = [
     "--public", "--port", "8082",
@@ -45,13 +49,11 @@ enum Program {
 impl Program {
     fn chosen(arguments: &[String]) -> Option<Self> {
         let (name, rest) = arguments.split_first()?;
-        // The passwords have the form of a digest.
-        let passwords = rest.len() == 2 && rest.iter().all(|text| receipt::is_digest(text));
         match name.as_str() {
             "supervisor" if rest.is_empty() => Some(Self::Supervisor),
             "browse" if rest.is_empty() => Some(Self::Browse),
             "files" if rest.is_empty() => Some(Self::Files),
-            "desk" if passwords => Some(Self::Desk),
+            "desk" if rest.is_empty() => Some(Self::Desk),
             "pateat" if receipt::parse(rest).is_some() => Some(Self::Pateat),
             _ => None,
         }
@@ -131,6 +133,18 @@ fn admitted(id: &str) -> bool {
     read.is_ok() && valid_status(&raw, id)
 }
 
+/// The two passwords for Selkies, each in the form of a digest and on a line of its
+/// own. The second one only lets a page look.
+fn passwords(mut input: impl Read) -> Option<[String; 2]> {
+    const SIZE: usize = 2 * 65;
+    let mut text = String::new();
+    let limit = SIZE as u64 + 1;
+    input.by_ref().take(limit).read_to_string(&mut text).ok()?;
+    let (act, look) = text.strip_suffix('\n')?.split_once('\n')?;
+    let valid = receipt::is_digest(act) && receipt::is_digest(look) && act != look;
+    valid.then(|| [act, look].map(str::to_owned))
+}
+
 /// Returns only if the program did not start.
 fn launch(program: Program, arguments: &[String]) -> Option<()> {
     let mut command = Command::new(program.path());
@@ -141,6 +155,12 @@ fn launch(program: Program, arguments: &[String]) -> Option<()> {
     match program {
         Program::Supervisor | Program::Files => {}
         Program::Desk => {
+            // The file of this program can be read, so Linux would let other
+            // programs of the guest take its input and memory. Refuse that before
+            // the passwords are read. Only the moment until here is left.
+            set_dumpable_behavior(DumpableBehavior::NotDumpable).ok()?;
+            let [act, look] = passwords(io::stdin().lock())?;
+            command.stdin(Stdio::null());
             // Selkies deletes what an earlier one left here. A site can still need
             // a file that the owner chose then.
             let own = tempfile::Builder::new()
@@ -156,8 +176,8 @@ fn launch(program: Program, arguments: &[String]) -> Option<()> {
                 .env("HOME", &own)
                 .env("XDG_RUNTIME_DIR", &own)
                 .env("SELKIES_BASIC_AUTH_USER", "lustret")
-                .env("SELKIES_BASIC_AUTH_PASSWORD", arguments.get(1)?)
-                .env("SELKIES_BASIC_AUTH_VIEWONLY_PASSWORD", arguments.get(2)?);
+                .env("SELKIES_BASIC_AUTH_PASSWORD", act)
+                .env("SELKIES_BASIC_AUTH_VIEWONLY_PASSWORD", look);
         }
         Program::Browse => {
             // The relay belongs to the supervisor. This process only talks to it.
@@ -323,16 +343,38 @@ mod tests {
                 PATEAT,
                 INSTALLER,
             ),
-            (&["desk", sum, sum], DESK, GUEST),
+            (&["desk"], DESK, GUEST),
         ] {
             assert_eq!(chosen(arguments), Some((path, user)), "{arguments:?}");
         }
     }
 
     #[test]
+    fn takes_two_different_passwords() {
+        let (act, look) = (&"a".repeat(64), &"b".repeat(64));
+        let read = |text: &str| passwords(text.as_bytes());
+        let want = Some([act.clone(), look.clone()]);
+        assert_eq!(read(&format!("{act}\n{look}\n")), want);
+        for text in [
+            String::new(),
+            format!("{act}\n"),
+            format!("{act}\n{look}"),
+            format!("{act}\n{act}\n"),
+            format!("{act}\n{}\n", &look[1..]),
+            format!("{}\n{look}\n", act.to_uppercase()),
+            format!("{act}\n{look}\n\n"),
+            format!("{act}\n{look}\n{act}\n"),
+            format!("\n{act}\n{look}\n"),
+            format!("{act}\r\n{look}\r\n"),
+        ] {
+            assert_eq!(read(&text), None, "{text:?}");
+        }
+    }
+
+    #[test]
     fn refuses_other_arguments() {
         let (id, sum) = (&"a".repeat(32), &"f".repeat(64));
-        let (short, upper, line) = (&sum[1..], &format!("{}F", &sum[1..]), &format!("{sum}\n"));
+        let (short, upper) = (&sum[1..], &format!("{}F", &sum[1..]));
         let base = ["pateat", "check", "1.2.3", id, sum, "10"];
         for arguments in [
             &[][..],
@@ -341,12 +383,9 @@ mod tests {
             &["/opt/lustret/supervisor"],
             &["pateat"],
             &["files", "/files/in"],
-            &["desk"],
             &["desk", sum],
-            &["desk", sum, short],
-            &["desk", upper, sum],
-            &["desk", sum, line],
-            &["desk", sum, sum, "--port"],
+            &["desk", sum, sum],
+            &["desk", "--port"],
             &base[..5],
             &[&base[..], &["extra"]].concat(),
         ] {
