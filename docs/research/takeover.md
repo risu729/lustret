@@ -312,7 +312,7 @@ which was removed once Selkies had worked on Cloudflare.
 - **Files of the page.** Selkies' scripts act in the owner's browser on the host
   of the MCP endpoint, with the owner's login. Lustret does not trust the guest,
   so they do not come from there. The build takes them
-  [out of the pinned program](../../mcp/desk-files.mjs), and the Worker
+  [out of the pinned program](../../mcp/desk-files.ts), and the Worker
   serves them as static assets, after its check of the login. Their path has the
   version of Selkies and not the task. So a browser loads their 2 MB once and
   keeps them. Until 2026-12-25 every opened task and every takeover loaded them
@@ -345,7 +345,7 @@ which was removed once Selkies had worked on Cloudflare.
   the downloads of the task are. The owner can take them from there or add
   files.
 - **Requests for files.** The Worker passes on
-  [seven kinds of requests](../../mcp/desk.mjs) of a page that acts, with parts
+  [seven kinds of requests](../../mcp/desk.ts) of a page that acts, with parts
   of up to 64 MiB, and sending needs the page's own origin. The guest could
   answer with a page that runs with the owner's login. So a file always arrives
   as a download in a sandbox and everything else as JSON.
@@ -357,7 +357,7 @@ which was removed once Selkies had worked on Cloudflare.
   Cloudflare it always varies. It leaves an upload alone that comes through a
   proxy without a length, so the [runtime](../../runtime/desk.mjs) passes on
   every file like that. A broken upload without a length ends like a complete
-  one. So the [Worker](../../mcp/desk.mjs) sends a small file as the only
+  one. So the [Worker](../../mcp/desk.ts) sends a small file as the only
   part of a larger one, with its size in a header, and Selkies refuses less.
 - **Closing Chrome.** The owner can now close the last tab, and Chrome then
   ends. That counts as a lost browser: the task ends, and a named profile keeps

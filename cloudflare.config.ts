@@ -19,7 +19,7 @@ const guest = defineContainer({
 const written = (name: string) =>
   JSON.parse(readFileSync(new URL(`release/${name}`, import.meta.url), "utf8"));
 // Written by managed/fetch.ts after it has verified the pinned release, and by
-// mcp/desk-files.mjs together with the files of Selkies' page.
+// mcp/desk-files.ts together with the files of Selkies' page.
 const receipt = written("receipt.json");
 const desk = written("desk.json");
 

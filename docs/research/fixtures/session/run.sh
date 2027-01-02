@@ -33,7 +33,7 @@ exec timeout -k 8s 240s bwrap \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --tmpfs /opt/google/chrome/extensions \
 	--tmpfs /files --tmpfs /files/in --tmpfs /files/out --tmpfs /opt/lustret --perms 0700 --tmpfs /home/guest --perms 0700 --tmpfs /work \
 	--tmpfs /trial "${files[@]}" --ro-bind "${root}/node_modules" /trial/node_modules \
-	--ro-bind "${root}/mcp/tools.mjs" /mcp/tools.mjs --ro-bind "${root}/node_modules" /mcp/node_modules --ro-bind "${here}/${trial}.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
+	--ro-bind "${root}/mcp/tools.ts" /mcp/tools.ts --ro-bind "${root}/node_modules" /mcp/node_modules --ro-bind "${here}/${trial}.mjs" /trial/control.mjs --ro-bind "${here}/stand-in.mjs" /trial/stand-in.mjs \
 	--ro-bind "${here}/guest.sh" /trial/guest.sh --ro-bind "${root}/guest" /trial/guest --remount-ro /trial \
 	--chdir /work --setenv HOME /work --setenv PATH /usr/bin:/bin \
 	--setenv LANG C.UTF-8 --setenv TRIAL_PARENT_NETWORK "${network}" \

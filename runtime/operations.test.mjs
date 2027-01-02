@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "vitest";
-import { refusals } from "../mcp/tools.mjs";
+import { refusals } from "../mcp/tools.ts";
 import { operations } from "./operations.mjs";
 import { sqlite } from "./test-storage.mjs";
 import { unnamedProfile } from "./unnamed.mjs";

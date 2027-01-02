@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { test, vi } from "vitest";
 import * as v from "valibot";
-import { outputs, parseReply } from "../mcp/tools.mjs";
+import { outputs, parseReply } from "../mcp/tools.ts";
 import { ownerBrowsers } from "./browsers.mjs";
 import { Refusal } from "./refusal.mjs";
 import { keepScreen } from "./screen.mjs";

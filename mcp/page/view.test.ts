@@ -3,8 +3,8 @@ import { test } from "vitest";
 import { createMemoryHistory, RouterContextProvider, RouterProvider } from "@tanstack/react-router";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { app } from "./page/app.tsx";
-import { PanelOver } from "./page/stage.tsx";
+import { app } from "./app.tsx";
+import { PanelOver } from "./stage.tsx";
 
 const own = {
   task: "1",
@@ -91,9 +91,9 @@ test("the panel has what the owner can do in each state", async () => {
     screen: true,
   };
   const panel = (shown, more = {}) => {
-    const props = { live, view: { ...view, ...more }, shown, acts: {} };
+    const props: any = { live, view: { ...view, ...more }, shown, acts: {} };
     const child = createElement(PanelOver, props);
-    return renderToString(createElement(RouterContextProvider, { router }, child));
+    return renderToString(createElement(RouterContextProvider, { router, children: child }));
   };
   const all = "Profiles, 1 needs you";
   const asked = { status: "AI needs you", who: "you", start: "main", ready: true };

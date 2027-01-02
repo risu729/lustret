@@ -18,7 +18,7 @@ not reached are not among them.
 
 | `message` | Other fields | Meaning |
 | --- | --- | --- |
-| `tool called` | `tool`, `ms`, `refused` | The task or the list of profiles answered. `refused` is the reason in [`refusals`](../mcp/tools.mjs) |
+| `tool called` | `tool`, `ms`, `refused` | The task or the list of profiles answered. `refused` is the reason in [`refusals`](../mcp/tools.ts) |
 | `tool failed` | `tool`, `ms`, `error` | It could not answer |
 | `no answer yet`, `no answer` | `tool`, `error` | What the agent got instead of a reply |
 | `arguments refused` | `tool`, `reason` | The agent's arguments did not fit |
@@ -54,7 +54,7 @@ address by `REDACTED`. `$metadata.requestId` joins it to Lustret's lines.
 ## What is in them
 
 Lustret's own lines hold only what it made up itself: kinds, IDs, times and
-numbers. [The logger](../mcp/log.mjs) keeps the text of a plain `Error` up to
+numbers. [The logger](../mcp/log.ts) keeps the text of a plain `Error` up to
 the first part that is not a plain word, and then writes `…`. So an address, a
 header, a number or anything in quotation marks that a library puts into its
 text stays out. A value made of plain words, such as a title or a name, would

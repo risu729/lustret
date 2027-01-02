@@ -1,7 +1,7 @@
 # Choosing a profile
 
 A profile holds the cookies and site data of Chrome, and so its logins. Each
-task has one. [`open_session`](../mcp/server.mjs) tells agents the same rules in
+task has one. [`open_session`](../mcp/server.ts) tells agents the same rules in
 short.
 
 | Task | Profile |

@@ -61,7 +61,7 @@ run = """
 rm -rf release
 node managed/fetch.ts release
 unset GITHUB_TOKEN
-node mcp/desk-files.mjs release
+node mcp/desk-files.ts release
 vite build --mode production
 """
 
@@ -76,6 +76,7 @@ env = { BROWSER_IMAGE = "registry.cloudflare.com/none/none@sha256:00000000000000
 run = """
 tsc -b
 tsc -p mcp/page
+tsc -p mcp/page/tsconfig.test.json
 mise run build
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 """

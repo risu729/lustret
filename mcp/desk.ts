@@ -1,8 +1,10 @@
+import type { Env } from "./env.ts";
+
 // The page of Selkies connects to this path below its own.
 export const socket = "/api/websockets";
 const state = "/api/status";
 
-const policy = (host, inline) =>
+const policy = (host: string, inline: string[]) =>
   [
     "default-src 'none'",
     `script-src 'self' ${inline.map((digest) => `'${digest}'`).join(" ")} 'wasm-unsafe-eval' blob:`,
@@ -20,7 +22,7 @@ const policy = (host, inline) =>
 
 const dialog = "/api/file-dialog/[0-9a-f]{32}";
 // All that a page that acts can ask for files, and whether the answer is a file.
-const transfers = [
+const allowed: [method: string, path: string, file: boolean][] = [
   ["GET", "/api/file-manager/browse", false],
   ["POST", "/api/file-manager/mkdir", false],
   ["GET", "/api/file-manager/zip", true],
@@ -28,7 +30,12 @@ const transfers = [
   ["POST", "/api/upload", false],
   ["POST", `${dialog}/(?:upload|answer)`, false],
   ["GET", `${dialog}/file`, true],
-].map(([method, path, file]) => ({ method, path: new RegExp(`^${path}$`, "u"), file }));
+];
+const transfers = allowed.map(([method, path, file]) => ({
+  method,
+  path: new RegExp(`^${path}$`, "u"),
+  file,
+}));
 // Selkies' page sends a larger file in parts of this size.
 const partLimit = 64 * 1024 * 1024;
 const upload = [
@@ -38,20 +45,32 @@ const upload = [
 
 // A small file comes whole. As the only part of a larger one it has its length in
 // a header, and Selkies refuses it if less arrives.
-const whole = (length) => ({
+const whole = (length: string) => ({
   "x-upload-id": crypto.randomUUID(),
   "x-upload-offset": "0",
   "x-upload-total": length,
   "x-upload-final": "1",
 });
 
-const encoded = (name) =>
-  encodeURIComponent(name).replaceAll(/['()*]/gu, (sign) => `%${sign.codePointAt(0).toString(16)}`);
+const encoded = (name: string) =>
+  encodeURIComponent(name).replaceAll(/['()*]/gu, (sign) => `%${sign.charCodeAt(0).toString(16)}`);
+
+/** A request to Selkies: the file that it asks for, and more than the path if it sends one. */
+export interface Sent {
+  query: string | null;
+  init?: RequestInit;
+}
+
+type Page = Pick<Env, "ASSETS" | "DESK" | "MCP_HOST">;
 
 // A file that the owner sends to the browser or gets from it, or null for any
 // other path. ask passes on the request to Selkies in the guest, which can answer
 // anything. So a file is only ever saved, and the rest is only ever data.
-export async function deskTransfer(path, request, ask) {
+export async function deskTransfer(
+  path: string,
+  request: Request,
+  ask: (sent: Sent) => Promise<Response>,
+) {
   const found = transfers.filter((one) => one.path.test(path));
   if (!found.length) return null;
   const route = found.find(({ method }) => method === request.method);
@@ -62,20 +81,25 @@ export async function deskTransfer(path, request, ask) {
     });
   const { origin, searchParams } = new URL(request.url);
   const query = searchParams.get("path");
-  const sent = { query };
+  const sent: Sent = { query };
   if (route.method === "POST") {
     if (request.headers.get("origin") !== origin) return new Response(null, { status: 403 });
     const length = request.headers.get("content-length");
     if (length === null) return new Response(null, { status: 411 });
     if (!(Number(length) <= partLimit)) return new Response(null, { status: 413 });
-    const given = upload.map((name) => [name, request.headers.get(name)]);
-    const headers = Object.fromEntries(given.filter(([, value]) => value !== null));
+    const headers: Record<string, string> = {};
+    for (const name of upload) {
+      const value = request.headers.get(name);
+      if (value !== null) headers[name] = value;
+    }
     const only = path.endsWith("/upload") && !("x-upload-id" in headers);
+    // Node needs duplex for a body that is a stream. The types of Workers lack it.
+    const streamed = { duplex: "half" };
     sent.init = {
       method: "POST",
       headers: { ...headers, ...(only && whole(length)) },
       body: request.body,
-      duplex: "half",
+      ...streamed,
     };
   }
   const answer = await ask(sent);
@@ -86,7 +110,7 @@ export async function deskTransfer(path, request, ask) {
     return Response.json(text, { status });
   }
   const parts = (query ?? decodeURIComponent(path)).split("/");
-  const name = query === null ? parts.at(-1) : `${parts.at(-1) || "files"}.zip`;
+  const name = query === null ? String(parts.at(-1)) : `${parts.at(-1) || "files"}.zip`;
   const headers = {
     "Content-Type": "application/octet-stream",
     "Content-Disposition": `attachment; filename*=UTF-8''${encoded(name)}`,
@@ -97,9 +121,9 @@ export async function deskTransfer(path, request, ask) {
 }
 
 // Selkies' page for one screen. Its scripts act with the owner's login, so it comes
-// from this Worker's assets (desk-files.mjs) and not from the guest, where sites
+// from this Worker's assets (desk-files.ts) and not from the guest, where sites
 // run. ask gets the only other thing that it loads, the state of the screen.
-export async function deskPage(path, ask, env) {
+export async function deskPage(path: string, ask: () => Promise<Response>, env: Page) {
   if (path === "/") {
     const { version, inline } = env.DESK;
     const page = await assetFile(`/desk/${version}/index.html`, env);
@@ -114,12 +138,12 @@ export async function deskPage(path, ask, env) {
 }
 
 // A file of this Worker's assets.
-export async function assetFile(path, env) {
+export async function assetFile(path: string, env: Omit<Page, "DESK">) {
   const { status, headers, body } = await env.ASSETS.fetch(`https://${env.MCP_HOST}${path}`);
   if (status !== 200) return new Response(null, { status: 404 });
   return new Response(body, {
     headers: {
-      "Content-Type": headers.get("content-type"),
+      "Content-Type": headers.get("content-type") ?? "application/octet-stream",
       "Cross-Origin-Resource-Policy": "same-origin",
     },
   });

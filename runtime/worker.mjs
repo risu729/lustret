@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { logger } from "../mcp/log.mjs";
-import { createApp } from "../mcp/server.mjs";
+import { logger } from "../mcp/log.ts";
+import { createApp } from "../mcp/server.ts";
 import { ownerBrowsers } from "./browsers.mjs";
 import {
   ask,

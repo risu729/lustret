@@ -3,8 +3,9 @@ import { setImmediate } from "node:timers/promises";
 import { test, vi } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { generateKeyPair, SignJWT } from "jose";
-import { createApp } from "./server.mjs";
-import { inputs, refusals } from "./tools.mjs";
+import type { Env } from "./env.ts";
+import { createApp, type Runtime } from "./server.ts";
+import { inputs, refusals } from "./tools.ts";
 
 const conf = {
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
@@ -16,9 +17,13 @@ const endpoint = new URL(`https://${conf.MCP_HOST}/mcp`);
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const keys = () => async () => publicKey;
 // runtime is what would run the tasks.
-const ask = (asked, { runtime, ...env }) => createApp(() => runtime, keys).fetch(asked, env);
+const ask = (
+  asked: Request,
+  { runtime, ...env }: { runtime?: Partial<Runtime> } & Partial<Env>,
+): Promise<Response> =>
+  Promise.resolve(createApp(() => runtime as Runtime, keys).fetch(asked, env as Env, null));
 // A runtime that answers every request the same way.
-const answering = (answer) => ({
+const answering = (answer: (asked: Request) => Promise<Response>) => ({
   file: answer,
   tasks: answer,
   task: (_, asked) => answer(asked),
@@ -39,7 +44,11 @@ function token(extra = {}, key = privateKey) {
     .sign(key);
 }
 
-function request(assertion, url = endpoint, options = {}) {
+function request(
+  assertion: string | null,
+  url: URL | string = endpoint,
+  options: RequestInit = {},
+) {
   return new Request(url, {
     method: "POST",
     ...options,
@@ -62,7 +71,11 @@ const receipt = {
   firstUnknown: null,
 };
 const at = "2026-12-23T10:00:00.000Z";
-const ended = (phase, failed, personNeeded = failed && false) => ({
+const ended = (
+  phase: string,
+  failed: boolean | null,
+  personNeeded: boolean | null = failed && false,
+) => ({
   operation: { id: operation, phase, failed, personNeeded },
 });
 const image = { mimeType: "image/png", data: "iVBORw0KGgo=" };
@@ -83,7 +96,8 @@ const ran = {
   files: [{ file, name: "請求書.pdf", bytes: 6 * 1024 ** 3 }],
   result: { text: "Order 42", truncated: false, screenshots: [image] },
 };
-const examples = {
+// The arguments of each tool, and a reply.
+const examples: Record<string, [any, any]> = {
   open_session: [
     { newProfile: "買い物 for the family", network: "second" },
     { task, next, network: "second", profile: file },
@@ -145,7 +159,10 @@ async function connected(t, call) {
     }),
   );
   t.onTestFinished(() => client.close());
-  return { calls, client, use: (name, args) => client.callTool({ name, arguments: args }) };
+  // Each test knows which kind of content it gets.
+  const use = (name: string, args: Record<string, unknown>) =>
+    client.callTool({ name, arguments: args }) as Promise<{ isError?: boolean; content: any[] }>;
+  return { calls, client, use };
 }
 
 test("The host for files only passes on links", async () => {
@@ -166,7 +183,10 @@ test("The host for files only passes on links", async () => {
     }),
   };
   const link = `/${"a".repeat(64)}`;
-  const get = (host, { path = link, address = "192.0.2.1", ...extra } = {}) =>
+  const get = (
+    host: string,
+    { path = link, address = "192.0.2.1", ...extra }: Partial<Env> & Record<string, any> = {},
+  ) =>
     ask(
       new Request(`https://${host}${path}`, {
         headers: { "cf-connecting-ip": address },
@@ -222,7 +242,7 @@ test("The host for files only passes on links", async () => {
 test("Only the owner's Access assertion reaches the transport", async () => {
   const jwt = await token();
   const foreign = await generateKeyPair("RS256");
-  const rejected = [
+  const rejected: [Request, number][] = [
     [request(jwt, new URL("/other", endpoint)), 404],
     [request(jwt, new URL(`/${"a".repeat(64)}`, endpoint), { method: "GET" }), 404],
     [request(null, new URL("/other", endpoint)), 401],
@@ -325,7 +345,7 @@ test("The owner's page is served without anything about the task", async () => {
 test("Only the owner's page can open a connection to a task", async () => {
   const seen = [];
   // The class has no status 101 here, so only its identity counts.
-  const switched = { status: 101 };
+  const switched = { status: 101 } as Response;
   const env = {
     ...conf,
     runtime: answering(async ({ url, headers }) => {
@@ -469,14 +489,15 @@ test("An older protocol version cannot start or call anything", async () => {
     capabilities: {},
     clientInfo: { name: "old", version: "1" },
   };
+  const old: [string | undefined, string, object][] = [
+    [undefined, "initialize", initialize],
+    ["2025-11-25", "tools/call", list],
+    [undefined, "tools/call", list],
+    // The new version also needs its method and tool headers and metadata.
+    ["2026-07-28", "tools/call", list],
+  ];
   await Promise.all(
-    [
-      [undefined, "initialize", initialize],
-      ["2025-11-25", "tools/call", list],
-      [undefined, "tools/call", list],
-      // The new version also needs its method and tool headers and metadata.
-      ["2026-07-28", "tools/call", list],
-    ].map(async ([version, method, params]) => {
+    old.map(async ([version, method, params]) => {
       const sent = new Request(endpoint, {
         method: "POST",
         headers: { ...headers, ...(version ? { "mcp-protocol-version": version } : {}) },
@@ -484,7 +505,7 @@ test("An older protocol version cannot start or call anything", async () => {
       });
       const response = await ask(sent, env);
       assert.equal(response.status, 400);
-      assert.ok((await response.json()).error);
+      assert.ok(((await response.json()) as { error?: unknown }).error);
     }),
   );
 });
@@ -502,7 +523,7 @@ test("Listing tools needs no runtime and names exactly the nine agreed ones", as
     assert.ok(description && description.length <= 4096, name);
     assert.equal(inputSchema.additionalProperties, false);
     for (const [key, property] of Object.entries(inputSchema.properties))
-      assert.ok(property.description, `${name}.${key}`);
+      assert.ok((property as { description?: string }).description, `${name}.${key}`);
   }
   const having = (hint) =>
     tools.filter(({ annotations }) => annotations[hint]).map(({ name }) => name);
@@ -557,17 +578,18 @@ test("A repeat and a deletion reach the runtime only as the agent named them", a
 
 test("Only a completed operation without an error counts as a success", async (t) => {
   const domain = "example.test";
+  const unsuccessful: [string, { operation: object; [more: string]: unknown }][] = [
+    ["execute", { ...ran, ...ended("completed", true) }],
+    ["execute", { ...ran, ...ended("completed", null) }],
+    ["execute", { ...ran, ...ended("unknown", null), result: null }],
+    ["execute", { ...ran, ...ended("dispatched", null), result: null }],
+    ["execute", { ...ran, ...ended("cancelled", null), result: null }],
+    ["execute", { ...ran, ...ended("completed", false, true) }],
+    ["clear_site_data", { domain, ...receipt, ...ended("unknown", null) }],
+    ["clear_site_data", { domain, ...receipt, ...ended("completed", true) }],
+  ];
   await Promise.all(
-    [
-      ["execute", { ...ran, ...ended("completed", true) }],
-      ["execute", { ...ran, ...ended("completed", null) }],
-      ["execute", { ...ran, ...ended("unknown", null), result: null }],
-      ["execute", { ...ran, ...ended("dispatched", null), result: null }],
-      ["execute", { ...ran, ...ended("cancelled", null), result: null }],
-      ["execute", { ...ran, ...ended("completed", false, true) }],
-      ["clear_site_data", { domain, ...receipt, ...ended("unknown", null) }],
-      ["clear_site_data", { domain, ...receipt, ...ended("completed", true) }],
-    ].map(async ([name, reply]) => {
+    unsuccessful.map(async ([name, reply]) => {
       const { use } = await connected(t, async () => reply);
       const { isError, content } = await use(name, examples[name][0]);
       assert.equal(isError, true);
@@ -700,7 +722,7 @@ test("A refusal tells the agent what to do, and any other reply is withheld", as
 });
 
 test("A failed or slow runtime never looks like an operation that did nothing", async (t) => {
-  let call = lost;
+  let call: () => Promise<unknown> = lost;
   const { use, calls } = await connected(t, () => call());
   const errors = vi.spyOn(console, "error").mockImplementation(() => {}).mock;
   const notes = vi.spyOn(console, "log").mockImplementation(() => {}).mock;
@@ -721,7 +743,7 @@ test("A failed or slow runtime never looks like an operation that did nothing", 
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const before = calls.length;
-  const reached = Promise.withResolvers();
+  const reached = Promise.withResolvers<void>();
   const running = Promise.withResolvers();
   call = () => {
     reached.resolve();
