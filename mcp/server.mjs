@@ -239,6 +239,12 @@ async function noOtherOrigin(c, next) {
   if (origin !== undefined && origin !== new URL(c.req.url).origin) return c.body(null, 403);
   return await next();
 }
+// No page calls the tools, and Selkies' page is on this host too. So not even this
+// host's own origin may.
+async function noOrigin(c, next) {
+  if (c.req.header("origin") !== undefined) return c.body(null, 403);
+  return await next();
+}
 const signedIn = (resolveKeys) => async (c, next) => {
   const { status: code, until } = await authorize(c.req.raw, c.env, resolveKeys, log);
   if (code !== 200) return c.body(null, code);
@@ -322,6 +328,7 @@ function ownerHost(runtimeOf, resolveKeys) {
   app.all(
     "/mcp",
     (c, next) => (new URL(c.req.url).search ? c.body(null, 404) : next()),
+    noOrigin,
     only("POST"),
     agent(runtimeOf),
   );
