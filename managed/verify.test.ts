@@ -5,6 +5,7 @@ import {
   build,
   contents,
   digest,
+  type File,
   id,
   identifier,
   login,
@@ -15,8 +16,8 @@ import {
   release as releaseOf,
   version,
   zip as zipOf,
-} from "./release.fixture.mjs";
-import { verifyManaged } from "./verify.mjs";
+} from "./release.fixture.ts";
+import { verifyManaged } from "./verify.ts";
 
 const zip = build({ key: "ordinary", permissions: permissions.slice(0, -1) });
 const body = build();
@@ -145,8 +146,9 @@ test("ordinary, probe and unreviewed extension grants cannot replace the managed
 
 const plain = contents(Buffer.from(JSON.stringify(manifest)));
 // The release with one more file, or with other claims about its last one.
-const claiming = (claims) => zipOf([...plain, { name: "last.js", content: "void 0;", ...claims }]);
-const refused = (bytes, reason) =>
+const claiming = (claims: Partial<File>) =>
+  zipOf([...plain, { name: "last.js", content: "void 0;", ...claims }]);
+const refused = (bytes: Buffer, reason: string) =>
   assert.throws(
     () => verifyManaged(release(pack(bytes))),
     ({ message }) => message === `Invalid managed Pateat release: ${reason}`,
@@ -207,7 +209,8 @@ test("the signed manifest is bounded, unique and valid UTF-8 JSON", () => {
 
 test("a file has exactly the size and the checksum that both of its records name", () => {
   assert.equal(verifyManaged(release(pack(claiming({})))).id, id);
-  const both = (claims) => claiming({ before: claims, listed: claims });
+  const both = (claims: NonNullable<File["before"]>) =>
+    claiming({ before: claims, listed: claims });
   // A megabyte of zeros that claims to be small, and the reverse.
   const bomb = { content: Buffer.alloc(2 ** 20) };
   const small = { size: 7 };
@@ -257,7 +260,7 @@ test("nothing in the archive is left for another reader to interpret", () => {
   refused(claiming({ name: "background.js/last.js" }), "file as directory");
   const upper = [...plain, { name: "Last.js" }, { name: "last.js/more.js" }];
   refused(zipOf(upper), "file as directory");
-  const changed = (at, value) => {
+  const changed = (at: number, value: number) => {
     const bytes = Buffer.from(whole);
     bytes.writeUInt16LE(value, whole.length - at);
     return bytes;

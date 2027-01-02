@@ -1,24 +1,24 @@
 import { constants, createHash, createPublicKey, createVerify } from "node:crypto";
-import { reviewArchive } from "./archive.mjs";
-import { limit, packageReceipt } from "./receipt.mjs";
+import { reviewArchive } from "./archive.ts";
+import { limit, packageReceipt } from "./receipt.ts";
 
-const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 
-function requireValid(condition) {
+function requireValid(condition: unknown): asserts condition {
   if (!condition) throw new Error("Invalid managed Pateat release");
 }
 
 // Chromium's local packer emits a single RSA-2048 proof followed by signed_header_data.
 // Match this exact crx3.proto encoding. Other proof sets and encodings require review.
-function signedArchive(crx) {
+function signedArchive(crx: Buffer) {
   let offset = 0;
-  function take(size) {
+  function take(size: number) {
     const bytes = crx.subarray(offset, offset + size);
     requireValid(bytes.length === size);
     offset += size;
     return bytes;
   }
-  function expect(...bytes) {
+  function expect(...bytes: number[]) {
     requireValid(take(bytes.length).equals(Buffer.from(bytes)));
   }
   requireValid(take(4).equals(Buffer.from("Cr24")) && take(4).readUInt32LE() === 3);
@@ -35,7 +35,7 @@ function signedArchive(crx) {
   const key = createPublicKey({ key: spki, format: "der", type: "spki" });
   requireValid(
     key.asymmetricKeyType === "rsa" &&
-      key.asymmetricKeyDetails.modulusLength === 2048 &&
+      key.asymmetricKeyDetails?.modulusLength === 2048 &&
       key.asymmetricKeyDetails.publicExponent === 65537n &&
       key.export({ format: "der", type: "spki" }).equals(spki),
   );
@@ -47,16 +47,24 @@ function signedArchive(crx) {
   requireValid(verifier.verify({ key, padding: constants.RSA_PKCS1_PADDING }, signature));
   const hash = sha256(spki).slice(0, 32);
   requireValid(signed.subarray(2).toString("hex") === hash);
-  const id = hash.replace(/./gu, (digit) => "abcdefghijklmnop"[Number.parseInt(digit, 16)]);
+  const id = hash.replace(/./gu, (digit) => "abcdefghijklmnop".charAt(Number.parseInt(digit, 16)));
   return { archive, id };
 }
 
+/** The pin and the three files of one release. */
+export interface Release {
+  pin: string;
+  checksums: string;
+  zip: Buffer;
+  crx: Buffer;
+}
+
 /** Validate a local release pair. The caller separately establishes publisher and provenance. */
-export function verifyManaged({ pin, checksums, zip, crx }) {
+export function verifyManaged({ pin, checksums, zip, crx }: Release) {
   requireValid(typeof pin === "string" && typeof checksums === "string");
-  const match = /^risu729\/pateat v(\d{1,5}\.\d{1,5}\.\d{1,5}) ([a-f0-9]{64})\n$/u.exec(pin);
-  requireValid(match);
-  const [, version, digest] = match;
+  const [, version, digest] =
+    /^risu729\/pateat v(\d{1,5}\.\d{1,5}\.\d{1,5}) ([a-f0-9]{64})\n$/u.exec(pin) ?? [];
+  requireValid(version && digest);
   requireValid(Buffer.isBuffer(zip) && zip.length > 0);
   requireValid(Buffer.isBuffer(crx) && crx.length > 0 && crx.length <= limit);
   const snapshot = Buffer.from(crx);
