@@ -135,13 +135,16 @@ tab stays open.
    that only watches. It needs the X server and the bus of the supervisor, and
    keeps what the owner chose for a page in a directory of its own in `/tmp`
    until the browser closes.
-5. Drain the task, then write `close <id>` followed by LF to
+5. For the whole life of the Container `role memory` runs as a user of its own.
+   It writes a line for each [new peak](supervisor/src/memory.rs) of the memory
+   in use and ends with its input.
+6. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. It then deletes the
    guest's own files in `/tmp`, where scripts can write. Startup, pairing
    and shutdown each have a 15-second bound. The controller allows 30
    seconds for the whole close. Its caller bounds startup through the lease.
-6. Require `closed <id>` with the same ID as the last line of output
+7. Require `closed <id>` with the same ID as the last line of output
    **and** exit code zero. Output from before this request cannot name its
    ID. The [browser controller](../runtime/browser-run.mjs) enforces this.
    Lost input before the command triggers an attempted close and a failure.

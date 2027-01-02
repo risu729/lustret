@@ -1,17 +1,19 @@
 //! Verifies the privileges left by setpriv before it replaces itself with one
-//! of the guest's fixed programs.
+//! of the guest's fixed programs, or watches the memory itself.
 
 use std::fs::{File, Permissions};
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-use supervisor::{browse, bus, receipt, share};
+use supervisor::{browse, bus, memory, receipt, share};
 
 const GUEST: &str = "10001";
 const INSTALLER: &str = "10002";
+/// A user of its own, so that nothing beside Chrome can change what it reports.
+const WATCHER: &str = "10004";
 const MAX_STATUS: usize = 64 << 10;
 const SUPERVISOR: &str = "/opt/lustret/supervisor";
 const PATEAT: &str = "/opt/lustret/pateat";
@@ -86,7 +88,7 @@ fn valid_status(raw: &[u8], id: &str) -> bool {
     else {
         return false;
     };
-    if id != GUEST && id != INSTALLER {
+    if ![GUEST, INSTALLER, WATCHER].contains(&id) {
         return false;
     }
     let ids = [id; 4];
@@ -179,8 +181,14 @@ fn main() -> ExitCode {
         .skip(1)
         .map(std::ffi::OsString::into_string)
         .collect();
-    if let Ok(arguments) = arguments
-        && let Some(program) = Program::chosen(&arguments)
+    let Ok(arguments) = arguments else {
+        return ExitCode::from(2);
+    };
+    if arguments == ["memory"] && admitted(WATCHER) {
+        let watched = memory::watch(io::stdin(), io::stdout());
+        return ExitCode::from(u8::from(watched.is_err()));
+    }
+    if let Some(program) = Program::chosen(&arguments)
         && admitted(program.user())
     {
         launch(program, &arguments);
@@ -208,7 +216,7 @@ mod tests {
 
     #[test]
     fn admits_only_the_exact_role() {
-        for id in [GUEST, INSTALLER] {
+        for id in [GUEST, INSTALLER, WATCHER] {
             let status = format!("Name:\trole\nUmask:\t0022\n{}Seccomp:\t2\n", status_of(id));
             assert!(valid(&status, id));
             for key in ["Uid", "Gid"] {
@@ -227,6 +235,7 @@ mod tests {
             ("10002", "10001"),
             ("0", "0"),
             ("10003", "10003"),
+            ("10001", "10004"),
         ] {
             assert!(!valid(&status_of(is), want), "{is} as {want}");
         }

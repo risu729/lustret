@@ -2,5 +2,6 @@
 
 pub mod browse;
 pub mod bus;
+pub mod memory;
 pub mod receipt;
 pub mod share;

@@ -36,7 +36,7 @@ function filesystem({ report = () => "", unmount = () => 0, look = () => 1, moun
     memory,
     exec(argv) {
       // It measures until its Container ends.
-      if (argv.at(-1).includes("/proc/meminfo")) {
+      if (argv.at(-1) === "memory") {
         const stdout = new ReadableStream({ start: memory.resolve });
         return { exitCode: new Promise(() => {}), stdout, stdin: new WritableStream() };
       }

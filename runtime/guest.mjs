@@ -215,37 +215,12 @@ export function openProfile(container, step, signal, of) {
   });
 }
 
-// A line for each new peak of the memory in use, in steps of 16 MiB: what programs
-// need, the same with the files that Linux keeps in memory while there is room, all
-// there is, and how many processes Linux has killed for want of memory. That number
-// is -1 if the kernel does not tell. bash waits in read, which also ends it with its
-// input, so nothing else has to start every second.
-const watching = String.raw`
-export LC_ALL=C
-used=0 filled=0 killed=-1 last=
-while :; do
-  while read -r name value _; do
-    case $name in
-      MemTotal:) total=$value ;;
-      MemFree:) free=$value ;;
-      MemAvailable:) available=$value; break ;;
-    esac
-  done </proc/meminfo
-  while read -r name value; do
-    if [[ $name == oom_kill ]]; then killed=$value; break; fi
-  done </proc/vmstat
-  (( used = total - available > used ? total - available : used ))
-  (( filled = total - free > filled ? total - free : filled ))
-  line="$(( used / 16384 * 16 )) $(( filled / 16384 * 16 )) $(( total / 1024 )) $killed"
-  if [[ $line != "$last" ]]; then echo "$line"; last=$line; fi
-  read -rt 1
-  (( $? > 128 )) || exit 0
-done`;
-
+// A line for each new peak of the memory in use, until its input ends. See
+// guest/supervisor/src/memory.rs. It has a user of its own, so that nothing beside
+// Chrome can change what it reports.
 export function openMemory(container, signal) {
   signal.throwIfAborted();
-  // A user of its own, so that nothing beside Chrome can change what it reports.
-  return container.exec([...launch(10004).slice(0, -1), "/bin/bash", "-c", watching], {
+  return container.exec([...launch(10004), "memory"], {
     user: "0:0",
     cwd: "/",
     signal,
