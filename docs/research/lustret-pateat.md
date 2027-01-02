@@ -357,7 +357,7 @@ Automatic adoption requires enforced CI on the exact PR. The owner accepted
 automatic updates and a new signing key for each release on 2026-12-23. The
 [Renovate configuration](../../.github/renovate.json) reads the pin from
 [`managed/pateat.lock`](../../managed/pateat.lock) and merges updates after CI.
-The required CI check [downloads the pinned release](../../managed/fetch.mjs)
+The required CI check [downloads the pinned release](../../managed/fetch.ts)
 and runs the [verifier](../../managed/README.md). Never keep the file without
 that step. The deployed Lustret does not use the release yet.
 

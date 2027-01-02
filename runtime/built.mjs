@@ -12,8 +12,8 @@ import { test } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
-import { build, id, pack, release } from "../managed/release.fixture.mjs";
-import { verifyManaged } from "../managed/verify.mjs";
+import { build, id, pack, release } from "../managed/release.fixture.ts";
+import { verifyManaged } from "../managed/verify.ts";
 import { docker, engine } from "./engine.mjs";
 import { ids, OBJECTS_KEY, runtimeId, signer, tokens } from "./signer.fixture.mjs";
 

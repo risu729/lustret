@@ -24,7 +24,7 @@ export const manifest = {
   },
 };
 
-const numbers = (...pairs) =>
+const numbers = (...pairs: [bytes: number, value: number][]) =>
   Buffer.concat(
     pairs.map(([bytes, value]) => {
       const number = Buffer.alloc(bytes);
@@ -33,10 +33,33 @@ const numbers = (...pairs) =>
     }),
   );
 
+interface Facts {
+  flags: number;
+  method: number;
+  checksum: number;
+  packed: number;
+  size: number;
+  extra: string | Buffer;
+  comment: string;
+  kind: number;
+  name: string;
+  offset: number;
+}
+
+export interface File {
+  name: string;
+  content?: string | Buffer;
+  stored?: boolean;
+  before?: Partial<Facts>;
+  listed?: Partial<Facts>;
+  after?: string;
+}
+
 // A ZIP as Chrome's packer writes it. A file can claim other values than it has:
 // before and listed replace those in the record before it and in the list at the end.
-export function zip(files) {
-  const [bodies, list] = [[], []];
+export function zip(files: File[]) {
+  const bodies: Buffer[] = [];
+  const list: Buffer[] = [];
   let offset = 0;
   for (const {
     name,
@@ -49,7 +72,7 @@ export function zip(files) {
     const bytes = Buffer.from(content);
     const packed = stored ? bytes : deflateRawSync(bytes);
     const data = Buffer.concat([packed, Buffer.from(after)]);
-    const facts = {
+    const facts: Facts = {
       flags: 0x800,
       method: stored ? 0 : 8,
       checksum: crc32(bytes),
@@ -61,7 +84,7 @@ export function zip(files) {
       name,
       offset,
     };
-    const shared = ({ flags, method, checksum, packed: length, size: whole, name: path }) =>
+    const shared = ({ flags, method, checksum, packed: length, size: whole, name: path }: Facts) =>
       numbers(
         [2, flags],
         [2, method],
@@ -92,7 +115,7 @@ export function zip(files) {
         [2, last.kind << 12],
       ),
       numbers([4, last.offset]),
-      Buffer.from(last.name + last.extra + last.comment),
+      Buffer.from(`${last.name}${last.extra}${last.comment}`),
     );
     bodies.push(body);
     offset += body.length;
@@ -114,8 +137,16 @@ export function zip(files) {
   ]);
 }
 
+interface Contents {
+  extra?: string[];
+  background?: string;
+}
+
 // The files of a small extension with these bytes as its manifest.
-export const contents = (bytes, { extra = [], background = "void 0;" } = {}) => [
+export const contents = (
+  bytes: Buffer,
+  { extra = [], background = "void 0;" }: Contents = {},
+): File[] => [
   { name: "manifest.json", content: bytes },
   { name: "background.js", content: background },
   ...["scripts/login.js", "scripts/passkey.js", ...extra].map((name) => ({
@@ -124,41 +155,50 @@ export const contents = (bytes, { extra = [], background = "void 0;" } = {}) => 
   })),
 ];
 
-export const archive = (bytes, { stored = false, ...options } = {}) =>
-  zip(contents(bytes, options).map((file) => Object.assign(file, { stored })));
+export const archive = (
+  bytes: Buffer,
+  { stored = false, ...options }: Contents & { stored?: boolean } = {},
+) => zip(contents(bytes, options).map((file) => Object.assign(file, { stored })));
 
-export function build(changes, options) {
+export function build(changes: object = {}, options?: Parameters<typeof archive>[1]) {
   return archive(Buffer.from(JSON.stringify({ ...manifest, ...changes })), options);
 }
 
 // CRX3 uses length-delimited protobuf fields and little-endian sizes.
-function varint(value) {
-  const bytes = [];
-  while (value >= 128) {
-    bytes.push((value & 127) | 128);
-    value >>>= 7;
+function varint(value: number) {
+  const bytes: number[] = [];
+  let rest = value;
+  while (rest >= 128) {
+    bytes.push((rest & 127) | 128);
+    rest >>>= 7;
   }
-  return Buffer.from([...bytes, value]);
+  return Buffer.from([...bytes, rest]);
 }
 
-function field(index, value) {
+function field(index: number, value: Buffer) {
   return Buffer.concat([varint(index * 8 + 2), varint(value.length), value]);
 }
 
-function size(value) {
+function size(value: number) {
   const bytes = Buffer.alloc(4);
   bytes.writeUInt32LE(value);
   return bytes;
 }
 
-export const digest = (value) => createHash("sha256").update(value).digest("hex");
+export const digest = (value: Buffer) => createHash("sha256").update(value).digest("hex");
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const spki = publicKey.export({ type: "spki", format: "der" });
 export const identifier = Buffer.from(digest(spki).slice(0, 32), "hex");
 const alphabet = "abcdefghijklmnop";
-export const id = Array.from(identifier, (b) => alphabet[b >> 4] + alphabet[b & 15]).join("");
+export const id = Array.from(
+  identifier,
+  (b) => alphabet.charAt(b >> 4) + alphabet.charAt(b & 15),
+).join("");
 
-export function pack(body, { signedId = identifier, signedBody = body } = {}) {
+export function pack(
+  body: Buffer,
+  { signedId = identifier, signedBody = body }: { signedId?: Buffer; signedBody?: Buffer } = {},
+) {
   const data = field(1, signedId);
   const input = Buffer.concat([
     Buffer.from("CRX3 SignedData\0"),
@@ -172,7 +212,7 @@ export function pack(body, { signedId = identifier, signedBody = body } = {}) {
 }
 
 // The files of a release and the pin of its managed extension.
-export function release(bytes, regular, v = version) {
+export function release(bytes: Buffer, regular: Buffer, v = version) {
   const sha = digest(bytes);
   return {
     pin: "risu729/pateat v" + v + " " + sha + "\n",

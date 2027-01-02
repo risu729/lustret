@@ -66,6 +66,7 @@ test("the checks leave out the image only if nothing of its test has changed", (
   assert.equal(required("HEAD^"), true);
   commit("docs/one.md");
   commit("guest/test_layers.py");
+  commit("managed/fetch.test.ts");
   const last = commit("managed/README.md");
   assert.equal(required("HEAD^"), false);
   // A push of several commits starts before those of the checkout.
@@ -74,7 +75,7 @@ test("the checks leave out the image only if nothing of its test has changed", (
   for (const unknown of ["", "0".repeat(40), "main^{broken"]) assert.equal(required(unknown), true);
   const used = [
     "guest/installed.py",
-    "managed/fetch.mjs",
+    "managed/fetch.ts",
     "runtime/worker.mjs",
     "mcp/page/app.tsx",
     "package.json",
