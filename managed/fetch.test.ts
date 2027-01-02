@@ -11,12 +11,12 @@ const files: Record<string, string | Buffer> = {
   [`pateat-${version}-managed.crx`]: crx,
 };
 
-/** GitHub with one release. It records every request. */
 interface Changes {
   release?: object;
   replaced?: Record<string, string | Buffer>;
 }
 
+/** GitHub with one release. It records every request. */
 function github({ release = {}, replaced = {} }: Changes = {}) {
   const requests: [url: string, headers: Record<string, string>][] = [];
   const served: typeof files = { ...files, ...replaced };
