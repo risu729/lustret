@@ -217,6 +217,44 @@ of the owner's own for that task, or the Container's direct Internet access,
 which must not reach private hosts. Each needs the owner's decision. Do not open
 one task after another to get a better address.
 
+### When x.ai refused the sign-in
+
+[Issue 240](https://github.com/risu729/lustret/issues/240) recorded that the
+sign-in of `accounts.x.ai` ended differently on each exit on 2026-12-31. On
+2027-01-02 at 15:34 UTC a new task per exit asked once for public pages of the
+site. It started no sign-in.
+
+| Exit | 2026-12-31, in a sign-in | 2027-01-02, pages only |
+| --- | --- | --- |
+| `default` | Turnstile appeared, and each tick ended in "Verification failed" | 200 for `robots.txt` and `/sign-in` |
+| `tamia` | "Sorry, you have been blocked" after choosing an account and reloading, twice | The same |
+| `nebus` | "Sorry, you have been blocked" | The same |
+
+All three answers of `/sign-in` were the real page of the same length, without
+the `cf-mitigated` header that
+[marks a challenge](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/).
+`x.ai` itself answered too.
+
+- **No exit is refused in general.** Two days later x.ai let all three read the
+  page that it had blocked. A lasting rule against the addresses or their
+  networks would have refused this request as well, unless it covers only later
+  steps of the sign-in.
+- **What refused is not known.** Cloudflare
+  [names several causes](https://developers.cloudflare.com/waf/troubleshooting/faq/)
+  for its block page: many requests in a short time, traffic that looks
+  automated, or an address on a public list. Only the owner of the site can look
+  up the reason, by the Ray ID on the page. The sign-in was repeated on several
+  exits within a short time that day, which fits the first two, but that is a
+  guess.
+- **The browser gives itself away on every exit**, because
+  `navigator.webdriver` is `true`. Another exit does not change that.
+
+So no exit can be recommended for x.ai. If a sign-in there is needed, try it
+once on `default`, and let the owner tick the box on the
+[takeover page](takeover.md). Nobody has tested whether that passes. After a
+block page stop for the day, do not change the exit and try again, and note the
+Ray ID.
+
 ## Where a task runs
 
 A Durable Object stays near where its first request came from, and
