@@ -390,6 +390,9 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
   };
   const list = ["Browsers", "owner", "list"];
   assert.deepEqual(await ask("own", ...list), [200, '{"profiles":[]}']);
+  // The Worker passes its key on, so the object answers that it has no such link.
+  const link = await server.dispatchFetch(`http://local/${"a".repeat(64)}`);
+  assert.equal(link.status, 404);
   const called = [
     list,
     ["Task", "synthetic", "open", null],

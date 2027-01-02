@@ -1,4 +1,4 @@
-// The Worker with a synthetic guest, and a caller for its binding.
+// The Worker with a synthetic guest, and a caller of its operations.
 import { keepScreen } from "./screen.mjs";
 import { ask, header, makeGuest } from "./caller.mjs";
 import * as worker from "./worker.mjs";
