@@ -1,14 +1,15 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { TestContext } from "vitest";
 
 // Run the production statements on disk. Model transactionSync with the same
 // commit-on-return and rollback-on-throw behavior, including on expiry.
-export function sqlite(t) {
+export function sqlite(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "task-"));
   const file = join(root, "task.sqlite");
-  let db;
+  let db: DatabaseSync;
   t.onTestFinished(() => {
     db?.close();
     rmSync(root, { recursive: true, force: true });
@@ -19,18 +20,18 @@ export function sqlite(t) {
     db = new DatabaseSync(file);
     return nodeStorage(db);
   }
-  return { open, read: (query) => db.prepare(query).all() };
+  return { open, read: (query: string): any[] => db.prepare(query).all() };
 }
 
-export function nodeStorage(db) {
-  return {
+export function nodeStorage(db: DatabaseSync) {
+  const storage = {
     async sync() {},
     async deleteAll() {
       const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
       for (const { name } of tables) db.exec(`DROP TABLE ${name}`);
     },
     sql: {
-      exec(query, ...values) {
+      exec(query: string, ...values: SQLInputValue[]) {
         const rows = db.prepare(query).all(...values);
         return {
           toArray: () => rows,
@@ -41,7 +42,7 @@ export function nodeStorage(db) {
         };
       },
     },
-    transactionSync(run) {
+    transactionSync<Result>(run: () => Result) {
       db.exec("BEGIN");
       try {
         const result = run();
@@ -53,4 +54,6 @@ export function nodeStorage(db) {
       }
     },
   };
+  // The code uses no other part of it.
+  return storage as unknown as DurableObjectStorage;
 }

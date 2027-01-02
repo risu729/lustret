@@ -259,7 +259,7 @@ page.
   item that is now named. An answered question so disappears at once. Notices of
   other tabs stay, because Pateat repeats one only when its page changes.
 - Notices belong to one browser. They name a tab by Chrome's number, which the
-  [test of the built image](../../runtime/built.mjs) compares with the number
+  [test of the built image](../../runtime/built.ts) compares with the number
   from `browse`.
 - The names and usernames of the matching items reach the agent. Passwords,
   codes and items of other sites do not. The item that is the owner's saved

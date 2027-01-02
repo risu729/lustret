@@ -9,7 +9,7 @@ import { containerGuest } from "./container.ts";
 import { openTabs } from "./script.ts";
 import { session } from "./session.ts";
 import { accepts, container, copies, image, others, quiet, relay, until } from "./stand-in.mjs";
-import { nodeStorage } from "./test-storage.mjs";
+import { nodeStorage } from "./test-storage.ts";
 
 const minute = 60_000;
 const page = `<!doctype html><title>Local project</title>

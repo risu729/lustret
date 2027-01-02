@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, type TestContext } from "vitest";
 import { ownerBrowsers } from "./browsers.ts";
-import { sqlite } from "./test-storage.mjs";
+import { sqlite } from "./test-storage.ts";
 
+type Told = Parameters<ReturnType<typeof ownerBrowsers>["tell"]>[1];
 const day = 86_400_000;
 const scripts = { number: 0, time: 0 };
 const saved = (snapshot) => ({ used: true, snapshot, scripts });
@@ -10,10 +11,15 @@ const used = (at) => ({ network: "default", lastUsed: new Date(at).toISOString()
 const unused = { used: false, snapshot: null, scripts };
 
 // The tests use short IDs instead of the random ones of the runtime.
-function setup(t, ...profiles) {
+function setup(t: TestContext, ...profiles: string[]) {
   const db = sqlite(t);
-  const state = { at: 100, db };
-  state.reopen = () => (state.browsers = ownerBrowsers(db.open(), () => state.at));
+  const open = () => ownerBrowsers(db.open(), () => state.at);
+  const state = {
+    at: 100,
+    db,
+    browsers: undefined as ReturnType<typeof open>,
+    reopen: () => (state.browsers = open()),
+  };
   state.reopen();
   for (const profile of profiles) state.browsers.create(profile, `For ${profile}`);
   return state;
@@ -346,7 +352,8 @@ test("the use of each browser and of the owner's time is kept for 30 days", (t) 
   ];
   assert.deepEqual(spans(), all);
   // What arrives late changes nothing.
-  browsers.tell("one", { version: 1, profile: "work", state: "owner", running: true });
+  const late = { version: 1, profile: "work", state: "owner", running: true } as const;
+  browsers.tell("one", late as Told);
   assert.deepEqual(spans(), all);
   at = 31 * day + 1;
   browsers.take("2", null, "two");
@@ -382,7 +389,7 @@ test("an earlier version can run in between", (t) => {
   const reopen = () => ownerBrowsers(db.open(), () => at);
   let browsers = reopen();
   browsers.create("work", "For work");
-  const owner = { version: 1, profile: "work", state: "owner", running: true };
+  const owner = { version: 1, profile: "work", state: "owner", running: true } as const;
   browsers.take("1", "work", "one");
   browsers.tell("one", { ...owner, since: 100, until: null });
   // What it writes: it knows neither the times nor the statistics.

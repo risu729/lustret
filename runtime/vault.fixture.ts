@@ -5,7 +5,7 @@ import { RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
 const calls = [];
 
 // Both check the token of each call. Here it only has to name them and the caller,
-// which is runtimeId in signer.fixture.mjs.
+// which is runtimeId in signer.fixture.ts.
 function check(token, audience) {
   const { aud, sub } = JSON.parse(
     atob(token.split(".")[1].replace(/[-_]/gu, (c) => "+/"["-_".indexOf(c)])),
@@ -35,7 +35,7 @@ export class Browser extends WorkerEntrypoint {
 }
 
 export class ManagedBrowser extends WorkerEntrypoint {
-  async fetch(request) {
+  override async fetch(request: Request) {
     const { method, url } = request;
     const headers = new Headers(request.headers);
     check(headers.get("authorization").replace("Bearer ", ""), "pateat-api/device-v1");

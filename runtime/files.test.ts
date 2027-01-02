@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { taskFiles, valid } from "./files.ts";
-import { sqlite } from "./test-storage.mjs";
+import { sqlite } from "./test-storage.ts";
 
 const prefix = "tasks/one/";
 
+const issue = async ({ key }) => ({ url: key });
 function setup(t) {
   const { sql } = sqlite(t).open();
   const objects = new Map();
@@ -20,7 +21,7 @@ function setup(t) {
   return {
     objects,
     store,
-    files: taskFiles({ sql, bucket, prefix, issue: async ({ key }) => ({ url: key }) }),
+    files: taskFiles({ sql, bucket, prefix, issue } as unknown as Parameters<typeof taskFiles>[0]),
   };
 }
 

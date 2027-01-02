@@ -17,7 +17,7 @@ test("only what the owner does counts as input", () => {
     ["SETTINGS,{}", null],
     ["", null],
     [new ArrayBuffer(8), null],
-  ])
+  ] as [string | ArrayBuffer, object][])
     assert.deepEqual(inputOf(message), expected, String(message));
 });
 
@@ -45,10 +45,9 @@ test("a page that only looks sends nothing but what the picture needs", () => {
 // Selkies in a synthetic container. answers has the status of each request, null
 // for none. exec and exit say how its process starts and ends.
 function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(137) } = {}) {
-  const ended = Promise.withResolvers();
+  const ended = Promise.withResolvers<number>();
   const asked = [];
-  const state = { asked, ended, lease: new AbortController(), passwords: [] };
-  state.container = {
+  const container = {
     async exec(argv, { user, signal }) {
       assert.deepEqual([argv.at(-1), user], ["desk", "0:0"]);
       signal.addEventListener("abort", () => ended.resolve(exit()), { once: true });
@@ -83,8 +82,16 @@ function guest(answers, { exec = async () => {}, exit = () => Promise.resolve(13
       };
     },
   };
-  state.open = (limit) =>
-    openDesk({ container: state.container, signal: state.lease.signal, limit });
+  const state = {
+    asked,
+    ended,
+    lease: new AbortController(),
+    passwords: [] as string[],
+    acts: undefined as boolean,
+    container: container as unknown as Parameters<typeof openDesk>[0]["container"],
+    open: (limit?: number) =>
+      openDesk({ container: state.container, signal: state.lease.signal, limit }),
+  };
   return state;
 }
 const failed = async () => {

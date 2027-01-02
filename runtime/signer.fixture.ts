@@ -2,6 +2,10 @@
 // for it with a synthetic key and synthetic IDs.
 import assert from "node:assert/strict";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import type { Miniflare } from "miniflare";
+
+/** The settings of a Worker that runs here. */
+export type Local = NonNullable<ConstructorParameters<typeof Miniflare>[0]["workers"]>[number];
 
 export const ids = {
   CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
@@ -14,7 +18,15 @@ const issuer = `https://oidc.cloudflare.com/accounts/${ids.CLOUDFLARE_ACCOUNT_ID
 const { privateKey, publicKey } = await generateKeyPair("ES256");
 const keys = [{ ...(await exportJWK(publicKey)), kid: "test", alg: "ES256", use: "sig" }];
 
-export const issue = (audience, worker, { key = privateKey, ...claims } = {}) => {
+interface Claims {
+  key?: CryptoKey;
+  [claim: string]: unknown;
+}
+export const issue = (
+  audience: string | string[],
+  worker: string,
+  { key = privateKey as CryptoKey, ...claims }: Claims = {},
+): Promise<string> => {
   const now = Math.floor(Date.now() / 1000);
   return new SignJWT({
     iss: issuer,
@@ -61,7 +73,7 @@ export const signer = {
       },
     },
   },
-};
+} as unknown as Local;
 // The binding of a Worker with this ID, in place of its oidcToken binding.
 export const tokens = (audience, worker) => ({
   type: "worker",

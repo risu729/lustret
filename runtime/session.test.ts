@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
-import { test, vi } from "vitest";
+import { test, type TestContext, vi } from "vitest";
 import * as v from "valibot";
 import { outputs, parseReply } from "../mcp/tools.ts";
 import { ownerBrowsers } from "./browsers.ts";
 import { Refusal } from "./refusal.ts";
 import { keepScreen } from "./screen.ts";
 import { session } from "./session.ts";
-import { sqlite } from "./test-storage.mjs";
+import { sqlite } from "./test-storage.ts";
 
 const minute = 60_000;
 const day = 86_400_000;
@@ -30,17 +30,19 @@ const outcome = (extra = {}) => ({
 
 // What of workerd's sockets a joined screen uses. The last joined page types in
 // typing.
-const socket = (extra) =>
+const socket = (extra?: object) =>
   Object.assign(new EventTarget(), { accept() {}, close() {}, send() {}, ...extra });
 let typing;
-globalThis.WebSocketPair = function pair() {
-  typing = socket();
-  return [socket(), typing];
-};
 const { Response: Reply } = globalThis;
-globalThis.Response = function reply(body, { status }) {
-  return new Reply(body, { status: status === 101 ? 200 : status });
-};
+Object.assign(globalThis, {
+  WebSocketPair: function pair() {
+    typing = socket();
+    return [socket(), typing];
+  },
+  Response: function reply(body: BodyInit, { status }: ResponseInit) {
+    return new Reply(body, { status: status === 101 ? 200 : status });
+  },
+});
 
 const linked = crypto.randomUUID();
 const link = { url: "https://files.example.test/a", expires: "2026-12-23T10:00:00.000Z" };
@@ -55,10 +57,53 @@ async function eventually(find, limit = performance.now() + 10_000) {
   return eventually(find, limit);
 }
 
+type Tool = Parameters<ReturnType<typeof session>["call"]>[0];
+type Options = Parameters<typeof session>[0];
+type Sending = Parameters<ReturnType<typeof session>["desk"]>[1];
+type Page = Parameters<ReturnType<typeof session>["connect"]>[0];
+type Question = Parameters<ReturnType<typeof session>["answerPateat"]>[0];
+type Pool = ReturnType<typeof ownerBrowsers> & { tasks?: Map<string, World> };
+/** What a test does at a step instead, such as fail or wait. */
+type Faults = Record<string, any>;
+/** One task with a synthetic guest, and what a test sees of it. */
+interface World {
+  at: number;
+  alarm: number | null;
+  files: unknown[];
+  log: any[];
+  lines: any[];
+  pending: Promise<unknown>[];
+  pool: Pool;
+  faults: Faults;
+  db: ReturnType<typeof sqlite>;
+  screens: number;
+  task: ReturnType<typeof session>;
+  lease: AbortSignal;
+  desk: { passed: any[]; exit: (value?: unknown) => void };
+  moving: AbortSignal;
+  first: string;
+  crash: (value?: unknown) => void;
+  reopen: () => void;
+  call: (name: string, args?: object) => Promise<any>;
+  execute: (operation: string, args?: object) => Promise<any>;
+  until: (end: number) => Promise<void>;
+  names: () => string[];
+  reached: (name: string) => Promise<unknown>;
+}
+interface Setup extends Faults {
+  run?: (input: any, signal: AbortSignal) => unknown;
+  profile?: string | null;
+  pool?: Pool;
+  wait?: (...args: any[]) => Promise<any>;
+}
+
 // Only the guest is synthetic. run answers each script. It can wait.
-function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ...faults } = {}) {
+function setup(
+  t: TestContext,
+  { run = () => outcome(), profile = null, pool, wait = turn, ...faults }: Setup = {},
+): World {
   const db = sqlite(t);
-  const shared = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
+  const shared: Pool = pool ?? ownerBrowsers(sqlite(t).open(), () => state.at);
   shared.tasks ??= new Map();
   const id = crypto.randomUUID();
   const log = [];
@@ -75,13 +120,13 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
     faults,
     db,
     screens: 0,
-  };
+  } as World;
   if (profile !== null && !shared.open(profile)) shared.create(profile, "Shop");
   function browser(lease, changed) {
-    const exit = Promise.withResolvers();
+    const exit = Promise.withResolvers<void>();
     const tabs = [page(1)];
     lease.addEventListener("abort", () => exit.resolve(), { once: true });
-    const lost = Promise.withResolvers();
+    const lost = Promise.withResolvers<void>();
     lost.promise.catch(() => {});
     exit.promise.then(() => lost.reject(new Error("synthetic")));
     state.crash = exit.resolve;
@@ -89,14 +134,14 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
       state.screens += 1;
       if ((await faults.desk?.()) === null) return null;
       const closing = new AbortController();
-      const gone = Promise.withResolvers();
+      const gone = Promise.withResolvers<void>();
       state.desk = { passed: [], exit: gone.resolve };
       const { passed } = state.desk;
       return {
         closing: closing.signal,
         ended: gone.promise,
         tell: (message) => passed.push(["told", message]),
-        async ask(path, { act, headers, method, signal } = {}) {
+        async ask(path, { act, headers, method, signal }: Record<string, any> = {}) {
           if (method) {
             passed.push([act, method, path]);
             state.moving = signal;
@@ -190,8 +235,8 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
   state.reopen = () => {
     state.task = session({
       storage: stored(),
-      guest,
-      files,
+      guest: guest as unknown as Options["guest"],
+      files: files as unknown as Options["files"],
       browsers: {
         take: async (...args) => {
           await faults.take?.();
@@ -210,7 +255,7 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
         state.alarm = at;
       },
       waitUntil: (work) => pending.push(work),
-      log: (message, { error, ...more } = {}) =>
+      log: (message, { error, ...more }: Record<string, any> = {}) =>
         state.lines.push([message, more, ...(error ? [error.message ?? "failure"] : [])]),
       clock: () => state.at,
       wait,
@@ -218,8 +263,8 @@ function setup(t, { run = () => outcome(), profile = null, pool, wait = turn, ..
   };
   // Every reply must fit the contract with the public side.
   state.call = async (name, args = {}) => {
-    const { task: _task, ...rest } = { ...args };
-    return parseReply(name, await state.task.call(name, rest));
+    const { task: _task, ...rest } = args as Record<string, unknown>;
+    return parseReply(name as Tool, await state.task.call(name as Tool, rest as never));
   };
   state.execute = (operation, args = {}) =>
     state.call("execute", { operation, script: "1", ...args });
@@ -263,7 +308,7 @@ function free(state) {
 }
 
 // Resolve to the value once the signal is aborted.
-const aborted = (signal, value) =>
+const aborted = (signal: AbortSignal, value?: unknown) =>
   new Promise((resolve) => {
     signal.addEventListener("abort", () => resolve(value), { once: true });
   });
@@ -271,8 +316,8 @@ const never = () => new Promise(() => {});
 const failed = () => Promise.reject(new Error("synthetic"));
 
 function gate() {
-  const { promise, resolve } = Promise.withResolvers();
-  return { promise, resolve };
+  const { promise, resolve } = Promise.withResolvers<any>();
+  return { promise, resolve: resolve as (value?: unknown) => void };
 }
 
 test("opening starts nothing and the first script starts one browser", async (t) => {
@@ -402,10 +447,10 @@ test("a task that was never opened refuses every call", async (t) => {
     browsers: {},
     setAlarm: assert.fail,
     waitUntil: assert.fail,
-  });
+  } as unknown as Options);
   const args = { operation: state.first, script: "1" };
-  const names = ["execute", "status", "cancel", "clear_site_data", "close_session"];
-  const replies = await Promise.all(names.map((name) => empty.call(name, args)));
+  const names = ["execute", "status", "cancel", "clear_site_data", "close_session"] as const;
+  const replies = await Promise.all(names.map((name) => empty.call(name, args as never)));
   assert.deepEqual(
     replies,
     names.map(() => ({ refused: "no_task" })),
@@ -538,7 +583,7 @@ test("a script without a tab gets the tabs of the last one", async (t) => {
     clear: () => ({ cleared: true, tabs: [page(1), page(2), page(3)] }),
   });
   let operation = state.first;
-  async function execute(script, used, args) {
+  async function execute(script: string, used: number[], args?: object) {
     next.push(used);
     const reply = await state.execute(operation, { script, ...args });
     operation = reply.next;
@@ -581,22 +626,15 @@ const choice = {
     { id: home, name: "Home", username: null },
   ],
 };
-const notice = (tab, named = [], extra = {}) => ({
-  op: "notice",
-  tab,
-  named,
-  notice: { ...choice, ...extra },
-});
-const told = (tab, extra, named = []) => ({
-  op: "notice",
-  tab,
-  named,
-  notice: { site: choice.site, ...extra },
-});
+const notice = (tab: unknown, named: unknown[] = [], extra = {}) =>
+  ({ op: "notice", tab, named, notice: { ...choice, ...extra } }) as Question;
+const told = (tab: unknown, extra: object, named: unknown[] = []) =>
+  ({ op: "notice", tab, named, notice: { site: choice.site, ...extra } }) as Question;
+const none = { op: "notice", tab: 7, notice: null } as Question;
 
 test("the agent learns why a sign-in waits and names an account", async (t) => {
   const state = setup(t, { run: () => outcome({ tabs: [page(7), page(8)] }) });
-  const tell = (body) => assert.deepEqual(state.task.answerPateat(body), {});
+  const tell = (body) => assert.deepEqual(state.task.answerPateat(body as Question), {});
   const shown = async () => (await state.call("status")).tabs.map(({ signIn }) => signIn ?? null);
   const accounts = () => state.task.answerPateat({ op: "accounts" }).accounts;
   assert.deepEqual(accounts(), []);
@@ -621,7 +659,7 @@ test("the agent learns why a sign-in waits and names an account", async (t) => {
   tell(notice(7, [job, home], { state: "paused", accounts: [] }));
   const paused = { site: choice.site, state: "paused" };
   assert.deepEqual(await shown(), [paused, choice]);
-  tell({ op: "notice", tab: 8, notice: null });
+  tell({ ...none, tab: 8 });
   assert.equal((await shown())[1], null);
 
   // A change for one tab leaves what another one still waits for.
@@ -646,7 +684,7 @@ test("the agent learns why a sign-in waits and names an account", async (t) => {
 
 test("the agent learns that a sign-in runs, failed or did not start", async (t) => {
   const state = setup(t, { run: () => outcome({ tabs: [page(7), page(8)] }) });
-  const tell = (body) => assert.deepEqual(state.task.answerPateat(body), {});
+  const tell = (body) => assert.deepEqual(state.task.answerPateat(body as Question), {});
   const shown = async () => (await state.call("status")).tabs.map(({ signIn }) => signIn ?? null);
   const { next } = await state.execute(state.first, { keepOpenMinutes: 30 });
   tell(told(7, { state: "running" }));
@@ -677,7 +715,7 @@ test("the agent learns that a sign-in runs, failed or did not start", async (t) 
   assert.deepEqual((await shown())[0], { site: choice.site, ...person });
   tell(told(8, { state: "not_started", reason: "password-empty:no-passkey" }));
   assert.equal((await shown())[1].reason, "password-empty:no-passkey");
-  tell({ op: "notice", tab: 7, notice: null });
+  tell(none);
   assert.equal((await shown())[0], null);
 });
 
@@ -701,7 +739,7 @@ test("a login that runs keeps the browser open until its end was seen", async (t
   await state.until(state.at + 8 * minute);
   assert.equal(await browser(), "running");
   assert.deepEqual(state.task.usage(), { use: "running", freeAt: null });
-  state.task.answerPateat({ op: "notice", tab: 7, notice: null });
+  state.task.answerPateat(none);
   await state.until(state.at + 2 * minute);
   assert.equal(await browser(), "running");
   await state.until(state.at + 2 * minute);
@@ -738,7 +776,7 @@ test("the owner's pages know when a browser that waits stops", async (t) => {
   state.task.answerPateat(told(7, { state: "running" }));
   assert.equal(await ends(), null);
   await state.until(began + 9 * minute);
-  state.task.answerPateat({ op: "notice", tab: 7, notice: null });
+  state.task.answerPateat(none);
   assert.equal(await ends(), began + 12 * minute);
   const script = state.execute(next, { keepOpenMinutes: 30 });
   await eventually(() => runs.length === 0);
@@ -810,7 +848,7 @@ test("a notice that Pateat would not send is refused", async (t) => {
     told(1, { state: "not_started", reason: "Text of a page" }),
     told(1, { state: "running", reason: "Text of a page" }),
   ];
-  for (const body of refused) assert.equal(state.task.answerPateat(body), null);
+  for (const body of refused) assert.equal(state.task.answerPateat(body as Question), null);
   const name = `${"a".repeat(127)}😀`;
   state.task.answerPateat(notice(1, [], { accounts: [{ id: job, name, username: name }] }));
   const [{ signIn }] = (await state.call("status")).tabs;
@@ -1118,7 +1156,7 @@ test("a cancel before the browser is ready sends nothing", async (t) => {
 for (const [what, faults] of [
   ["a browser that does not start", { start: failed }],
   ["a script with an uncertain end", { run: failed }],
-])
+] as [string, Setup][])
   test(`${what} ends the task and gives its slot back`, async (t) => {
     const state = setup(t, faults);
     assert.deepEqual(await state.execute(state.first), { refused: "no_task" });
@@ -1358,7 +1396,7 @@ test("a shutdown that never answers does not block later calls", async (t) => {
   assert.equal(state.alarm, state.at + minute);
 });
 
-const work = (extra) => ({ profile: "work", ...extra });
+const work = (extra?: object) => ({ profile: "work", ...extra });
 const started = ({ log }) => log.filter(([name]) => name === "start").map(([, launch]) => launch);
 
 test("closing saves a named profile for the next task", async (t) => {
@@ -1589,7 +1627,7 @@ test("a first call that cannot open the profile yet can be repeated", async (t) 
   assert.equal((await two.execute(two.first)).result.loginsLost, undefined);
   // A close meanwhile ends the task and keeps the copy.
   await two.call("close_session");
-  const held = Promise.withResolvers();
+  const held = Promise.withResolvers<void>();
   const three = setup(t, { profile: "shop", pool: one.pool, prepare: () => held.promise });
   const running = three.execute(three.first);
   await three.reached("start");
@@ -1610,7 +1648,7 @@ async function replaced(t, faults, act) {
   await state.until(100 + 3 * minute);
   await act(state, next);
   await state.call("close_session");
-  return state.pool.take("last", "work").snapshot;
+  return (state.pool.take("last", "work") as { snapshot?: string }).snapshot;
 }
 
 test("an empty browser replaces the copy once the agent knows", async (t) => {
@@ -1650,7 +1688,7 @@ test("an alarm is set before a browser is taken", async (t) => {
   const state = setup(t);
   const held = gate();
   const taken = gate();
-  state.pool.take = () => {
+  (state.pool as Faults).take = () => {
     taken.resolve();
     return held.promise;
   };
@@ -1794,13 +1832,26 @@ const asking = () =>
     address: "https://a.example/",
     text: "Asked",
   });
-const act = (state, hand) =>
-  state.task.desk("/live", { hand, upgrade: true, until: Date.now() + 1000 });
+// A socket sends no request of its own.
+const live = (hand: string | null) =>
+  ({ hand, upgrade: true, until: Date.now() + 1000 }) as Sending;
+const act = (state: World, hand?: string) => state.task.desk("/live", live(hand));
 // A page of the owner. It keeps every state that it gets and why its connection
 // closed.
-function visit(state, hand = null) {
-  const screen = { got: [] };
-  const connection = { send: (text) => screen.got.push(JSON.parse(text)) };
+interface Screen {
+  got: any[];
+  now: () => any;
+  type: (...messages: string[]) => Promise<void>;
+  ask: (message: object) => unknown;
+  heard: (find: (message: any) => unknown, from?: number) => Promise<any>;
+  reach: (find: (message: any) => unknown) => Promise<any>;
+  start: () => Promise<any>;
+}
+function visit(state: World, hand: string | null = null) {
+  const screen = { got: [] } as Screen;
+  const connection = {
+    send: (text: string) => screen.got.push(JSON.parse(text)),
+  } as unknown as Page;
   const { hear, ...rest } = state.task.connect(connection, hand);
   screen.now = () => screen.got.at(-1);
   // What Selkies' page sends, on a new connection.
@@ -1856,8 +1907,7 @@ test("the owner looks at the browser while a script runs", async (t) => {
   assert.deepEqual([seen.browser, seen.working, seen.startable], ["running", true, false]);
 
   // It only looks. The runtime passes on no input, and nothing starts.
-  const look = () =>
-    state.task.desk("/live", { hand: null, upgrade: true, until: Date.now() + 1000 });
+  const look = () => state.task.desk("/live", live(null));
   await look();
   for (const data of ["SETTINGS,{}", "START_VIDEO", "kd,97", "m,1,2,1,0", "cw,aGk="])
     typing.dispatchEvent(Object.assign(new Event("message"), { data }));
@@ -1913,7 +1963,7 @@ test("the owner acts instead of the agent and gives the browser back", async (t)
 
   const { hand } = screen.now().hands;
   // Only the messages of the page that acts have a meaning.
-  for (const wish of [{ url: "x" }, { text: "x" }, null, 1]) screen.ask(wish);
+  for (const wish of [{ url: "x" }, { text: "x" }, null, 1]) screen.ask(wish as object);
   await screen.type("_gz,1", "m,1,2,1,0", "kd,97");
   const { passed } = state.desk;
   assert.deepEqual(passed, [
@@ -1980,7 +2030,12 @@ test("only the owner who acts moves files, and that is use of the browser", asyn
   const { hand } = screen.now().hands;
   const until = state.at + 1000;
   const move = (by, method, path = "/api/upload") =>
-    state.task.desk(path, { hand: by, until, sent: { method, headers: {}, body: null } });
+    state.task.desk(path, {
+      hand: by,
+      upgrade: false,
+      until,
+      sent: { method, headers: {} as never, body: null },
+    });
   assert.equal(await move(null, "GET", "/api/files/a"), null);
   assert.equal(await move(crypto.randomUUID(), "POST"), null);
   assert.deepEqual(state.desk.passed, []);
@@ -2260,7 +2315,7 @@ for (const [what, acts, minutes, asks] of [
   ["does nothing", (screen) => screen.type("m,1,2,0,0"), 11, true],
   ["leaves", (screen) => screen.left(), 6, true],
   ["types and leaves", (screen) => screen.type("kd,97").then(screen.left), 6, false],
-])
+] as [string, (screen: any) => unknown, number, boolean][])
   test(`an owner who ${what} does not keep the browser`, async (t) => {
     const { state, screen } = await takeOver(t);
     await acts(screen);
@@ -2583,7 +2638,7 @@ test("the list learns of an end that it has missed", async (t) => {
 
 const messages = ({ lines }) => lines.map(([message]) => message);
 // Start the browser of a new task early and wait until it is ready.
-async function early(t, options) {
+async function early(t: TestContext, options?: Setup) {
   const state = setup(t, options);
   state.task.startEarly();
   await eventually(() => messages(state).includes("browser started"));
@@ -2619,7 +2674,7 @@ test("the first operation uses the browser that has started before it", async (t
 });
 
 test("the first operation waits for a browser that still starts", async (t) => {
-  const starts = Promise.withResolvers();
+  const starts = Promise.withResolvers<void>();
   const state = setup(t, { prepare: () => starts.promise });
   state.task.startEarly();
   // Even before the browser has been taken.
@@ -2661,7 +2716,7 @@ for (const [what, options] of [
   ["any reason", { prepare: failed }],
   ["a saved copy that cannot be used yet", { prepare: () => notYet() }],
   ["a Chrome that ends by itself", {}],
-])
+] as [string, Setup][])
   test(`an early browser lost for ${what} costs the task nothing`, async (t) => {
     const state = setup(t, { profile: "shop", ...options });
     state.task.startEarly();
@@ -2733,7 +2788,7 @@ test("closing a task ends its unused browser: whose end is not certain", async (
 });
 
 test("an unused browser gives way to an operation of another task", async (t) => {
-  const starts = Promise.withResolvers();
+  const starts = Promise.withResolvers<void>();
   const one = setup(t, {
     profile: "shop",
     prepare: () => Promise.race([starts.promise, fails(one)]),
@@ -2773,7 +2828,7 @@ test("a browser in use does not give way", async (t) => {
 
 test("no second browser starts while an unused one might still come up", async (t) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const starts = Promise.withResolvers();
+  const starts = Promise.withResolvers<void>();
   const state = setup(t, { prepare: () => starts.promise });
   state.task.startEarly();
   await state.reached("start");

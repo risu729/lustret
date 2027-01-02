@@ -4,14 +4,19 @@ import { test } from "vitest";
 import { keepScreen } from "./screen.ts";
 
 // Each start takes the next answer: whether it works, or a promise of that.
-function setup(...answers) {
+function setup(...answers: (boolean | Promise<boolean>)[]) {
   const log = [];
-  const state = { log, numbers: [] };
+  const state = {
+    log,
+    numbers: [],
+    crash: undefined as () => void,
+    ending: undefined as () => Promise<unknown>,
+  };
   const screen = keepScreen({
     async open() {
       log.push("open");
       if (!(await (answers.length > 1 ? answers.shift() : answers[0]))) return null;
-      const { promise, resolve } = Promise.withResolvers();
+      const { promise, resolve } = Promise.withResolvers<void>();
       state.crash = resolve;
       return {
         ended: promise,
@@ -74,7 +79,7 @@ test("a takeover has all the restarts for itself", async () => {
 });
 
 test("a new screen waits for one that starts again by itself", async () => {
-  const again = Promise.withResolvers();
+  const again = Promise.withResolvers<boolean>();
   const state = setup(true, again.promise, true);
   await state.screen.ready();
   state.crash();
@@ -113,7 +118,7 @@ test("a new screen starts only after the old one has ended", async () => {
 });
 
 test("a stopped screen never starts again", async () => {
-  const starts = Promise.withResolvers();
+  const starts = Promise.withResolvers<boolean>();
   const state = setup(starts.promise);
   const ready = state.screen.ready();
   await turn();

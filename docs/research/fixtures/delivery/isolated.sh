@@ -28,7 +28,7 @@ http-normal | http-timeout | http-disconnect | http-restart)
 		runtime=$(realpath -e -- "${fixture}/../../../../runtime")
 		extra+=(--ro-bind "${runtime}/operations.ts" /runtime/operations.ts)
 		extra+=(--ro-bind "${runtime}/refusal.ts" /runtime/refusal.ts)
-		extra+=(--ro-bind "${runtime}/test-storage.mjs" /runtime/test-storage.mjs)
+		extra+=(--ro-bind "${runtime}/test-storage.ts" /runtime/test-storage.ts)
 	fi
 	driver=(/node /controls/http-trial.mjs "${2#http-}")
 	;;

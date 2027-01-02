@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { unnamedProfile } from "./unnamed.ts";
 
-import { sqlite } from "./test-storage.mjs";
+import { sqlite } from "./test-storage.ts";
 
 const day = 86_400_000;
 const scope = Object.freeze({ owner: "alice", task: "one", authorization: "first" });
@@ -167,7 +167,7 @@ test("invalid input and a failed clock do not move the task forward or block rev
   const f = fixture(t);
   const profile = f.open();
   for (const invalid of ["", "s".repeat(257), 2, undefined]) {
-    assert.throws(() => profile.start({ ...scope, task: invalid }), denied);
+    assert.throws(() => profile.start({ ...scope, task: invalid as string }), denied);
   }
   const rev = profile.start(scope);
   for (const at of [99, -1, 0.5, Number.NaN, Infinity, Number.MAX_SAFE_INTEGER]) {
@@ -177,7 +177,7 @@ test("invalid input and a failed clock do not move the task forward or block rev
   f.time(100);
   const saving = profile.beginIdleStop(scope, rev);
   assert.throws(() => profile.saved(scope, saving, ""), denied);
-  assert.throws(() => profile.saved(scope, saving, {}), denied);
+  assert.throws(() => profile.saved(scope, saving, {} as string), denied);
   assert.equal(profile.status(scope).revision, saving);
   f.time(Number.NaN);
   profile.end(scope);

@@ -4,18 +4,19 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 import { test } from "vitest";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare } from "miniflare";
 import { build, id, pack, release } from "../managed/release.fixture.ts";
 import { verifyManaged } from "../managed/verify.ts";
-import { docker, engine } from "./engine.mjs";
-import { ids, OBJECTS_KEY, runtimeId, signer, tokens } from "./signer.fixture.mjs";
+import { docker, engine } from "./engine.ts";
+import { ids, type Local, OBJECTS_KEY, runtimeId, signer, tokens } from "./signer.fixture.ts";
 
 const settings = {
   MCP_HOST: "mcp.example.test",
@@ -27,12 +28,16 @@ const settings = {
   OBJECTS_KEY,
 };
 
+// The local Workers runtime takes only JavaScript.
+const plain = async (name: string) =>
+  stripTypeScriptTypes(await readFile(new URL(name, import.meta.url), "utf8"));
+
 const output = new URL("../.cloudflare/output/v1/", import.meta.url);
 const workerOutput = new URL("workers/default/", output);
 
-async function built(handler) {
+async function built(handler: (request: Request) => Response) {
   const [config, contents] = await Promise.all([
-    readFile(new URL("worker.config.json", workerOutput), "utf8").then(JSON.parse),
+    readFile(new URL("worker.config.json", workerOutput), "utf8").then((text) => JSON.parse(text)),
     readFile(new URL("bundle/index.js", workerOutput), "utf8"),
   ]);
   assert.equal(config.workersDev, false);
@@ -44,7 +49,7 @@ async function built(handler) {
     "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
     "oidc-token": (_, { audience }) => tokens(audience, runtimeId),
   };
-  const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
+  const env = Object.entries<any>(config.env ?? {}).map(([name, binding]) => [
     name,
     local[binding.type]?.(name, binding) ?? binding,
   ]);
@@ -65,7 +70,7 @@ async function built(handler) {
 
 // Stand for the account's virtual networks. The build for this test names the
 // second one, see mise.toml.
-const sites = await readFile(new URL("sites.fixture.mjs", import.meta.url), "utf8");
+const sites = await plain("sites.fixture.ts");
 const networks = Object.entries({
   default: "cf1:network",
   second: "cf1:vnet:20000000-0000-4000-8000-000000000002",
@@ -118,7 +123,7 @@ async function pinned() {
     "pateat-managed.crx",
   ]);
   const [config, crx] = await Promise.all([
-    readFile(new URL("worker.config.json", workerOutput), "utf8").then(JSON.parse),
+    readFile(new URL("worker.config.json", workerOutput), "utf8").then((text) => JSON.parse(text)),
     readFile(new URL("pateat-managed.crx", assets)),
   ]);
   const { value: receipt } = config.env.PATEAT;
@@ -134,7 +139,7 @@ async function managed(worker, { crx, receipt }) {
     ASSETS: { type: "worker", worker: "recludat" },
     SERVICE: { ...worker.config.env.SERVICE, worker: "recludat" },
   });
-  const contents = await readFile(new URL("vault.fixture.mjs", import.meta.url), "utf8");
+  const contents = await plain("vault.fixture.ts");
   return {
     config: {
       name: "recludat",
@@ -146,8 +151,8 @@ async function managed(worker, { crx, receipt }) {
 }
 
 // Names the step of a cleanup that never ends. Vitest itself tells only the test.
-async function within(what, work) {
-  const late = Promise.withResolvers();
+async function within<Result>(what: string, work: Promise<Result> | Result) {
+  const late = Promise.withResolvers<never>();
   const timer = setTimeout(() => late.reject(new Error(`${what} did not come`)), 20_000);
   try {
     return await Promise.race([work, late.promise]);
@@ -172,11 +177,13 @@ async function connected(t, { pateat = null } = {}) {
   assert.deepEqual(guest.ssh, { enabled: false });
   // A deployment names an image by its digest. Docker knows it only by its tag.
   const images = await Promise.all(
-    Object.entries(guest.images).map(async ([name, { localReference: tag }]) => ({
-      name,
-      image: `lustret@${await docker("image", "inspect", "--format", "{{.Id}}", tag)}`,
-      tag,
-    })),
+    Object.entries<{ localReference: string }>(guest.images).map(
+      async ([name, { localReference: tag }]) => ({
+        name,
+        image: `lustret@${await docker("image", "inspect", "--format", "{{.Id}}", tag)}`,
+        tag,
+      }),
+    ),
   );
   // The same image under another digest stands for the one of a later release.
   const later = images.map((given) => ({ ...given, image: `lustret@sha256:${"0".repeat(64)}` }));
@@ -187,7 +194,7 @@ async function connected(t, { pateat = null } = {}) {
     socket,
     new Map([...images, ...later].map(({ image, tag }) => [image, tag])),
   );
-  let server;
+  let server: Miniflare;
   t.onTestFinished(async () => {
     try {
       await within("The end of the Worker", server?.dispose());
@@ -207,7 +214,7 @@ async function connected(t, { pateat = null } = {}) {
       cf: false,
       containerEngine: `unix://${socket}`,
       resourcePersistencePath: join(directory, "storage"),
-      workers: [worker, ...networks, signer, ...vaults],
+      workers: [worker, ...networks, signer, ...vaults] as Local[],
     });
   }
   await serve(images);
@@ -227,19 +234,22 @@ async function connected(t, { pateat = null } = {}) {
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`https://${settings.MCP_HOST}/mcp`), {
       requestInit: { headers: { "cf-access-jwt-assertion": jwt } },
-      fetch: (url, init) => server.dispatchFetch(url, init),
+      fetch: ((url: string, init: object) =>
+        server.dispatchFetch(url, init)) as unknown as typeof fetch,
     }),
   );
   t.onTestFinished(() => within("The end of the client", client.close()));
   // A reply that asks for a person is marked as an error, so that no agent goes on.
-  const use = async (name, args, person = false) => {
-    const { content, isError } = await client.callTool({ name, arguments: args });
+  const use = async (name: string, args: Record<string, unknown>, person = false) => {
+    const reply = await client.callTool({ name, arguments: args });
+    const { content, isError } = reply as { content: any[]; isError: boolean };
     assert.equal(isError, person, content[0].text);
     return { ...JSON.parse(content[0].text), images: content.slice(1) };
   };
   const guests = () => [...relay.created].filter(([name]) => !name.endsWith("-proxy"));
   // What a client does with a link. It sends no login.
-  const send = (url, init) => within(`The answer of ${url}`, server.dispatchFetch(url, init));
+  const send = (url: string, init?: object) =>
+    within(`The answer of ${url}`, server.dispatchFetch(url, init));
   // What the owner's page asks. A path that starts a WebSocket needs its origin.
   const visit = (path, headers = {}, init = {}, host = settings.MCP_HOST) =>
     send(`https://${host}${path}`, {
@@ -248,8 +258,8 @@ async function connected(t, { pateat = null } = {}) {
     });
   // What the synthetic vault was asked.
   const asked = async () => {
-    const vault = await server.getWorker("recludat");
-    return (await vault.fetch("https://vault.example.test/")).json();
+    const vault = (await server.getWorker("recludat")) as unknown as Fetcher;
+    return (await vault.fetch("https://vault.example.test/")).json() as Promise<any[]>;
   };
   return { use, guests, send, visit, asked, update: () => serve(later) };
 }
@@ -460,7 +470,7 @@ return page.locator("h1").textContent();`;
 // Resolves with a message that fits. The error keeps the line that waited and the
 // last text, because the limit of the test names neither.
 function heard(socket, fits) {
-  const { promise, resolve, reject } = Promise.withResolvers();
+  const { promise, resolve, reject } = Promise.withResolvers<any>();
   const missed = new Error("The expected message did not come");
   const timer = setTimeout(() => reject(missed), 30_000);
   socket.addEventListener("message", ({ data }) => {
@@ -481,7 +491,7 @@ async function helped(t, script) {
   const { origin, pathname: path } = new URL(asked.takeover);
   const connect = async (rest, first = null) => {
     const { webSocket } = await visit(path + rest, { upgrade: "websocket", origin });
-    webSocket.binaryType = "arraybuffer";
+    Object.assign(webSocket, { binaryType: "arraybuffer" });
     const message = first && heard(webSocket, first);
     webSocket.accept();
     await message;
@@ -614,7 +624,9 @@ await handoff("Choose a file");`,
   });
   const back = await visit(`${files}/files/f.bin`);
   assert(Buffer.concat(parts).equals(Buffer.from(await back.arrayBuffer())));
-  const list = await (await visit(`${files}/file-manager/browse`)).json();
+  const list = (await (await visit(`${files}/file-manager/browse`)).json()) as {
+    entries: { name: string }[];
+  };
   assert.deepEqual(list.entries.map(({ name }) => name).toSorted(), ["a b.png", "e.txt", "f.bin"]);
   // A dialog that the owner leaves open must not wait for ever.
   const again = heard(screen, (data) => /"ask".*"file_dialog"/u.test(data));
