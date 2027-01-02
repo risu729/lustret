@@ -37,6 +37,15 @@
     {
       "matchManagers": ["custom.regex"],
       "matchDatasources": ["github-release-attachments"],
+      "matchPackageNames": ["EmbarkStudios/cargo-about"],
+      "matchFileNames": ["guest/cargo-about.lock"],
+      "allowedVersions": "/^[0-9]+\\.[0-9]+\\.[0-9]+$/",
+      "pinDigests": true,
+      "ignoreUnstable": true
+    },
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-release-attachments"],
       "matchPackageNames": ["risu729/pateat"],
       "matchFileNames": ["managed/pateat.lock"],
       "allowedVersions": "/^v[0-9]+\\.[0-9]+\\.[0-9]+$/",
@@ -83,6 +92,18 @@
       "depNameTemplate": "selkies-project/selkies",
       "versioningTemplate": "semver",
       "autoReplaceStringTemplate": "selkies-project/selkies {{{newValue}}} {{{newDigest}}}\n"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^guest\\/cargo-about\\.lock$/"],
+      "matchStrings": [
+        "^EmbarkStudios/cargo-about (?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+) (?<currentDigest>[a-f0-9]{64})\\n?$"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "packageNameTemplate": "EmbarkStudios/cargo-about",
+      "depNameTemplate": "EmbarkStudios/cargo-about",
+      "versioningTemplate": "semver",
+      "autoReplaceStringTemplate": "EmbarkStudios/cargo-about {{{newValue}}} {{{newDigest}}}\n"
     },
     {
       "customType": "regex",

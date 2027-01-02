@@ -73,7 +73,7 @@ async fn delete(browser: &mut Browser, domain: &str, wait: Duration) -> Result<b
     let page: Value = browser
         .call("Target.createTarget", Some(params), end)
         .await?;
-    let page = page["targetId"].as_str().ok_or(Lost)?;
+    let page = page.get("targetId").and_then(Value::as_str).ok_or(Lost)?;
     let session = browser.attach(page, end).await?;
     let ready = format!("location.href === '{SETTINGS}' && document.readyState === 'complete'");
     let late = Instant::now() + wait;
