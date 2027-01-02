@@ -9,8 +9,9 @@ probe and the trials of the flags and the input.
 
 The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
 the owner's decision of 2026-12-25. Apart from that, one check also flagged how
-the browser behaves in a form. The pacing of the input could change that, which
-is not tested.
+the browser behaves in a form.
+[Moving the pointer like a person](#what-the-pacing-changes) clears that, but
+the check still calls Lustret a bot.
 
 ## What a page sees
 
@@ -101,6 +102,41 @@ once. Medians:
 
 Sign-in by Pateat does not use browse, so this setting does not reach it.
 
+### What the pacing changes
+
+The deployed guest has the pacing off, so
+[a script](fixtures/bot-signals/form.js) imitated it on the
+[form of the public check](https://deviceandbrowserinfo.com/are_you_a_bot_interactions),
+which invites repeated tests. It filled in a synthetic address of 26 letters
+and a password of 12, and pressed the button.
+
+| How the form was filled in | Flagged for its behavior | Time |
+| --- | ---: | ---: |
+| `fill` and `click`, as today | 3 of 3 | 0.4 s |
+| Keys 95 ms apart, clicks as today | 3 of 3 | 4.6 s |
+| Pointer on a curve to a point off the center, `fill` as today | 0 of 3 | 1.5 s |
+| Both | 0 of 3 | 5.3 to 6.6 s |
+
+So this check judges the pointer, by its path, by the point of the click or by
+both, and not the pace of the keys. Two single runs agree: waiting 1.5 s between
+the steps did not help, and typing with keys at full speed set `superHumanSpeed`
+as well. Two of the runs with both had short pauses between the fields too. In
+all runs the verdict stayed "You are a bot", and the two tests for
+`navigator.webdriver` stayed true.
+
+The imitation held the button and each key for a few milliseconds only, so
+browse's own pacing is closer to a person. A local trial timed that on a page
+with the same fields, with medians of 12 runs without and 6 with it:
+
+| | Off | On |
+| --- | ---: | ---: |
+| The form | 0.7 s | 7.7 s |
+| One more click | 0.5 s | 1.1 s |
+| `fill` with 132 letters, which browse does not type | 0.2 s | 1.1 s |
+
+One of 5 earlier runs with the pacing did not end within its limit of 20 s,
+where the others took about 17 s. With a limit of 40 s all 6 completed.
+
 ## What public checks say
 
 | Check | Exit | Result |
@@ -130,9 +166,11 @@ Sign-in by Pateat does not use browse, so this setting does not reach it.
 
 Proposals, none of them built:
 
-1. Turn the pacing on, unless the two seconds per form hurt more. Measure a real
-   task first, and repeat the check with the form, because nobody has tested
-   whether that helps.
+1. Leave the pacing off. It clears one signal of one check, whose verdict stays
+   the same, and every form in every task would take seconds longer. browse has
+   one switch for the pointer and the keys, though only the pointer helped. If a
+   site that the owner needs turns out to judge the pointer, a script can move
+   it there with `page.mouse.move`, as the trial did.
 2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
    boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
    change a fingerprint, but no check named them.
