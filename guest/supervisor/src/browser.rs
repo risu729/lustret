@@ -222,14 +222,9 @@ impl Browser {
             .map(|Version { product }| product)
     }
 
-    /// Without the mount a download would stay in a Container that nobody
-    /// keeps.
+    /// Puts every download where the runtime looks for it.
     pub async fn keep_downloads(&mut self, end: Instant) -> Result<(), Lost> {
-        let params = if share::mounted(share::OUTPUT, share::ROOT) {
-            json!({ "behavior": "allow", "downloadPath": share::OUTPUT })
-        } else {
-            json!({ "behavior": "deny" })
-        };
+        let params = json!({ "behavior": "allow", "downloadPath": share::OUTPUT });
         self.order("Browser.setDownloadBehavior", params, end).await
     }
 
