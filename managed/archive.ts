@@ -99,13 +99,13 @@ function* entries(bytes: Buffer): Generator<Entry> {
   requireValid(at === last && from === offset, "unlisted data");
 }
 
-// The header only claims a size. Stop at one byte more.
 // Node types the answer as the bytes alone, also with the option that adds the engine.
 interface Inflated {
   buffer: Buffer;
   engine: { bytesWritten: number };
 }
 
+// The header only claims a size. Stop at one byte more.
 function unpack({ data, method, checksum, size }: Entry) {
   let content = data;
   if (method === 8) {

@@ -33,8 +33,6 @@ const numbers = (...pairs: [bytes: number, value: number][]) =>
     }),
   );
 
-// A ZIP as Chrome's packer writes it. A file can claim other values than it has:
-// before and listed replace those in the record before it and in the list at the end.
 interface Facts {
   flags: number;
   method: number;
@@ -57,6 +55,8 @@ export interface File {
   after?: string;
 }
 
+// A ZIP as Chrome's packer writes it. A file can claim other values than it has:
+// before and listed replace those in the record before it and in the list at the end.
 export function zip(files: File[]) {
   const bodies: Buffer[] = [];
   const list: Buffer[] = [];
@@ -137,12 +137,12 @@ export function zip(files: File[]) {
   ]);
 }
 
-// The files of a small extension with these bytes as its manifest.
 interface Contents {
   extra?: string[];
   background?: string;
 }
 
+// The files of a small extension with these bytes as its manifest.
 export const contents = (
   bytes: Buffer,
   { extra = [], background = "void 0;" }: Contents = {},
