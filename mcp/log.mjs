@@ -3,17 +3,27 @@
 // up itself: kinds, IDs, times and numbers. Nothing from a script, a page, a file,
 // a person or the vault, and no address, belongs here.
 
-// Plain words, as in every fixed text of this service and of Cloudflare. An address,
-// a header, a key, a quotation or a number does not fit. The codes of jose are longer
-// than any word.
-const words = /^(?=.{1,100}$)[A-Z][\w'-]{0,19}(?:[.,]? (?:[\w'()-]{1,20}|\([A-Z_]{1,45}\)))*\.?$/u;
-const plain = (text) => words.test(text) && !/\d/u.test(text);
+// A word of a sentence, the name of a setting or function, or a code of jose. Nothing
+// of an address, a header, a key, a quotation or a number fits.
+const word = /^(?:\(?[A-Za-z_'-]{1,20}(?:\(\))?\)?|\([A-Z_]{1,45}\))[.,;]?$/u;
+// R2 puts the operation before its texts.
+const operation = /^(?:get|head|put|list|delete): /u;
 
-// The kinds of an error and of what caused it. Only a plain Error can keep its message,
-// but a library can throw one that quotes its input. A SyntaxError does that, and other
+// The text up to the first part that can be a value. One word alone can be one too.
+function plain(message) {
+  const [prefix = ""] = operation.exec(message) ?? [];
+  const parts = message.slice(prefix.length).split(" ");
+  const other = parts.findIndex((part, index) => index === 20 || !word.test(part));
+  const kept = other < 0 ? parts : parts.slice(0, other);
+  if (kept.length < 2) return "Error";
+  return prefix + kept.join(" ") + (other < 0 ? "" : " …");
+}
+
+// The kinds of an error and of what caused it. Only a plain Error keeps its text, which
+// this service, Cloudflare or a library wrote. A SyntaxError quotes its input, and other
 // kinds can as well, so their names have to do.
 function kind({ name, message }) {
-  if (name === "Error" && plain(message)) return message;
+  if (name === "Error") return plain(message);
   return /^\w{1,50}$/u.test(name) ? name : "Error";
 }
 
