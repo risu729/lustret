@@ -15,6 +15,13 @@
     "noUncheckedIndexedAccess": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  "include": ["mcp/*.test.ts"],
-  "references": [{ "path": "mcp" }, { "path": "mcp/tsconfig.node.json" }]
+  "include": [
+    "mcp/*.test.ts",
+    "runtime/*.test.ts",
+    "runtime/*.fixture.ts",
+    "runtime/test-*.ts",
+    "runtime/engine.ts",
+    "runtime/built.ts"
+  ],
+  "references": [{ "path": "mcp" }, { "path": "mcp/tsconfig.node.json" }, { "path": "runtime" }]
 }

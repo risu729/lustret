@@ -203,7 +203,7 @@ Only synthetic Containers have run it.
 
 The [Worker](../../runtime/worker.ts) joins these parts. It creates a random
 task ID and passes each call to the object of that task. A second class holds
-the owner's browsers and profiles. The [test](../../runtime/worker.test.mjs) ran
+the owner's browsers and profiles. The [test](../../runtime/worker.test.ts) ran
 it in the local Workers runtime with a synthetic guest. The records are deleted
 together with the [files of the task](lustret-files.md#the-files-in-the-guest).
 Asking for an unknown task creates an empty database. The records contain the
@@ -334,7 +334,7 @@ object chooses the image and size of its Container at each start, and
 Cloudflare's SSH access to the Containers is off. `mise run check:worker` and
 `mise run check:runtime` build the Worker and validate the upload without
 credentials. The second one also builds the browser image and
-[runs everything together](../../runtime/built.mjs): an MCP client, the Worker
+[runs everything together](../../runtime/built.ts): an MCP client, the Worker
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
 starts from that copy. Another task keeps a download in its
@@ -347,7 +347,7 @@ settings.
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
-[turns it off](../../runtime/engine.mjs). The Containers reach no real site. The
+[turns it off](../../runtime/engine.ts). The Containers reach no real site. The
 check does not compare the contents of the saved profile, and it does not prove
 that the image runs in a Cloudflare Container. A
 [test on Cloudflare](lustret-files.md#the-earlier-check-in-the-worker) covered
@@ -556,7 +556,7 @@ reference on the next check. Leave the stored bytes to
 
 The [Chrome restart trial](persistence.md#temporary-profile-resumption)
 combines isolated browser launches with the coordinator and a simulated
-clock. The [local tests](../../runtime/unnamed.test.mjs) exercise SQLite across
+clock. The [local tests](../../runtime/unnamed.test.ts) exercise SQLite across
 restarts with synthetic handles. A separate local trial on December 22 JST
 used Node 26.15.1, Miniflare 5.20261216.0 and workerd 1.20261216.1 with
 a SQLite Durable Object. Eight concurrent resumes yielded one success.
@@ -577,7 +577,7 @@ runtime can report an interruption only after it has disabled the old
 controller and confirmed that the same guest can be used safely. Otherwise
 end the task. A new controller closes a task that was restoring. Expiry
 and explicit closure retire the next operation ID and clear the pointer
-together. The [tests](../../runtime/temporary-task.test.mjs) simulate
+together. The [tests](../../runtime/temporary-task.test.ts) simulate
 storage failures during both admission and dispatch.
 
 The [browser controller](../../runtime/browser-run.ts) owns the pipes of

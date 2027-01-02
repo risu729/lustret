@@ -4,32 +4,36 @@ import { afterAll, beforeAll, test } from "vitest";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 
-let server;
+let server: Miniflare;
 beforeAll(async () => {
   const { outputFiles } = await build({
-    entryPoints: [new URL("guest-files.fixture.mjs", import.meta.url).pathname],
+    entryPoints: [new URL("guest-files.fixture.ts", import.meta.url).pathname],
     bundle: true,
     write: false,
     format: "esm",
   });
   const contents = outputFiles[0].text;
-  const manifest = { mainModule: "index.mjs", modules: { "index.mjs": { type: "esm", contents } } };
-  const env = { BUCKET: { type: "r2", name: "files" } };
+  const manifest = {
+    mainModule: "index.mjs",
+    modules: { "index.mjs": { type: "esm" as const, contents } },
+  };
+  const env = { BUCKET: { type: "r2" as const, name: "files" } };
   const config = { name: "files", compatibilityDate: "2026-12-17", manifest, env };
   server = new Miniflare({ cf: false, workers: [{ config }] });
   await server.ready;
 });
 afterAll(() => server.dispose());
 
-async function send(method, path, body, headers = {}) {
-  const answer = await server.dispatchFetch(`http://files.test${path}`, { method, headers, body });
+async function send(method: string, path: string, body?: unknown, headers: HeadersInit = {}) {
+  const init = { method, headers, body } as Parameters<Miniflare["dispatchFetch"]>[1];
+  const answer = await server.dispatchFetch(`http://files.test${path}`, init);
   const data = Buffer.from(await answer.arrayBuffer());
   return { status: answer.status, headers: answer.headers, data };
 }
-async function changed(method, path, body) {
+async function changed(method: string, path: string, body?: unknown) {
   const { status, data } = await send(method, path, body);
   assert.equal(status, 200, `${method} ${path}`);
-  return JSON.parse(data);
+  return JSON.parse(data.toString());
 }
 const sum = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const raw = (key) => `/raw/${encodeURIComponent(key)}`;
@@ -139,7 +143,7 @@ test("what the guest may not send is refused", async () => {
     ["POST", "/out/b", "[]", 400],
     ["DELETE", "/out/b", undefined, 400],
     ["PATCH", at, "x", 405],
-  ];
+  ] as [string, string, string, number][];
   for (const [method, path, body, want] of wrong)
     // oxlint-disable-next-line no-await-in-loop -- One at a time names the failure.
     assert.equal((await send(method, path, body)).status, want, `${method} ${path}`);

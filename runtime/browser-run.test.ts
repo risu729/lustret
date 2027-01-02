@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
-import { test, vi } from "vitest";
+import { test, type TestContext, vi } from "vitest";
 import { saveIdle, startBrowser } from "./browser-run.ts";
 import { temporaryTask } from "./temporary-task.ts";
-import { sqlite } from "./test-storage.mjs";
+import { sqlite } from "./test-storage.ts";
 
 const ended = { failed: false, personNeeded: false };
 const encode = (text) => new TextEncoder().encode(text);
@@ -11,20 +11,41 @@ const uuid = /^close ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\n$/u;
 const unconfirmed = { name: "Error", message: "Unconfirmed browser exit" };
 const unavailable = { name: "Error", message: "Unavailable browser" };
 
+type Starting = ReturnType<typeof startBrowser>;
+/** The supervisor of a synthetic guest, and what it got. */
+interface Guest {
+  lease: AbortController;
+  kept: Promise<unknown>[];
+  written: string[];
+  say: (text: string) => void;
+  exit: (code: number, text?: string) => void;
+  crash: () => void;
+  options: () => any;
+  start: () => Starting;
+  shown: () => Promise<{ starting: Starting }>;
+  started: (text?: string) => Starting;
+}
+interface Fixture {
+  reply?: (guest: Guest, id: string, text: string) => unknown;
+  stdin?: UnderlyingSink;
+  opened?: () => Promise<unknown>;
+  attend?: () => Promise<void>;
+}
+
 // Only exec is synthetic. reply runs when a close request reaches the guest.
 function fixture({
   reply = (guest, id) => guest.exit(0, `closed ${id}\n`),
   stdin = {},
   opened = async () => {},
   attend = async () => {},
-} = {}) {
+}: Fixture = {}): Guest {
   const lease = new AbortController();
-  const exit = Promise.withResolvers();
+  const exit = Promise.withResolvers<number>();
   const kept = [];
   const written = [];
-  let output;
-  let options;
-  const opening = Promise.withResolvers();
+  let output: ReadableStreamDefaultController;
+  let options: unknown;
+  const opening = Promise.withResolvers<void>();
   const guest = {
     lease,
     kept,
@@ -38,12 +59,13 @@ function fixture({
     // A late rejection must stay handled.
     crash: () => exit.reject(new Error("synthetic")),
     options: () => options,
-  };
+  } as Guest;
   const container = {
     async exec(_argv, given) {
       options = given;
       await opened();
       return {
+        kill() {},
         exitCode: exit.promise,
         stdout: new ReadableStream({
           start(controller) {
@@ -181,7 +203,7 @@ test("a lease lost before the end of a confirmed exit refuses it", async () => {
   await assert.rejects((await guest.started()).close(), unconfirmed);
 
   // The process has exited, but closing its input has not finished.
-  const closing = Promise.withResolvers();
+  const closing = Promise.withResolvers<void>();
   const slow = fixture({ stdin: { close: () => closing.promise } });
   const browser = await slow.started();
   const result = assert.rejects(browser.close(), unconfirmed);
@@ -272,7 +294,7 @@ test("every hold is pending work until the run ends", async () => {
 });
 
 test("a process that arrives after the lease ends is discarded", async () => {
-  const opening = Promise.withResolvers();
+  const opening = Promise.withResolvers<void>();
   let aborted = false;
   const guest = fixture({
     opened: () => opening.promise,
@@ -348,7 +370,7 @@ test("startup needs exactly the ready line before the lease ends", async () => {
 });
 
 test("Chrome starts only after the screen is attended", async () => {
-  const attended = Promise.withResolvers();
+  const attended = Promise.withResolvers<void>();
   const guest = fixture({ attend: () => attended.promise });
   const shown = guest.shown();
   assert.equal(await settled(shown), false);
@@ -374,7 +396,7 @@ test("Chrome starts only after the screen is attended", async () => {
 const scope = Object.freeze({ owner: "owner", task: "task", authorization: "generation-1" });
 const digest = "a".repeat(64);
 
-async function idleTask(t, options) {
+async function idleTask(t: TestContext, options?: Fixture) {
   const { open } = sqlite(t);
   let at = 1_000;
   const advance = (milliseconds) => {
@@ -420,7 +442,8 @@ test("a confirmed idle stop publishes the snapshot for one resume", async (t) =>
   await save();
   assert.deepEqual(steps, ["snapshot", "stop"]);
   assert.equal(task.status(scope).profile.phase, "idle");
-  assert.deepEqual(task.admit(scope, after.next, digest).launch, {
+  const admitted = task.admit(scope, after.next, digest);
+  assert.deepEqual("launch" in admitted && admitted.launch, {
     kind: "restore",
     snapshot: "saved-handle",
   });
@@ -433,7 +456,7 @@ for (const [name, options, changes, expected] of [
   ["an unconfirmed exit", { reply: (g) => g.exit(0, "closed\n") }, {}, ["stop"]],
   ["a failed snapshot", {}, { snapshot: fail }, ["stop"]],
   ["an invalid handle", {}, { snapshot: async () => "" }, ["stop"]],
-]) {
+] as [string, Fixture, object, string[]][]) {
   test(`${name} ends the task without a saved profile`, async (t) => {
     const { task, next, save, steps } = await idleTask(t, options);
     task.complete(scope, next, ended);
@@ -456,8 +479,8 @@ for (const step of ["snapshot", "stop"]) {
   test(`a lease lost during ${step} discards the profile`, async (t) => {
     const { task, next, save, steps, guest } = await idleTask(t);
     task.complete(scope, next, ended);
-    const entered = Promise.withResolvers();
-    const finish = Promise.withResolvers();
+    const entered = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
     const saving = save({
       async [step]() {
         steps.push(step);

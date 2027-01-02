@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { test, vi } from "vitest";
 import { watchMemory } from "./memory.ts";
+import { streamOf } from "./test-streams.ts";
 
 // Everything that a synthetic Container needs to be watched.
 function watched(exec) {
@@ -26,7 +27,7 @@ const turn = () =>
 async function logged(...texts) {
   const { lease, lines, pending } = watched(async () => ({
     exitCode: Promise.resolve(0),
-    stdout: ReadableStream.from(texts.map((text) => new TextEncoder().encode(text))),
+    stdout: streamOf(texts.map((text) => new TextEncoder().encode(text))),
     stdin: new WritableStream(),
   }));
   await turn();
@@ -74,14 +75,14 @@ test("a guest that does not stop holds nothing up for long", async () => {
 
 // guest/supervisor/src/memory.rs has the tests of what it measures.
 test("the guest measures until it is stopped", async (t) => {
-  const heard = Promise.withResolvers();
+  const heard = Promise.withResolvers<void>();
   let code = null;
   const { lines, pending, watch } = watched(async (argv) => {
     assert(argv.includes("--reuid=10004") && argv.includes("--bounding-set=-all"));
     assert.deepEqual(argv.slice(-2), ["/opt/lustret/role", "memory"]);
     const script = "echo 16 32 7950 0; cat; exit 0";
     const child = spawn("/bin/sh", ["-c", script], { stdio: ["pipe", "pipe", "inherit"] });
-    t.onTestFinished(() => child.kill(9));
+    t.onTestFinished(() => void child.kill(9));
     child.stdout.once("data", heard.resolve);
     const exitCode = new Promise((resolve) => {
       child.on("close", (found) => {

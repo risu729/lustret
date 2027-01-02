@@ -14,9 +14,12 @@ const tab = (id, busy = false) => ({
 
 // Only browse is synthetic. answer gets each tool call and returns its result,
 // or undefined for no answer. raw replaces the encoding of the script's reply.
-function setup(answer, { raw = (line) => [line] } = {}) {
+interface Setup {
+  raw?: (line: string) => string[];
+}
+function setup(answer: (name?: any, args?: any) => object, { raw = (line) => [line] }: Setup = {}) {
   const calls = [];
-  const exit = Promise.withResolvers();
+  const exit = Promise.withResolvers<number>();
   let output;
   const print = (message, encode) => {
     for (const part of encode(JSON.stringify(message) + "\n"))
@@ -27,6 +30,7 @@ function setup(answer, { raw = (line) => [line] } = {}) {
       assert.deepEqual(argv.slice(-2), ["/opt/lustret/role", "browse"]);
       assert.equal(options.user, "0:0");
       return {
+        kill() {},
         exitCode: exit.promise,
         stdout: new ReadableStream({
           start(controller) {
@@ -62,7 +66,9 @@ function setup(answer, { raw = (line) => [line] } = {}) {
     calls,
     stop,
     end: () => output.close(),
-    run: (input) => runScript({ container, lease: lease.signal, input, stop: stop.signal }),
+    // Only a few tests get a stopped script.
+    run: (input) =>
+      runScript({ container, lease: lease.signal, input, stop: stop.signal }) as Promise<any>,
     lastPage: () => lastPage({ container, lease: lease.signal }),
   };
 }
@@ -358,7 +364,7 @@ for (const [what, answer, options] of [
     }),
   ],
   ["an incomplete reply", () => ({ content: [], resultType: "input_required" })],
-])
+] as [string, () => object, Setup?][])
   test(`${what} leaves the outcome open`, async () => {
     const fixture = setup(browse(answer), options);
     await assert.rejects(fixture.run({ script: "1", tab: 7 }));

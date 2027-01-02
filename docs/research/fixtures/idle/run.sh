@@ -24,7 +24,7 @@ files=()
 for name in temporary-task operations refusal unnamed; do
 	files+=(--ro-bind "${sourceRoot}/runtime/${name}.ts" "/trial/${name}.ts")
 done
-files+=(--ro-bind "${sourceRoot}/runtime/test-storage.mjs" /trial/test-storage.mjs)
+files+=(--ro-bind "${sourceRoot}/runtime/test-storage.ts" /trial/test-storage.ts)
 exec timeout -k 8s 240s bwrap \
 	--unshare-net --unshare-user --unshare-pid --unshare-uts --unshare-ipc \
 	--clearenv --new-session --die-with-parent --proc /proc --dev /dev \

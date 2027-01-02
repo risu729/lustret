@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { sqlite } from "./test-storage.mjs";
+import { sqlite } from "./test-storage.ts";
 import { transfer, transferLinks } from "./transfers.ts";
 
 const minute = 60_000;
@@ -8,24 +8,28 @@ const minute = 60_000;
 function setup(t) {
   const db = sqlite(t);
   const state = { at: 100, alarm: null };
-  const setAlarm = async (at) => {
+  const setAlarm = async (at: number) => {
     state.alarm = at;
   };
-  const links = transferLinks({ sql: db.open().sql, setAlarm }, () => state.at);
-  const objects = new Map([["tasks/one/out/a", { body: "synthetic", size: 9, etag: "v1" }]]);
+  const links = transferLinks(
+    { sql: db.open().sql, setAlarm } as unknown as DurableObjectStorage,
+    () => state.at,
+  );
+  const objects = new Map<string, { body: string; size?: number; etag?: string }>();
+  objects.set("tasks/one/out/a", { body: "synthetic", size: 9, etag: "v1" });
   const bucket = {
-    async get(key, { onlyIf }) {
+    async get(key: string, { onlyIf }) {
       const object = objects.get(key);
       return object?.etag === onlyIf.etagMatches ? object : (object && { size: 9 }) || null;
     },
-    async put(key, body, { onlyIf }) {
+    async put(key: string, body: BodyInit, { onlyIf }) {
       assert.deepEqual(onlyIf, { etagDoesNotMatch: "*" });
       if (objects.has(key)) return null;
       objects.set(key, { body: await new Response(body).text() });
       return {};
     },
-  };
-  const send = async (link, method = "GET", body) => {
+  } as unknown as Pick<R2Bucket, "get" | "put">;
+  const send = async (link: string, method = "GET", body?: string) => {
     const answer = await transfer(
       new Request(`https://files.example.test/${link}`, {
         method,

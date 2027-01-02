@@ -177,7 +177,7 @@ All 15 direct requests returned 404. There were no external requests.
 This used a real local binding and a simulated exec channel. It does
 not measure a production upload limit, guest transfer speed or placement.
 
-The initial [Node test](../../runtime/managed-package.test.mjs) for
+The initial [Node test](../../runtime/managed-package.test.ts) for
 lease loss during the final write exposed a race. After cancellation,
 resolving the write could still close stdin normally. The sender now
 checks for cancellation before each write and immediately before close.

@@ -23,7 +23,7 @@ files=()
 for name in accounts browser-run browsers container desk files guest memory move networks operations refusal screen script session site sync takeover temporary-task transfers unnamed; do
 	files+=(--ro-bind "${root}/runtime/${name}.ts" "/trial/${name}.ts")
 done
-files+=(--ro-bind "${root}/runtime/test-storage.mjs" /trial/test-storage.mjs)
+files+=(--ro-bind "${root}/runtime/test-storage.ts" /trial/test-storage.ts)
 exec timeout -k 8s 240s bwrap \
 	--unshare-net --unshare-user --unshare-pid --unshare-uts --unshare-ipc \
 	--clearenv --new-session --die-with-parent --proc /proc --dev /dev \

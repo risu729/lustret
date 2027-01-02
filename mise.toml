@@ -93,7 +93,7 @@ depends = ["check:worker"]
 wait_for = ["check:image"]
 run = """
 unset GITHUB_TOKEN
-# A second network for built.mjs.
+# A second network for built.ts.
 NETWORKS="second=20000000-0000-4000-8000-000000000002" vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 vitest run --project image

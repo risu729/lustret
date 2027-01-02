@@ -19,18 +19,19 @@ export class Task extends worker.Task {
     await this.alarm();
     return null;
   }
-  [makeGuest]() {
+  // Only what a task asks of its guest.
+  override [makeGuest](): any {
     const { ctx } = this;
     return {
       async start({ launch, lease, begin, changed }) {
         await begin();
-        const ended = Promise.withResolvers();
+        const ended = Promise.withResolvers<void>();
         lease.addEventListener("abort", ended.resolve, { once: true });
         // Its screen names each request and repeats what the page sends.
         const screen = keepScreen({
           changed,
           open: async () => ({
-            async ask(path, { act, method, headers, body } = {}) {
+            async ask(path, { act, method, headers, body }: Record<string, any> = {}) {
               if (headers && header in headers) throw new Error("The token reached the guest");
               if (method)
                 return new Response(
@@ -116,9 +117,9 @@ export default {
     try {
       // Another Worker can bind to a class of objects and guess the name of one.
       if (binding === "object") {
-        const [kind, called, ...rest] = name;
+        const [kind, called, ...rest] = name as [string, string, string, ...unknown[]];
         const object = exports[kind].getByName(called);
-        if (args === "own") return Response.json(await ask(env, object, ...rest));
+        if (args === "own") return Response.json(await ask(env, object, ...(rest as [never])));
         if (args === "method") return Response.json(await object[rest[0]](...rest.slice(1)));
         if (args === "fetch") return await object.fetch("https://runtime.internal/live?until=0");
         return Response.json(await object.ask(args, ...rest));
