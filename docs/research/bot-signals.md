@@ -7,11 +7,11 @@ checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
 browse 0.5.4. Nothing was changed. The [files](fixtures/bot-signals/) have the
 probe and the trials of the flags, the input and a form.
 
-The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
-the owner's decision of 2026-12-25. Apart from that, one check also flagged how
-the browser behaves in a form.
+The strongest signal was `navigator.webdriver`, which was `true`. It is `false`
+[since a later change](#navigatorwebdriver). Apart from that, one check also
+flagged how the browser behaves in a form.
 [Moving the pointer like a person](#what-the-pacing-changes) clears that, but
-the check still calls Lustret a bot.
+the check still called Lustret a bot because of `navigator.webdriver`.
 
 ## What a page sees
 
@@ -19,7 +19,7 @@ The probe ran in new tasks on `https://example.com`, in the page's own world.
 
 | Area | In Lustret | Noticeable |
 | --- | --- | --- |
-| Automation | `navigator.webdriver` is `true`. No global variable of a driver | Yes, decided |
+| Automation | `navigator.webdriver` is `true`. No global variable of a driver | Yes, [changed since](#navigatorwebdriver) |
 | DevTools protocol | No trace, except while a script [captures the console](#the-devtools-protocol) | No |
 | Input | One pointer event, exactly in the center, pressed for 3 ms. `fill` sends no key events | [Yes](#input) |
 | Graphics | No WebGL, no WebGL 2 and no WebGPU adapter | Yes |
@@ -49,6 +49,7 @@ of the probe changed.
 | `--accept-lang` | The languages, as intended |
 | `--deny-permission-prompts` | A request for notifications is denied at once instead of waiting for a person. Before a request, every state reads `prompt` as in any Chrome |
 | `--disable-back-forward-cache` | A page that the tab returns to loads again |
+| `--disable-blink-features=AutomationControlled`, [added later](#navigatorwebdriver) | Alone only a bar that takes 57 pixels of height. Beside the pipe `navigator.webdriver` stays `false` |
 | `--silent-debugger-extension-api` | Nothing alone. Without it Chrome shows a bar while an extension debugs a tab. In a separate trial the page then lost 57 pixels of height and got a `resize` |
 | `--disable-optimization-guide-model-downloads-for-benchmarking` | Nothing |
 | `LANG=C.UTF-8` instead of `en_US.UTF-8` | Nothing |
@@ -56,6 +57,32 @@ of the probe changed.
 So these flags can stay. Removing one would gain little or nothing, and without
 `--silent-debugger-extension-api` Lustret would be easier to notice. The
 supervisor needs the pipe.
+
+### `navigator.webdriver`
+
+An earlier version of this page said that the owner had decided on 2026-12-25 to
+keep the value `true`, and that a Container could not change it. Neither was
+right: no such decision was found, and one flag is enough. The owner decided on
+2027-01-02 that it becomes `false` in every task.
+
+A local Chrome for Testing 159 started with the flags of the guest and the pipe,
+once per row:
+
+| Added | `navigator.webdriver` | Height of the page |
+| --- | --- | ---: |
+| Nothing | `true` | 917 px |
+| `--disable-features=AutomationControlled` | `true` | 917 px |
+| `--disable-blink-features=AutomationControlled` | `false` | 860 px, because Chrome shows a bar that warns of the flag |
+| The same and the policy `CommandLineFlagSecurityWarningsEnabled: false` | `false` | 973 px, as without the flag under this policy |
+
+The policy also removes a bar that only Chrome for Testing has, so the last row
+is higher. The property and its getter stay those of Chrome, and no other value
+of the probe changed. So the guest has that flag and that policy, and the test
+of the built image reads the value.
+
+Of the 22 tests of the [public check](#what-public-checks-say) only the two for
+this value were true. What real sites make of the change is not measured yet.
+Other traces of automation stay, such as the [input](#input).
 
 ## The DevTools protocol
 
@@ -180,12 +207,10 @@ Proposals, none of them built:
 2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
    boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
    change a fingerprint, but no check named them.
-3. Leave the flags, `LANG` and the driver as they are.
+3. Leave the other flags, `LANG` and the driver as they are.
 
 These cannot be solved in a Container:
 
-- `navigator.webdriver`, as long as the supervisor uses the pipe and the owner
-  keeps the decision.
 - WebGL from a real graphics card. Today there is none at all, so a site that
   needs it does not work, bot or not. With `--use-angle=swiftshader` and
   `--enable-unsafe-swiftshader` a local Chrome offered WebGL in software. That
