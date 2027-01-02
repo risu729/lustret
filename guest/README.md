@@ -129,8 +129,9 @@ tab stays open.
    makes the [same calls](supervisor/src/reset.js) as its delete button. It
    answers `cleared <id>` once that page would show no data of the site any
    more. It answers `failed <id>` if a tab stays open, if Chrome splits the
-   domain into several sites or if data remains after 20 seconds. Any other
-   result ends the run.
+   domain into several sites, if data remains after 20 seconds, if the settings
+   page does not load or answer, or if the owner closes that page. Then the
+   browser goes on. Any other result ends the run.
 4. Beside Chrome, `role desk <password> <password>` runs
    [Selkies](../docs/research/takeover.md#the-whole-screen-with-selkies) on port
    8082. The first password is for the owner who acts, the second one for a page

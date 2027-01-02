@@ -12,7 +12,9 @@ use crate::browser::{Browser, Lost};
 const SETTINGS: &str = "chrome://settings/content/all";
 /// How long closed tabs may take to disappear.
 const CLOSE_LIMIT: Duration = Duration::from_secs(10);
-/// Longer than the deletion script waits for Chrome.
+/// How long Chrome's settings page may take to load.
+const LOAD_LIMIT: Duration = Duration::from_secs(10);
+/// Longer than the page and then the deletion script may take.
 const RESET_LIMIT: Duration = Duration::from_secs(45);
 const RESET: &str = include_str!("reset.js");
 
@@ -26,6 +28,8 @@ fn under(address: &str, domain: &str) -> bool {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let host = authority.rsplit('@').next().unwrap_or_default();
     let host = host.split(':').next().unwrap_or_default();
+    // A host with the root's dot is the same one, but has data of its own.
+    let host = host.strip_suffix('.').unwrap_or(host);
     host.strip_suffix(domain)
         .is_some_and(|above| above.is_empty() || above.ends_with('.'))
 }
@@ -59,9 +63,11 @@ async fn close_site(browser: &mut Browser, domain: &str, wait: Duration) -> Resu
 /// Deletes one site's data as Chrome's own settings page does. Returns whether
 /// Chrome confirmed the deletion.
 pub async fn clear(browser: &mut Browser, domain: &str) -> Result<bool, Lost> {
-    if !close_site(browser, domain, CLOSE_LIMIT).await? {
-        return Ok(false);
-    }
+    Ok(close_site(browser, domain, CLOSE_LIMIT).await?
+        && delete(browser, domain, LOAD_LIMIT).await?)
+}
+
+async fn delete(browser: &mut Browser, domain: &str, wait: Duration) -> Result<bool, Lost> {
     let end = Instant::now() + RESET_LIMIT;
     let params = json!({ "url": SETTINGS, "background": true });
     let page: Value = browser
@@ -70,11 +76,14 @@ pub async fn clear(browser: &mut Browser, domain: &str) -> Result<bool, Lost> {
     let page = page["targetId"].as_str().ok_or(Lost)?;
     let session = browser.attach(page, end).await?;
     let ready = format!("location.href === '{SETTINGS}' && document.readyState === 'complete'");
-    while !browser.evaluate(&ready, end).await? {
+    let late = Instant::now() + wait;
+    let mut loaded = browser.evaluate(&ready, end).await?;
+    while !loaded && Instant::now() < late {
         sleep(POLL).await;
+        loaded = browser.evaluate(&ready, end).await?;
     }
     let call = format!("{RESET}clearSite({})", Value::from(domain));
-    let gone = browser.evaluate(&call, end).await?;
+    let gone = loaded && browser.evaluate(&call, end).await?;
     browser.detach(&session, end).await?;
     browser.close_page(page, end).await?;
     Ok(gone)
@@ -97,6 +106,9 @@ mod tests {
             ("https://example.test/%zz", true),
             ("https://example.test?x", true),
             ("https://user@example.test:1/", true),
+            ("https://example.test./", true),
+            ("http://a.example.test.:8080/", true),
+            ("https://example.test../", false),
             ("https://other.test/@example.test/", false),
             ("https://other.test/https://example.test/", false),
             ("https://notexample.test/", false),
@@ -123,7 +135,10 @@ mod tests {
             let method = command["method"].as_str().unwrap();
             methods.lock().unwrap().push(method.to_owned());
             let mut frames = Vec::new();
-            let mut event = |name| frames.push(json!({ "method": name, "params": {} }).to_string());
+            let mut event = |event: Value| frames.push(event.to_string());
+            let detached =
+                json!({ "method": "Target.detachedFromTarget", "params": { "sessionId": "X" } });
+            let gone = matches!(mode, "closed" | "closed before");
             let mut result = json!({ "result": {} });
             match method {
                 "Target.getTargets" => {
@@ -135,32 +150,64 @@ mod tests {
                     }
                     result = json!({ "result": { "targetInfos": list } });
                 }
+                "Target.closeTarget" if command["params"]["targetId"] == "P" => {
+                    if gone {
+                        result = json!({ "error": { "code": -32602 } });
+                    }
+                }
                 "Target.closeTarget" => open = mode == "stays",
                 "Target.createTarget" => result = json!({ "result": { "targetId": "P" } }),
                 "Target.attachToTarget" => {
-                    event("Target.attachedToTarget");
+                    event(json!({ "method": "Target.attachedToTarget", "params": {} }));
                     result = json!({ "result": { "sessionId": "X" } });
                 }
-                "Target.detachFromTarget" => event("Target.detachedFromTarget"),
+                "Target.detachFromTarget" if gone => {
+                    result = json!({ "error": { "code": -32602 } });
+                }
+                "Target.detachFromTarget" => event(detached),
                 "Runtime.evaluate" => {
+                    let mut refused = false;
                     let expression = command["params"]["expression"].as_str().unwrap();
                     let value = if expression.starts_with("location.href") {
                         waits += 1;
-                        json!({ "value": waits > 2 })
+                        json!({ "value": waits > 2 && mode != "never loads" })
                     } else {
                         assert!(expression.ends_with("clearSite(\"example.test\")"));
                         match mode {
                             "remains" => json!({ "value": false }),
                             "throws" => json!({ "type": "object" }),
                             "event" => {
-                                event("Synthetic.event");
+                                let other = json!({ "sessionId": "Y" });
+                                event(
+                                    json!({ "method": "Target.detachedFromTarget", "params": other }),
+                                );
+                                event(
+                                    json!({ "method": "Inspector.targetCrashed", "sessionId": "Y" }),
+                                );
                                 json!({ "value": true })
+                            }
+                            // Chrome does not answer what waits in such a page.
+                            "closed" => {
+                                event(detached);
+                                return frames;
+                            }
+                            "crashed" => {
+                                event(
+                                    json!({ "method": "Inspector.targetCrashed", "sessionId": "X" }),
+                                );
+                                return frames;
+                            }
+                            // It refuses what comes later.
+                            "closed before" => {
+                                event(detached);
+                                refused = true;
+                                Value::Null
                             }
                             _ => json!({ "value": true }),
                         }
                     };
                     result = json!({ "result": { "result": value } });
-                    if waits == 1 {
+                    if waits == 1 || refused {
                         result = json!({ "error": { "code": -32000 } });
                     }
                 }
@@ -192,7 +239,11 @@ mod tests {
             ("clean", Ok(true)),
             ("remains", Ok(false)),
             ("throws", Ok(false)),
-            ("event", Err(Lost)),
+            ("event", Ok(true)),
+            // The owner closes Chrome's settings page meanwhile.
+            ("closed", Ok(false)),
+            ("closed before", Ok(false)),
+            ("crashed", Ok(false)),
         ] {
             let (mut browser, seen) = chrome(mode);
             let cleared = clear(&mut browser, "example.test").await;
@@ -201,6 +252,16 @@ mod tests {
                 assert_eq!(*seen.lock().unwrap(), complete, "{mode}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_a_settings_page_that_never_loads() {
+        let (mut browser, seen) = chrome("never loads");
+        let deleted = delete(&mut browser, "example.test", 3 * POLL).await;
+        assert_eq!(deleted, Ok(false));
+        let seen = seen.lock().unwrap();
+        // Its tab does not stay.
+        assert_eq!(seen.last().unwrap(), "Target.closeTarget");
     }
 
     /// Nothing may be deleted while a page of the site can still write.
