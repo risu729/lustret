@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { answerVault, vaultLaunches } from "./vault.mjs";
 
-const account = { userId: "user", keyGeneration: "generation", region: "eu" };
+const account = { userId: "user", keyGeneration: "generation", server: "cloud-eu" };
 const scan = { op: "scan", previous: null };
 const silent = () => assert.fail("nobody asked about accounts");
 
@@ -33,7 +33,6 @@ test("only the current launch gets an answer, for the account of its start", asy
   assert.deepEqual(await launches.ask(first, { op: "session" }), {
     connectionId: "primary",
     ...account,
-    server: undefined,
   });
   assert.deepEqual(await launches.ask(first, scan), { kind: "scan", scan: "one" });
   const session = { launchId: first, userId: "user", keyGeneration: "generation" };
@@ -51,27 +50,19 @@ test("only the current launch gets an answer, for the account of its start", asy
   assert.equal(owner.calls.length, 4);
 });
 
-test("Pateat learns the cloud region or the Vaultwarden server of the account", async () => {
-  const pinned = { userId: "user", keyGeneration: "generation" };
-  const check = async (place) => {
-    const launches = vaultLaunches(
-      vault({ session: async () => ({ ...pinned, ...place }) }),
-      silent,
-    );
-    const id = await launches.open();
-    const body = JSON.stringify({ op: "session" });
-    const response = await answerVault(
-      new Request("http://pateat.invalid/vault", {
-        method: "POST",
-        headers: { origin: "chrome-extension://synthetic", "content-length": body.length },
-        body,
-      }),
-      { extension: "synthetic", ask: (message) => launches.ask(id, message) },
-    );
-    assert.deepEqual(await response.json(), { connectionId: "primary", ...pinned, ...place });
-  };
-  await check({ region: "eu" });
-  await check({ server: "https://vaultwarden.example.test" });
+test("Pateat learns the server of the account as Recludat names it", async () => {
+  const launches = vaultLaunches(vault(), silent);
+  const id = await launches.open();
+  const body = JSON.stringify({ op: "session" });
+  const response = await answerVault(
+    new Request("http://pateat.invalid/vault", {
+      method: "POST",
+      headers: { origin: "chrome-extension://synthetic", "content-length": body.length },
+      body,
+    }),
+    { extension: "synthetic", ask: (message) => launches.ask(id, message) },
+  );
+  assert.deepEqual(await response.json(), { connectionId: "primary", ...account });
 });
 
 test("an answer that arrives after the browser's end is dropped", async () => {
