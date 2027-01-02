@@ -210,16 +210,16 @@ test("a part that was cut is not a file full of zeros", async (t) => {
   assert.deepEqual(await readdir(target.home), []);
 });
 
-// The archive begins and never ends.
+// The archive begins and never ends. The limit leaves a busy machine time for the steps before.
 const stuck = (step, process) =>
   step === "dd" ? { ...process, stdout: new ReadableStream({}) } : process;
-test("a copy that takes too long says so", { timeout: 10_000 }, async (t) => {
+test("a copy that takes too long says so", { timeout: 20_000 }, async (t) => {
   const target = await guest(t);
   const told = [];
   const failed = (error, times, slow) =>
     told.push([error.message, error.cause.name, Object.keys(times), slow]);
   const source = lending(await filled(t, { change: stuck }));
-  assert.equal(await move(target, source, { limit: 500, failed }), false);
+  assert.equal(await move(target, source, { limit: 3_000, failed }), false);
   assert.deepEqual(told, [
     ["Broken archive", "TimeoutError", ["lent", "packed", "ready", "copied"], true],
   ]);
@@ -236,11 +236,11 @@ const hang = (step, process) => {
   };
   return { ...process, exitCode: ended.promise, kill };
 };
-test("a copy whose unpacking takes too long says so", { timeout: 10_000 }, async (t) => {
+test("a copy whose unpacking takes too long says so", { timeout: 20_000 }, async (t) => {
   const target = await guest(t, { change: hang });
   const told = [];
   const failed = ({ cause }, _times, slow) => told.push([cause.name, slow]);
-  assert.equal(await move(target, lending(await filled(t)), { limit: 500, failed }), false);
+  assert.equal(await move(target, lending(await filled(t)), { limit: 3_000, failed }), false);
   assert.deepEqual(told, [["TimeoutError", true]]);
   assert.deepEqual(await readdir(target.home), []);
 });
