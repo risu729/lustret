@@ -20,6 +20,7 @@ const flags = [
   "--silent-debugger-extension-api",
   "--disable-optimization-guide-model-downloads-for-benchmarking",
   "--disable-back-forward-cache",
+  "--disable-blink-features=AutomationControlled",
   "--remote-debugging-pipe",
 ];
 const setups = {
@@ -99,11 +100,8 @@ const changes = Object.fromEntries(
   ]),
 );
 console.log(JSON.stringify(changes, null, 1));
-// Only the pipe makes Chrome call itself automated.
+// Only the pipe makes Chrome call itself automated, and not beside the flag that
+// switches that off.
 for (const name of Object.keys(setups))
-  assert.equal(
-    seen[name]["automation.webdriver"],
-    name.includes("pipe") || name.startsWith("all"),
-    name,
-  );
+  assert.equal(seen[name]["automation.webdriver"], name.includes("pipe"), name);
 console.log("PASS");
