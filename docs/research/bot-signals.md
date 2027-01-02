@@ -11,7 +11,8 @@ The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
 the owner's decision of 2026-12-25. Apart from that, one check also flagged how
 the browser behaves in a form.
 [Moving the pointer like a person](#what-the-pacing-changes) clears that, but
-the check still calls Lustret a bot.
+the check still calls Lustret a bot. A script can now
+[ask for such input](#input-like-a-persons-on-request).
 
 ## What a page sees
 
@@ -83,14 +84,14 @@ here. A later tool that captures the console must do so only on request.
 
 ## Input
 
-`OPENCODE_BROWSER_HUMAN_INPUT=off` is in the guest because about half of the
+The guest had `OPENCODE_BROWSER_HUMAN_INPUT=off` because about half of the
 clicks never ended with browse 0.5.1. That had
 [another cause](runtime.md#clicks-that-never-ended), which 0.5.2 fixed. A local
 trial with 0.5.4 clicked a button, filled a field with five letters and typed
 six more, 20 times per setting. All 40 runs completed, and each click arrived
 once. Medians:
 
-| | Off, as today | On |
+| | Off, the default | On |
 | --- | ---: | ---: |
 | Pointer events before the press | 1 | 21 |
 | Distance from the center of the button | 0 px | 12.5 px |
@@ -104,7 +105,7 @@ Sign-in by Pateat does not use browse, so this setting does not reach it.
 
 ### What the pacing changes
 
-The deployed guest has the pacing off, so
+The deployed guest had the pacing off, so
 [a script](fixtures/bot-signals/form.js) imitated it on the
 [form of the public check](https://deviceandbrowserinfo.com/are_you_a_bot_interactions),
 which invites repeated tests. It filled in a synthetic address of 26 letters
@@ -142,6 +143,21 @@ They had more clicks, and a limit of 20 s where the others took about 17 s. All
 6 runs of the shorter script, with a limit of 40 s, completed. The script of
 this timing is not kept here.
 
+### Input like a person's, on request
+
+The owner decided on 2027-01-02 that Lustret keeps its speed and paces the input
+only for work that needs it. An agent passes `humanInput: true` to `execute`
+after a site has refused the task. It applies to that one script.
+
+browse has the whole feature, and Lustret only switches it. The relay reads the
+variable `OPENCODE_BROWSER_HUMAN_INPUT` once, at its start, and that fixes the
+setting. So the guest no longer sets it, and the runtime changes the setting
+`humanInput` with browse's tool `settings` before each script. It does so for
+every script, because the extension keeps the last value and starts with `on`.
+In a local trial with browse 0.5.4, nine scripts in one browser switched it back
+and forth. Each call took 3 or 4 ms, and the setting applied to the next script.
+The script of that trial is not kept here.
+
 ## What public checks say
 
 | Check | Exit | Result |
@@ -169,18 +185,15 @@ this timing is not kept here.
 
 ## What follows
 
-Proposals, none of them built:
+The owner decided to install a
+[color emoji font](https://github.com/risu729/lustret/pull/334) and to offer
+[input like a person's](#input-like-a-persons-on-request). Open are:
 
-1. Leave the pacing off. An imitation of it cleared one signal of one check,
-   whose verdict stayed the same, and every form in every task would take
-   seconds longer. browse has one switch for the pointer and the keys, though
-   with `fill` the pointer alone was enough. If a site that the owner needs
-   turns out to judge the pointer, a script can move it with `page.mouse.move`
-   and click that same point with `page.mouse.click`, as the trial did.
-2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
-   boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
-   change a fingerprint, but no check named them.
-3. Leave the flags, `LANG` and the driver as they are.
+- Fonts for Verdana and Georgia. They change a fingerprint, but no check named
+  them.
+- WebGL in software, see below.
+
+The other flags, `LANG` and the driver [can stay](#which-setting-causes-it).
 
 These cannot be solved in a Container:
 

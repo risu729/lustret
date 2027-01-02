@@ -903,14 +903,17 @@ export function session({
   }
 
   const tools: { [name in OwnTool]: (args: Given<name>) => Promise<unknown> } = {
-    execute: ({ script, tab, accounts, ...args }) =>
+    execute: ({ script, tab, accounts, humanInput = false, ...args }) =>
       admit({
         ...args,
         tab,
         accounts,
+        // humanInput changes how the script acts and not what it does, so a repeat
+        // with it still has to name an operation whose outcome is unknown.
         input: ["execute", script, tab ?? null, ...(accounts ? [accounts] : [])],
         limit: stopLimit,
-        send: (browser, stopping, target) => browser.run({ script, ...target }, stopping),
+        send: (browser, stopping, target) =>
+          browser.run({ script, humanInput, ...target }, stopping),
       }),
     async clear_site_data({ site, confirm, ...args }) {
       current();

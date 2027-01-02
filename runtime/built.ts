@@ -317,6 +317,20 @@ return [await page.textContent("h1"), await page.screenshot(), left];`,
     const second = await use("execute", { task, operation: next, script });
     assert.match(second.result.text, /Pay/u);
     assert.deepEqual(second.tabs, tabs);
+    const click = `await page.evaluate(() => {
+  document.body.dataset.moves = "0";
+  document.onmousemove = () => { document.body.dataset.moves = String(Number(document.body.dataset.moves) + 1); };
+});
+await page.click("button");
+return "moves: " + await page.evaluate(() => document.body.dataset.moves);`;
+    const slow = { task, operation: second.next, script: click, humanInput: true };
+    const third = await use("execute", slow);
+    const fourth = await use("execute", { task, operation: third.next, script: click });
+    const [many, few] = [third, fourth].map((one) =>
+      Number(/moves: (\d+)/u.exec(one.result.text)?.[1]),
+    );
+    // A person's pointer takes a path, and the next script is fast again.
+    assert.ok(many > 2 && few <= 2, `${many} and ${few} moves`);
     assert.equal((await use("list_profiles", {})).profiles[0].busy, true);
     assert.equal((await use("close_session", { task })).closed, true);
     assert.equal((await use("list_profiles", {})).profiles[0].busy, false);

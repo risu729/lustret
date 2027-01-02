@@ -562,7 +562,13 @@ test("Every tool passes its arguments on once and returns the checked reply", as
 });
 
 test("A repeat and a deletion reach the runtime only as the agent named them", async (t) => {
-  const run = { ...examples.execute[0], tab: "t1", repeats: next, keepOpenMinutes: 30 };
+  const run = {
+    ...examples.execute[0],
+    tab: "t1",
+    repeats: next,
+    humanInput: true,
+    keepOpenMinutes: 30,
+  };
   const clear = { ...examples.clear_site_data[0], confirm: "xn--r8jz45g.test", repeats: next };
   const cleared = { domain: "xn--r8jz45g.test", ...receipt, firstUnknown: next };
   const { use, calls } = await connected(t, async (name) => (name === "execute" ? ran : cleared));

@@ -337,12 +337,13 @@ test("opening starts nothing and the first script starts one browser", async (t)
     personNeeded: false,
   });
   assert.equal(reply.result.text, "done");
-  const second = await state.execute(reply.next, { script: "two", tab: reply.tabs[0].tab });
+  const two = { script: "two", tab: reply.tabs[0].tab, humanInput: true };
+  const second = await state.execute(reply.next, two);
   assert.equal(second.tabs[0].tab, reply.tabs[0].tab);
   assert.deepEqual(log, [
     ["start", { kind: "fresh" }],
-    ["run", { script: "one", tab: null, last: [] }],
-    ["run", { script: "two", tab: 1, last: [] }],
+    ["run", { script: "one", humanInput: false, tab: null, last: [] }],
+    ["run", { script: "two", humanInput: true, tab: 1, last: [] }],
   ]);
   assert.equal((await call("status")).browser, "running");
 
@@ -350,6 +351,9 @@ test("opening starts nothing and the first script starts one browser", async (t)
   const replay = await state.execute(first, { script: "one" });
   assert.deepEqual([replay.operation.phase, replay.result], ["completed", null]);
   assert.deepEqual(await state.execute(first, { script: "other" }), { refused: "stale_operation" });
+  // How it moves the pointer does not make it another call.
+  const same = await state.execute(second.operation.id, { ...two, humanInput: false });
+  assert.equal(same.operation.phase, "completed");
   assert.equal(log.length, 3);
 });
 
@@ -1075,7 +1079,9 @@ test("cancel tells a confirmed stop from an uncertain one", async (t) => {
   assert.deepEqual(await state.call("cancel", { operation: state.first }), {
     refused: "not_running",
   });
-  assert.deepEqual(await state.execute(cancelled.next, { script: "buy" }), {
+  // Input like a person's does not make it another script.
+  const again = { script: "buy", humanInput: true };
+  assert.deepEqual(await state.execute(cancelled.next, again), {
     refused: "unknown_outcome",
     operation: state.first,
   });

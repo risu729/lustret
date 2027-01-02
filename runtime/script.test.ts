@@ -44,7 +44,9 @@ function setup(answer: (name?: any, args?: any) => object, { raw = (line) => [li
             const call =
               method === "tools/call" ? [params.name, params.arguments] : [method, params];
             calls.push(call);
-            const result = answer(...call);
+            // Only the tests of the setting answer it themselves.
+            const quiet = params.name === "settings" ? { content: [] } : undefined;
+            const result = answer(...call) ?? quiet;
             if (result)
               print(
                 { jsonrpc: "2.0", id, result: { resultType: "complete", ...result } },
@@ -100,11 +102,49 @@ test("one client sends one script and lists the tabs", async () => {
   assert.deepEqual(fixture.calls, [
     ["tabs", { action: "new", keepVisible: true, keepOpen: true }],
     ["tabs", { action: "list" }],
+    ["settings", { set: { humanInput: "off" } }],
     ["execute", { tab: 7, code: front, timeoutMs: 5000 }],
     ["execute", { tab: 7, code: "return 1", timeoutMs: 900_000 }],
     ["tabs", { action: "list" }],
     ["closed"],
   ]);
+});
+
+test("browse moves and types like a person only in a script that asks for it", async () => {
+  for (const humanInput of [true, false]) {
+    const fixture = setup(browse(() => ({ content: [text("done")] })));
+    // oxlint-disable-next-line no-await-in-loop -- One after the other reads better.
+    assert.equal((await fixture.run({ script: "1", tab: 7, humanInput })).text, "done");
+    const names = fixture.calls.map(([name, args]) => (args?.code === "1" ? "script" : name));
+    assert.ok(names.indexOf("settings") < names.indexOf("script"));
+    assert.deepEqual(
+      fixture.calls.filter(([name]) => name === "settings"),
+      [["settings", { set: { humanInput: humanInput ? "on" : "off" } }]],
+    );
+  }
+});
+
+test("a refused setting is tried once more, and then no script runs", async () => {
+  for (const [refusals, ran] of [
+    [1, true],
+    [2, false],
+  ] as const) {
+    let asked = 0;
+    const answer = browse(() => ({ content: [text("done")] }));
+    const fixture = setup((name, args) => {
+      if (name !== "settings") return answer(name, args);
+      asked += 1;
+      return { content: [], isError: asked <= refusals };
+    });
+    // oxlint-disable-next-line no-await-in-loop -- One after the other reads better.
+    const outcome = await fixture.run({ script: "1", tab: 7, humanInput: true });
+    assert.deepEqual([asked, outcome.failed, outcome.tabs.length], [2, !ran, 1]);
+    assert.equal(outcome.text, ran ? "done" : "The script did not run. Try it again.");
+    assert.equal(
+      fixture.calls.some(([, args]) => args?.code === "1"),
+      ran,
+    );
+  }
 });
 
 test("an open tab is used again and an error is an ordinary outcome", async () => {
@@ -113,7 +153,7 @@ test("an open tab is used again and an error is an ordinary outcome", async () =
   assert.deepEqual([outcome.failed, outcome.text, outcome.used], [true, "Tab 9 is gone", [9]]);
   assert.deepEqual(
     fixture.calls.map(([name]) => name),
-    ["tabs", "execute", "execute", "tabs", "closed"],
+    ["tabs", "settings", "execute", "execute", "tabs", "closed"],
   );
 });
 
@@ -233,9 +273,9 @@ test("a stop cancels the script and waits until every tab is idle", async () => 
   setTimeout(() => fixture.stop.abort(), 10);
   const { stopped, tabs, used } = await ended;
   assert.deepEqual([stopped, tabs[0].busy, used, polls], [true, false, [7], 4]);
-  assert.deepEqual(fixture.calls[3], [
+  assert.deepEqual(fixture.calls[4], [
     "notifications/cancelled",
-    { ...fixture.calls[3][1], requestId: 3 },
+    { ...fixture.calls[4][1], requestId: 4 },
   ]);
   // A capture would keep its tab busy after the script.
   assert.deepEqual(
@@ -259,7 +299,7 @@ test("a script that asks for a person ends there", async () => {
   let cancelled = false;
   const shown = [];
   const fixture = setup((name, args) => {
-    if (name === "notifications/cancelled") cancelled = args.requestId === 3;
+    if (name === "notifications/cancelled") cancelled = args.requestId === 4;
     if (args.code === front) {
       shown.push([args.tab, cancelled]);
       return { content: [] };
