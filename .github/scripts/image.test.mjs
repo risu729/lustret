@@ -74,7 +74,8 @@ test("the checks leave out the image only if nothing of its test has changed", (
   assert.equal(required("HEAD^", "false"), false);
   assert.equal(required("HEAD^", "true"), true);
   for (const unknown of ["", "0".repeat(40), "main^{broken"]) assert.equal(required(unknown), true);
-  for (const path of ["guest/installed.py", "runtime/worker.mjs", "package.json", "mise.lock"]) {
+  const used = ["guest/installed.py", "runtime/worker.mjs", "package.json", "mise.lock"];
+  for (const path of [...used, "docs/research/fixtures/delivery/trial.py"]) {
     const before = git(origin, "rev-parse", "HEAD");
     commit(path);
     assert.equal(required(before), true, path);
