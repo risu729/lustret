@@ -13,13 +13,13 @@ import {
 } from "./caller.mjs";
 import { containerGuest, lendProfile, stopContainer } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
+import { guestFiles } from "./guest-files.mjs";
 import { prepareManaged } from "./managed-package.mjs";
 import { loanLimit } from "./move.mjs";
 import { connectSite } from "./network.mjs";
 import { networksOf, routeOf, standard } from "./networks.mjs";
 import { answerService, isService } from "./service.mjs";
 import { session } from "./session.mjs";
-import { storage } from "./storage.mjs";
 import { transfer, transferLinks } from "./transfers.mjs";
 import { answerVault, vaultLaunches } from "./vault.mjs";
 
@@ -276,7 +276,7 @@ export class Task extends OwnObject {
         signal.throwIfAborted();
         await started.interceptOutboundHttp("pateat.invalid", Pateat({ props: { task, launch } }));
       },
-      record: (reported) => this.#files.record(reported),
+      files: this.#files,
       log: this.#log,
     });
     return {
@@ -428,11 +428,11 @@ class ContainerEntrypoint extends WorkerEntrypoint {
   }
 }
 
-// Where the mount in each Container keeps the files of its task.
+// Where each Container gets and keeps the files of its task.
 export class Files extends ContainerEntrypoint {
   [respond](request) {
     const { task } = this.ctx.props;
-    const answer = storage({
+    const answer = guestFiles({
       bucket: this.env.FILES,
       prefix: prefixOf(task),
       allow: (bytes) => ask(this.env, this.ctx.exports.Task.getByName(task), "allow", bytes),

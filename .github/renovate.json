@@ -30,15 +30,6 @@
     },
     {
       "matchManagers": ["custom.regex"],
-      "matchDatasources": ["github-tags"],
-      "matchPackageNames": ["tigrisdata/tigrisfs"],
-      "matchFileNames": ["guest/tigrisfs.lock"],
-      "allowedVersions": "/^v[0-9]+\\.[0-9]+\\.[0-9]+$/",
-      "ignoreUnstable": true,
-      "pinDigests": true
-    },
-    {
-      "matchManagers": ["custom.regex"],
       "matchDatasources": ["github-release-attachments"],
       "matchPackageNames": ["risu729/pateat"],
       "matchFileNames": ["managed/pateat.lock"],
@@ -86,18 +77,6 @@
       "depNameTemplate": "selkies-project/selkies",
       "versioningTemplate": "semver",
       "autoReplaceStringTemplate": "selkies-project/selkies {{{newValue}}} {{{newDigest}}}\n"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^guest\\/tigrisfs\\.lock$/"],
-      "matchStrings": [
-        "^tigrisdata/tigrisfs (?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+) (?<currentDigest>[a-f0-9]{40})\\n?$"
-      ],
-      "datasourceTemplate": "github-tags",
-      "packageNameTemplate": "tigrisdata/tigrisfs",
-      "depNameTemplate": "tigrisdata/tigrisfs",
-      "versioningTemplate": "semver",
-      "autoReplaceStringTemplate": "tigrisdata/tigrisfs {{{newValue}}} {{{newDigest}}}\n"
     },
     {
       "customType": "regex",

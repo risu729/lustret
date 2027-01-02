@@ -11,9 +11,9 @@ the text records an owner decision.
 Run Linux Chrome Stable on demand in Cloudflare Containers. A fixed image
 provides a reproducible base. Keep Chrome alive between calls in a task.
 A compatible Container snapshot can cache a named profile. An incompatible
-profile starts a new generation under the same ID. The selected file system
-is FUSE with a pinned TigrisFS fix. See [file transfer](lustret-files.md)
-for the parts that still need an end-to-end test.
+profile starts a new generation under the same ID. The files of a task are in
+plain folders of its Container and are copied to a bucket. See
+[file transfer](lustret-files.md).
 
 A caller authorized to use the browser may reuse a known profile across
 conversations, clients and jobs for the same owner. Only one task at a time
@@ -40,7 +40,7 @@ an unrelated submission or purchase.
 | Access and the MCP Portal | Authorize the owner and select the upstream server | Browser state, credentials for visited sites |
 | HTTPS Worker | Discover tools and forward bounded browser requests | Raw storage, guest administration, VPC access and vault bindings |
 | Private runtime | Own the task, exclusive profile lease, lifecycle, execution and transfer records | Public routes, caller-supplied shell commands, arbitrary service bindings |
-| Container | Chrome, the browse extension and relay, managed Pateat and task mounts | Durable provider keys, account-wide credentials, other tasks' files |
+| Container | Chrome, the browse extension and relay, managed Pateat and the files of the task | Durable provider keys, account-wide credentials, other tasks' files |
 | Private adapters | Handle one purpose per interface, such as answering a managed login request or committing a transfer | General HTTP forwarding to privileged services |
 
 The split describes authority. It does not prescribe a separate Worker or
@@ -206,15 +206,15 @@ in that binding. It creates a random task ID and passes each call to the object
 of that task. A second class holds the owner's browsers and profiles. The
 [test](../../runtime/worker.test.mjs) ran it in the local Workers runtime with a
 synthetic guest. The records are deleted together with the
-[files of the task](lustret-files.md#the-file-mount). Asking for an unknown task
-creates an empty database. The records contain the profile's name, a saved
-copy's handle until the profile returns, the names of files and for every
-operation its IDs, its outcome and an unkeyed SHA-256 of its input. A guessed
-site or short script can be confirmed from that digest. Scripts and results are
-not stored, except for the message of a script that asked for a person and the
-address of its page without the query. The same goes for the address of the
-[last page](takeover.md#going-on-after-a-stop) of a browser that has stopped,
-until the agent acts again.
+[files of the task](lustret-files.md#the-files-in-the-guest). Asking for an
+unknown task creates an empty database. The records contain the profile's name,
+a saved copy's handle until the profile returns, the names of files and for
+every operation its IDs, its outcome and an unkeyed SHA-256 of its input. A
+guessed site or short script can be confirmed from that digest. Scripts and
+results are not stored, except for the message of a script that asked for a
+person and the address of its page without the query. The same goes for the
+address of the [last page](takeover.md#going-on-after-a-stop) of a browser that
+has stopped, until the agent acts again.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -244,8 +244,9 @@ until the agent acts again.
   longer.
 - The Container starts without internet access. A prepare step registers the
   [site relay](lustret-files.md#the-site-relay) and the task's storage before
-  Chrome starts. Then it installs managed Pateat, mounts the files and starts
-  the screen at the same time, and Chrome once all of them are ready.
+  Chrome starts. Then it installs managed Pateat and starts the screen at the
+  same time, and Chrome once both are ready. Files of an earlier browser of the
+  task arrive meanwhile.
 - A
   [snapshot](https://developers.cloudflare.com/containers/guides/snapshots/#create-a-container-snapshot)
   includes the image that it was made from. The saved copy names that image.
@@ -338,18 +339,17 @@ credentials. The second one also builds the browser image and
 [runs everything together](../../runtime/built.mjs): an MCP client, both Workers
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
-starts from that copy. Another task keeps a download through the
-[file mount](lustret-files.md#the-file-mount). One reaches a synthetic site
-through the [site relay](lustret-files.md#the-site-relay). One installs a
-synthetic extension, which alone reaches a
+starts from that copy. Another task keeps a download in its
+[folder for files](lustret-files.md#the-files-in-the-guest). One reaches a
+synthetic site through the [site relay](lustret-files.md#the-site-relay). One
+installs a synthetic extension, which alone reaches a
 [synthetic vault and service](lustret-pateat.md#startup-and-subsequent-reads).
 Another installs the pinned Pateat, which asks the same service for its
 settings.
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
-[turns it off](../../runtime/engine.mjs). It also gives the Containers the FUSE
-device and the right to mount. The Containers reach no real site. The
+[turns it off](../../runtime/engine.mjs). The Containers reach no real site. The
 check does not compare the contents of the saved profile, and it does not prove
 that the image runs in a Cloudflare Container. A
 [test on Cloudflare](lustret-files.md#the-earlier-check-in-the-worker) covered
@@ -401,9 +401,9 @@ duplicate delivery, retries and the Container inactivity deadline.
    Invalidate the previous automatic restore pointer before allowing changes.
    A crash after logout must never resurrect the earlier signed-in state.
 2. Close tasks to new calls and resolve outstanding transfers. Retire run
-   credentials, close tabs, quit Chrome cleanly, stop the relay and unmount task
-   storage. Keep run and transfer credentials, provider keys, control state,
-   recordings and task files outside the writable root filesystem from startup.
+   credentials, close tabs, quit Chrome cleanly, stop the relay and delete the
+   files of the task. Keep run and transfer credentials, provider keys, control
+   state and recordings outside the writable root filesystem from startup.
    Treat persisted site sessions as sensitive profile data. Inspect history,
    crash artifacts and pending background submissions before reuse.
 3. When saving is allowed, capture the stopped browser's disk state while the
@@ -509,15 +509,16 @@ verifies that the guest stopped. After an image update the runtime
 
 A snapshot contains the whole file system. Outside Chrome's profile, another
 task must not find what a script left there. browse lets a script write below
-`/files`, which is not part of the snapshot, and into new folders in `/tmp`,
-whatever its file roots say. So the supervisor deletes the guest's own files in
-`/tmp` after Chrome and browse ended. It confirms the close only if that worked,
-and there is no save without a confirmed close. The controller waits 30 seconds
-for a close. Deleting 30,574 small files took about 2 seconds, so a script that
-leaves several hundred thousand files can lose the save. In a local trial on
-2026-12-23 a copy then held Chrome's profile, its font cache, a crash folder
-without reports and nothing in `/tmp` but process IDs of the local runtime. A
-way to invalidate a saved copy after a revocation is missing.
+`/files` and into new folders in `/tmp`, whatever its file roots say. The
+runtime [empties `/files`](lustret-files.md#the-files-in-the-guest) after Chrome
+has ended, and there is no save without that. The supervisor deletes the guest's
+own files in `/tmp` after Chrome and browse ended. It confirms the close only if
+that worked, and there is no save without a confirmed close. The controller
+waits 30 seconds for a close. Deleting 30,574 small files took about 2 seconds,
+so a script that leaves several hundred thousand files can lose the save. In a
+local trial on 2026-12-23 a copy then held Chrome's profile, its font cache, a
+crash folder without reports and nothing in `/tmp` but process IDs of the local
+runtime. A way to invalidate a saved copy after a revocation is missing.
 
 The [session trial](runtime.md#running-a-whole-task) passed one named profile
 from one task to another. An earlier loopback trial on 2026-12-21 UTC used

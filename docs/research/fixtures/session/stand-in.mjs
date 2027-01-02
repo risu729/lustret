@@ -2,7 +2,15 @@
 // run.sh.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -27,12 +35,11 @@ const browseEnvironment = (state) => ({
 const programs = {
   supervisor: ["/opt/lustret/supervisor", [], {}],
   browse: ["/opt/lustret/browse", ["mcp", "--tools", "execute"], browseEnvironment(relay)],
-  files: ["/opt/lustret/files", [], {}],
 };
 
 // The disk is the profile directory only. The role check needs the real UID, so
 // exec starts the programs directly. The environment is the one that the role
-// would set. Empty file systems stand in for the mounts of the task's files.
+// would set.
 const children = new Set();
 export const image = `synthetic@sha256:${"0".repeat(64)}`;
 // Every relay token so far. No copy may contain one.
@@ -40,8 +47,31 @@ const tokens = new Set();
 // The directories of the copies, the oldest first.
 export const copies = [];
 let exited;
-// The mounts of the task's files, each with the end of its process.
-const mounts = new Map();
+const folders = ["/files/in", "/files/out"];
+// Stands in for the program that carries the files. There is no bucket here.
+function carry() {
+  const input = new TransformStream();
+  const answer = (async () => {
+    const { value } = await input.readable.getReader().read();
+    const order = JSON.parse(new TextDecoder().decode(value));
+    if (order.clear)
+      for (const folder of folders)
+        for (const name of readdirSync(folder)) rmSync(`${folder}/${name}`);
+    const names = order.store ? readdirSync("/files/out") : [];
+    const files = names.map((name) => ({
+      name,
+      size: statSync(`/files/out/${name}`).size,
+      version: "synthetic",
+      etag: "synthetic",
+    }));
+    return JSON.stringify({ files: order.fetch ?? files, failed: 0 });
+  })();
+  return {
+    exitCode: answer.then(() => 0),
+    stdin: input.writable,
+    stdout: ReadableStream.from([answer.then((text) => new TextEncoder().encode(text))]),
+  };
+}
 export const container = {
   running: false,
   start({ image: named, containerSnapshot }) {
@@ -58,7 +88,9 @@ export const container = {
     // empty zygote processes can take some more milliseconds.
     await until(() => others().length === 0, performance.now() + 500);
     assert(
-      !mounts.size && !existsSync(relay) && ![...tokens].some((token) => contains(profile, token)),
+      folders.every((folder) => readdirSync(folder).length === 0) &&
+        !existsSync(relay) &&
+        ![...tokens].some((token) => contains(profile, token)),
     );
     const copy = `/work/copy-${copies.length + 1}`;
     cpSync(profile, copy, { recursive: true, verbatimSymlinks: true });
@@ -77,26 +109,14 @@ export const container = {
     await until(() => children.size === 0 && others().length === 0);
     rmSync(relay, { recursive: true, force: true });
     container.running = false;
-    mounts.clear();
     exited.resolve();
   },
   async exec(argv, { signal }) {
-    if (argv.includes("/usr/local/bin/tigrisfs")) {
-      assert(!mounts.has(argv.at(-1)));
-      const ended = Promise.withResolvers();
-      mounts.set(argv.at(-1), ended);
-      return { exitCode: ended.promise };
-    }
-    if (argv[0] === "/usr/bin/umount") {
-      mounts.get(argv.at(-1)).resolve(0);
-      mounts.delete(argv.at(-1));
-      return { exitCode: Promise.resolve(0) };
-    }
     // Nobody looks at the browser here.
     if (argv.includes("desk")) return { exitCode: Promise.resolve(1) };
     const [role] = argv.slice(argv.indexOf("/opt/lustret/role") + 1);
+    if (role === "files") return carry();
     assert(argv.includes("/opt/lustret/role") && Object.hasOwn(programs, role));
-    assert.equal(mounts.size, 2, "Every program needs the task's files");
     const [file, args, env] = programs[role];
     if (role === "browse") tokens.add(relayToken());
     const child = spawn(file, args, { env, stdio: ["pipe", "pipe", "ignore"] });

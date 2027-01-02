@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { taskFiles } from "./files.mjs";
+import { taskFiles, valid } from "./files.mjs";
 import { sqlite } from "./test-storage.mjs";
 
 const prefix = "tasks/one/";
@@ -17,37 +17,78 @@ function setup(t) {
     delete: async (keys) => keys.forEach((key) => objects.delete(key)),
   };
   const store = (name, size, etag) => objects.set(`${prefix}out/${name}`, { size, etag });
-  return { objects, store, files: taskFiles({ sql, bucket, prefix }) };
+  return {
+    objects,
+    store,
+    files: taskFiles({ sql, bucket, prefix, issue: async ({ key }) => ({ url: key }) }),
+  };
 }
 
-test("only files that the bucket has in the same size are listed", async (t) => {
+const named = (name, bytes, etag) => ({ name, bytes, etag });
+
+test("only files that the bucket has in the same version are listed", async (t) => {
   const { files, store } = setup(t);
   store("receipt.pdf", 9, "a");
-  store("placeholder.bin", 0, "b");
+  store("other.bin", 0, "b");
   await files.record([
-    { name: "receipt.pdf", bytes: 9 },
-    { name: "placeholder.bin", bytes: 7 },
-    { name: "missing.bin", bytes: 1 },
-    { name: "a\\b", bytes: 1 },
+    named("receipt.pdf", 9, "a"),
+    named("other.bin", 7, "b"),
+    named("other.bin", 0, "c"),
+    named("missing.bin", 1, "d"),
+    named("a\\b", 1, "e"),
   ]);
   const [first, ...others] = files.list();
   assert.deepEqual([first.name, first.bytes, others], ["receipt.pdf", 9, []]);
 
   // The same version keeps its ID. Another one under the same name does not.
   store("empty.txt", 0, "c");
-  const reported = [
-    { name: "receipt.pdf", bytes: 9 },
-    { name: "empty.txt", bytes: 0 },
-  ];
+  const reported = [named("receipt.pdf", 9, "a"), named("empty.txt", 0, "c")];
   await Promise.all([files.record(reported), files.record(reported)]);
   assert.deepEqual(files.list()[0], first);
   assert.equal(files.list().length, 2);
   store("receipt.pdf", 9, "d");
-  await files.record(reported);
+  await files.record([named("receipt.pdf", 9, "d")]);
   const changed = files.list().find(({ name }) => name === "receipt.pdf");
   assert.notEqual(changed.file, first.file);
+  // A new browser does not have the earlier files yet. Only what it had can go.
   await files.record([]);
-  assert.deepEqual(files.list(), []);
+  assert.equal(files.list().length, 2);
+  await files.record([], ["receipt.pdf"]);
+  assert.deepEqual(
+    files.list().map(({ name }) => name),
+    ["empty.txt"],
+  );
+});
+
+test("a browser of the task should find every upload and every listed file", async (t) => {
+  const { files, store } = setup(t);
+  assert.deepEqual(files.wanted(), []);
+  store("結果.pdf", 9, "a");
+  await files.record([named("結果.pdf", 9, "a")]);
+  const { path, url } = await files.upload({ name: "a b.txt", bytes: 3 });
+  assert.match(path, /^\/files\/in\/[0-9a-f-]{36}\/a b\.txt$/u);
+  assert.equal(url, `tasks/one${path.slice("/files".length)}`);
+  assert.deepEqual(files.wanted(), [path.slice("/files/".length), "out/結果.pdf"]);
+  assert.equal(await files.upload({ name: "b", bytes: 20 * 1024 ** 3 }), null);
+  assert.equal(files.wanted().length, 2);
+});
+
+test("a name must fit on the disk of the browser", () => {
+  // A letter of these needs three bytes there.
+  const names = ["a", "請求 1.txt", ".a", "a".repeat(255), "結".repeat(85)];
+  for (const name of names) assert(valid(name), name);
+  const wrong = [
+    "",
+    ".",
+    "..",
+    "a/b",
+    "a\\b",
+    "a\u0001",
+    "\ud800",
+    "a".repeat(256),
+    "結".repeat(86),
+  ];
+  for (const name of wrong) assert(!valid(name), name);
 });
 
 test("a task has a limited amount to write", (t) => {

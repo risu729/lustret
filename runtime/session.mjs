@@ -3,9 +3,9 @@ import { newTab } from "../mcp/tools.mjs";
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
 import { joinDesk, movesFiles, passes, unhurried, watches } from "./desk.mjs";
+import { valid } from "./files.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
-import { mountable } from "./storage.mjs";
 import { takeover } from "./takeover.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 
@@ -780,7 +780,7 @@ export function session({
     },
     async create_upload({ name, bytes }) {
       current();
-      admitIf(mountable(name), "bad_name");
+      admitIf(valid(name), "bad_name");
       // The file must not arrive after the others are deleted. This is NULL while
       // a browser may run, and stays so.
       sql.exec("UPDATE session SET clean = MAX(clean, ?)", clock() + hour);

@@ -99,75 +99,85 @@ a canceled transfer, 429/503 responses, a lost commit reply and a restart
 between completion and publication. Check actual Chrome → FUSE → private
 adapter → R2 explicitly. The component trials do not establish this path.
 
-### The file mount
+### The files in the guest
 
-The owner chose FUSE with TigrisFS on 2026-12-16. `/files/in` and `/files/out`
-in the guest are [TigrisFS mounts](../../runtime/guest.mjs). Their S3 calls go
-to a name that only the Container's HTTP intercept knows. The
-[private Worker](../../runtime/storage.mjs) answers them from an R2 binding and
+`/files/in` and `/files/out` in the guest are plain folders on the disk of its
+Container. [One program](../../guest/supervisor/src/bin/files/main.rs) carries
+files between them and the bucket. Each
+[order](../../runtime/sync.mjs) starts it anew, and it ends after it. It asks
+a name that only the Container's HTTP intercept knows. The
+[private Worker](../../runtime/guest-files.mjs) answers from an R2 binding and
 puts the prefix of the task before every key. The intercept fixes the task, and
 the guest holds no storage key.
 
-- `in/` is for uploads. The mount forgets what it knows after a second, so a new
-  file shows up soon. The Worker refuses every change there. The mount keeps
-  showing such a change until it ends, but it never reaches the bucket. It keeps
-  every refused change in memory. After 256 MB of them another one hangs
-  until the browser stops. `out/` has its own program and goes on.
+- `in/` is for uploads. Before a script the task gets every file whose link it
+  has given out and that is not here yet. A link without an upload costs one
+  question each time. A file that arrives while a script runs is there for the
+  next one. A change that a script makes in `in/` never reaches the bucket.
 - `out/` is Chrome's download folder. Scripts can also save there and attach
-  files from both. Nothing else writes there, so this mount remembers what it
-  knows for a day. On 2026-12-25 UTC a screenshot into `out/` took about 8.5
-  seconds in the deployed Container, when one mount with one second served both.
-  Around every write browse looks for the new name about ten times. Each look
-  asked the storage twice in a row. The same steps with 0.4 seconds per call
-  took 10.5 seconds locally with one mount, and less than 0.1 seconds with two.
-- Chrome renames a download once it is complete. The guest's
-  [report](../../guest/supervisor/src/bin/files.rs) therefore skips the
-  temporary names, calls `fsync` on every other file and names those that
-  succeeded with their size. The task [records](../../runtime/files.mjs) a file
-  only if the bucket has it in the same size, together with its ETag. A file
-  that changes later gets a new ID. No download events are needed for this, so
-  the task does not know which tab started a download.
-- The report runs after each script, on `status` and before a save. After a
-  script the reply waits up to 20 seconds for it. A larger file appears in a
-  later `status`. If a report is still running then, `status` does not wait for
-  it. A file that the storage refused stays unlisted and the agent gets no
-  reason.
+  files from both. After a script, on `status` and before a save the program
+  sends every file there that is new or has changed since it was sent. It
+  compares the inode, the size and both times. A file that changes while it is
+  sent waits for the next time. A read-only file is sent like any other. Links,
+  folders and pipes are not.
+- Chrome renames a download once it is complete, and first writes to
+  `.com.google.Chrome.*` and `*.crdownload`. Selkies does the same with
+  `.selkies-upload-*`. The program skips these names. No download events are
+  needed for this, so the task does not know which tab started a download.
+- A file of up to 32 MiB goes in one request. A longer one goes as an R2
+  multipart upload in parts of 32 MiB. At most six requests run at once, and one
+  that fails is sent once more. A file is read in pieces, so its size does not
+  decide how much memory this needs.
+- The task [records](../../runtime/files.mjs) a file only if the bucket has it
+  with the size and ETag that the guest reports. A file that changes later gets
+  a new ID.
+- After a script the reply waits up to 20 seconds for this. A larger file
+  appears in a later `status`. If it is still being sent then, `status` does not
+  wait for it. Only the log tells that a file could not be stored, and the agent
+  gets no reason.
 - A download does not keep the browser open. A long one needs `keepOpenMinutes`.
-- Before Chrome closes for a save, the runtime unmounts both. The saved copy
-  of the disk must not contain them. A process that waits for a mount without an
-  answer cannot even be killed, and Chrome would then not close. If the last
-  report or an unmount fails, the runtime kills TigrisFS and detaches what
-  is left. The last files are then lost, but the profile is saved.
-- While a script runs, the runtime looks for a missing name in both every 20
-  seconds. Without an answer within 70 seconds it kills TigrisFS, detaches both
-  mounts and mounts again. Calls that waited fail at once, and the script can go
-  on. What was not stored yet is lost. A script that has to stop waits only 10
-  seconds, because the browser is given up after 30. The mount for `in/` asks
-  the storage for every look. The one for `out/` mostly answers from what it
-  knows, so a storage that is silent for it alone is not noticed.
-- This is for a failure on 2026-12-25 UTC, in the first of five Containers after
-  a release. Every save hung for minutes, and browse with it. The cause is not
-  known. Locally a save also hung for as long as the storage did not answer. A
-  kill ended it within 0.01 seconds, and a new mount worked. Uploads of up to 12
-  seconds per part, 300 small files and refused writes held up no look for
-  longer than 0.07 seconds.
-- If a mount does not start, Chrome does not start either and the task ends. A
-  named profile keeps its earlier copy.
-- A task may write 20 GiB in total. A rename counts again, because the storage
-  copies the file. A single copy ends at 5 GB. One task lists 100 files. Names
-  with control characters are refused, because one of them would break the list.
+  Nothing is sent before it is complete. Before a save the runtime waits up to
+  two minutes for the last files. What is not stored by then is lost, but the
+  profile is saved.
+- The next browser of the same task gets its files back from the bucket while
+  Chrome starts. Its first script waits up to a minute for them. A file that
+  failed or came too late stays on the list of the task, and is tried again
+  before the next script if it failed.
+- Once Chrome has ended, the program deletes everything in both folders. There
+  is no save without that, so that no copy of the disk has files of a task.
+- A task may write 20 GiB in total. A rename counts again, and so does a part
+  that is sent twice. One task lists 100 files. Everything in both folders also
+  has to fit on the disk of the Container, which has 16 GB.
+- A name can have 255 bytes, which is the limit of Linux. That is 85 letters of
+  Japanese.
 - The files and all records of a task are deleted a day after it ends. A task
   that nobody ends could go on for a day, so there it takes two days from the
   last save.
 
-TigrisFS runs as a user of its own, so that a script cannot stop it. The
-[local run](lustret.md#building-the-workers) uses real Chrome, FUSE and TigrisFS
-against the local R2 of the Workers runtime. It downloads 10 MB in two parts,
-saves a screenshot, attaches it to a page and compares the bytes after the task
-has ended. In a separate local trial on 2026-12-23 the storage never answered a
-download of 1 kB and one of 300 MB. Both times the script's outcome arrived, the
-profile was saved and the next task started from it. The checks do not cover
-completed files above 10 MB or a real Cloudflare Container.
+The [local run](lustret.md#building-the-workers) uses real Chrome against the
+local R2 of the Workers runtime. It downloads 40 MB in two parts and compares
+the SHA-256 after the task has ended. It also saves a screenshot, attaches it
+and an upload to a page, does that again in the next browser of the task and
+looks for files in the copy between the two. The checks do not cover a real
+Cloudflare Container, where neither the speed nor the longest possible request
+has been measured.
+
+#### The earlier mount
+
+From 2026-12-16 until this change both folders were FUSE mounts of TigrisFS,
+which spoke S3 to the private Worker. The
+[text of that time](https://github.com/risu729/lustret/blob/c6763ac/docs/research/lustret-files.md#the-file-mount)
+has the details. It could send a download while Chrome still wrote it. Uploads
+are limited to 100 MB and most downloads are small, so this did not outweigh its
+cost:
+
+- Every look for a name could ask the storage. On 2026-12-25 UTC a screenshot
+  into `out/` took about 8.5 seconds in the deployed Container.
+- On the same day every save hung for minutes in one Container, and browse with
+  it. A process that waits for a mount without an answer cannot even be killed.
+  The runtime then had to watch both mounts during every script.
+- It needed a patched Go program, `/dev/fuse` and a part of the S3 protocol in
+  the Worker.
 
 ### Links for the client
 
@@ -195,8 +205,7 @@ These choices are open to change:
   [limit for a request](https://developers.cloudflare.com/workers/platform/limits/#request-and-response-limits)
   on the Free and Pro plans. The proposed SHA-256 and type are not implemented.
 - Each upload gets a folder of its own below `/files/in`, so equal names do not
-  collide. A script may see a new file about a second late, because TigrisFS
-  remembers a folder that it has just listed.
+  collide.
 - One object keeps the SHA-256 of every valid link. An unknown link therefore
   creates no object. The records are deleted when the last link has expired.
 - [Workers Logs](../logs.md) record each request for a link. Cloudflare hides

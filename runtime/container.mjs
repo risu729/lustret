@@ -1,11 +1,11 @@
 import { startBrowser } from "./browser-run.mjs";
 import { openDesk } from "./desk.mjs";
 import { watchMemory } from "./memory.mjs";
-import { mountFiles } from "./mount.mjs";
 import { moveProfile, profileLoan } from "./move.mjs";
 import { Refusal } from "./refusal.mjs";
 import { keepScreen } from "./screen.mjs";
 import { lastPage, openPage, openTabs, quietTabs, runScript } from "./script.mjs";
+import { syncFiles } from "./sync.mjs";
 
 // Every program starts through exec. This one only keeps the container up.
 const entrypoint = ["/usr/bin/sleep", "infinity"];
@@ -24,18 +24,17 @@ export async function stopContainer(container) {
 // session for what start, snapshot and stop must guarantee.
 //
 // connect registers the network. Without it nothing in the container reaches one.
-// install adds managed Pateat before Chrome starts. record gets the
-// complete files of the task after each script. lender gives an object that can
-// lend a profile once. log notes a failure that the browser survives. No inactivity
-// timeout is set. An object that leaves memory has lost its browser, so its
-// container should stop early.
+// install adds managed Pateat before Chrome starts. files knows the files of the
+// task. lender gives an object that can lend a profile once. log notes a failure
+// that the browser survives. No inactivity timeout is set. An object that leaves
+// memory has lost its browser, so its container should stop early.
 export function containerGuest({
   container,
   image,
   instance,
   connect,
   install,
-  record,
+  files: kept,
   lender,
   log = ignore,
 }) {
@@ -100,14 +99,15 @@ export function containerGuest({
       await Promise.race([lost.promise, reachable()])
         .finally(() => signal.removeEventListener("abort", lose))
         .catch(refuse);
-      // Chrome needs all of these, but none of them needs another. Selkies looks
-      // for the files only when a page asks for them.
-      const prepared = Promise.all([
-        mountFiles({ container, signal, record, log }),
-        install({ container, signal }),
-      ]);
-      prepared.catch(ignore);
-      let files;
+      const files = syncFiles({
+        container,
+        signal,
+        wanted: () => kept.wanted(),
+        record: (...args) => kept.record(...args),
+        log,
+      });
+      const installed = install({ container, signal });
+      installed.catch(ignore);
       // The screen also ends with its browser, and then another try fails at once.
       function unseen(error) {
         if (!signal.aborted) log("screen not started", { error });
@@ -126,7 +126,7 @@ export function containerGuest({
       // Chrome leaves its file dialogs to Selkies only if that runs already. A
       // browser without it still serves the agent. Chrome starts right after this.
       async function attend() {
-        [[files]] = await Promise.all([prepared, screen.ready()]);
+        await Promise.all([installed, screen.ready()]);
         signal.throwIfAborted();
         await begin(emptied);
       }
@@ -137,24 +137,23 @@ export function containerGuest({
         ...browser,
         screen,
         async run(input, stop) {
-          const outcome = await files.during(
-            runScript({ container, lease: signal, input, stop }),
-            stop,
-          );
+          await files.ready(stop);
+          const outcome = await runScript({ container, lease: signal, input, stop });
           // The outcome of the script is known, whatever happens to its files. A
           // caller that stopped it does not wait for them.
-          if (!outcome.stopped) await files.report();
+          if (!outcome.stopped) await files.store();
           return outcome;
         },
         open: (url) => openPage({ container, lease: signal }, url),
         lastPage: () => lastPage({ container, lease: signal }),
         quiet: () => quietTabs({ container, lease: signal }),
-        report: () => files.report(),
+        report: () => files.store(),
         async close() {
           await files.close();
           // Nobody has its password any more.
           await screen.stop().catch(ignore);
           await browser.close();
+          await files.clear();
           // Nothing but the entrypoint runs while the copy is made.
           await memory.stop();
         },

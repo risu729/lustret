@@ -892,7 +892,7 @@ test("a link needs a task, and a download also works after its end", async (t) =
   const upload = { name: "a.txt", bytes: 1 };
   assert.equal((await state.call("create_upload", upload)).path, `/files/in/${linked}/a.txt`);
   assert.deepEqual(state.names(), []);
-  const names = [".", "..", "a\uffff", "a\ud800"];
+  const names = [".", "..", "a\ud800", "結".repeat(86)];
   const refused = names.map((name) => state.call("create_upload", { ...upload, name }));
   assert.deepEqual(
     await Promise.all(refused),

@@ -57,12 +57,15 @@ const shared = ownerBrowsers(nodeStorage(new DatabaseSync("/work/owner.sqlite"))
 shared.create("shared", "Shared");
 function open(name) {
   let files = [];
-  const record = async (reported) => {
-    files = reported;
+  const kept = {
+    wanted: () => [],
+    record: async (reported) => {
+      files = reported;
+    },
   };
   const opened = session({
     storage: nodeStorage(new DatabaseSync(`/work/${name}.sqlite`)),
-    guest: containerGuest({ container, image, prepare: async () => {}, record }),
+    guest: containerGuest({ container, image, prepare: async () => {}, files: kept }),
     files: { list: () => files },
     browsers: {
       take: async (...args) => shared.take(...args),

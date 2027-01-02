@@ -256,6 +256,7 @@ async function connected(t, { pateat = null } = {}) {
 }
 
 const limit = { timeout: 90_000 };
+const sum = (data) => createHash("sha256").update(data).digest("hex");
 
 test("a task that is closed unused leaves nothing of its browser", limit, async (t) => {
   const { use, guests } = await connected(t);
@@ -352,10 +353,11 @@ test("a client's files reach Chrome and its downloads reach the client", limit, 
   const save = await use("execute", {
     task,
     operation: next,
-    // Longer than one part, so that Chrome's rename follows a multipart upload.
+    // Longer than one part, so that the guest sends several.
     script: `await page.evaluate(() => {
   document.body.innerHTML = "<a id=save download='結果 1.txt'>Save</a><input type=file>";
-  const large = new Blob(["synthetic ".repeat(1_000_000)]);
+  const numbers = Uint32Array.from({ length: 10_000_000 }, (_, index) => index);
+  const large = new Blob([numbers]);
   document.querySelector("a").href = URL.createObjectURL(large);
 });
 await page.click("#save");
@@ -383,15 +385,15 @@ return JSON.stringify(attached);`,
   }
   assert.deepEqual(listed(), ["shot.png", "結果 1.txt"]);
   const { file, bytes } = files.find(({ name }) => name !== "shot.png");
-  assert.equal(bytes, 10_000_000);
-  // The copy of the profile is taken without the mount.
+  assert.equal(bytes, 40_000_000);
   assert.equal((await use("close_session", { task })).closed, true);
   const { url, name } = await use("create_download", { task, file });
   assert.equal(name, "結果 1.txt");
   const download = await send(url);
   assert.equal(download.headers.get("content-disposition"), "attachment");
-  assert.equal(download.headers.get("content-length"), "10000000");
-  assert((await download.text()) === "synthetic ".repeat(1_000_000));
+  assert.equal(download.headers.get("content-length"), "40000000");
+  const numbers = Uint32Array.from({ length: 10_000_000 }, (_, index) => index);
+  assert.equal(sum(Buffer.from(await download.arrayBuffer())), sum(Buffer.from(numbers.buffer)));
   assert.equal((await send(`${url}x`)).status, 404);
   assert.equal((await send(url, { method: "PUT", body: "" })).status, 405);
   // The host serves no tool, and the host of the tools serves no file.
@@ -464,7 +466,8 @@ function heard(socket, fits) {
 
 // A page of the owner in the browser of a task whose script asks for a person.
 async function helped(t, script) {
-  const { use, visit } = await connected(t);
+  const server = await connected(t);
+  const { use, visit } = server;
   const { task, next: operation } = await use("open_session", {});
   const asked = await use("execute", { task, operation, script }, true);
   const { origin, pathname: path } = new URL(asked.takeover);
@@ -501,7 +504,12 @@ async function helped(t, script) {
     const { tab } = tabs.at(-1);
     return (await use("execute", { task, operation: next, tab, script: after })).result.text;
   }
-  return { use, visit, task, origin, path, state, picture, act, goOn };
+  async function stop() {
+    const stopped = state(({ browser }) => browser === "stopped");
+    page.send(JSON.stringify({ stop: true }));
+    await stopped;
+  }
+  return { ...server, task, origin, path, state, picture, act, goOn, stop };
 }
 const click = ["m,900,600,1,0", "m,900,600,0,0"];
 
@@ -574,7 +582,7 @@ await handoff("Choose a file");`,
     JSON.stringify({ action: "open", paths: ["c d.txt"] }),
   );
   await send("/upload", "from outside", { "x-upload-path": "e.txt" });
-  // A large file comes in parts, which the storage behind the mount must join.
+  // A large file comes in parts, which Selkies joins.
   const large = crypto.getRandomValues(new Uint8Array(2 ** 16));
   const parts = [Buffer.concat(Array.from({ length: 160 }, () => large)), Buffer.from(large)];
   const total = parts[0].length + parts[1].length;
@@ -611,6 +619,47 @@ return page.evaluate(async () => {
   assert.deepEqual(kept.map(({ name }) => name).toSorted(), ["a b.png", "e.txt", "f.bin"]);
   await use("close_session", { task });
 });
+
+test(
+  "the next browser of a task has its files, and the copy between has none",
+  limit,
+  async (t) => {
+    const { use, send, guests, task, stop } = await helped(
+      t,
+      `await page.screenshot({ path: "/files/out/結果 1.png" });
+await handoff("Stop the browser");`,
+    );
+    const { files, next } = await use("status", { task });
+    assert.deepEqual(
+      files.map(({ name }) => name),
+      ["結果 1.png"],
+    );
+    const upload = await use("create_upload", { task, name: "a.txt", bytes: 9 });
+    assert.equal((await send(upload.url, { method: "PUT", body: "synthetic" })).status, 201);
+    await stop();
+    const again = await use("execute", {
+      task,
+      operation: next,
+      script: `await page.evaluate(() => {
+  document.body.innerHTML = "<input type=file multiple>";
+});
+await page.setInputFiles("input", ["/files/out/結果 1.png", ${JSON.stringify(upload.path)}]);
+return page.evaluate(() => {
+  const { files } = document.querySelector("input");
+  return Array.from(files, ({ name, size }) => name + " " + size).join();
+});`,
+    });
+    assert.equal(again.result.text, `結果 1.png ${files[0].bytes},a.txt 9`);
+    // The same version keeps its ID.
+    assert.deepEqual(again.files, files);
+    const copy = guests().at(-1)[1];
+    assert.match(copy, /^workerd-container-snap-/u);
+    const folders = ["/files/in", "/files/out", "/var/lib/lustret/files"];
+    const find = ["--user", "0:0", "--entrypoint", "/usr/bin/find", copy, ...folders];
+    assert.equal(await docker("run", "--rm", "--network", "none", ...find), folders.join("\n"));
+    await use("close_session", { task });
+  },
+);
 
 test("only the managed extension reaches the vault and its service", limit, async (t) => {
   const { use, asked } = await connected(t, { pateat: synthetic() });
