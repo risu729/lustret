@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { assetFile, deskPage, deskTransfer } from "./desk.mjs";
+import { assetFile, deskPage, deskTransfer, type Sent } from "./desk.ts";
 
 const host = "mcp.example.test";
 const env = {
   MCP_HOST: host,
   DESK: { version: "1.2.3", inline: ["sha256-synthetic"] },
   ASSETS: {
-    async fetch(url) {
+    async fetch(url: string) {
       if (url !== `https://${host}/desk/1.2.3/index.html`) return new Response("", { status: 404 });
       return new Response("<p>", { headers: { "Content-Type": "text/html", ETag: "a" } });
     },
@@ -18,7 +18,7 @@ test("the page comes from the assets with a policy of its own", async () => {
   const page = await deskPage("/", assert.fail, env);
   assert.equal(await page.text(), "<p>");
   assert.equal(page.headers.get("content-type"), "text/html");
-  const policy = page.headers.get("content-security-policy").split("; ");
+  const policy = page.headers.get("content-security-policy")?.split("; ") ?? [];
   for (const part of ["default-src 'none'", "frame-ancestors 'self'", "form-action 'none'"])
     assert(policy.includes(part));
   assert(policy.includes(`connect-src 'self' blob: wss://${host}`));
@@ -27,12 +27,12 @@ test("the page comes from the assets with a policy of its own", async () => {
   assert.equal((await deskPage("/index.html", assert.fail, env)).status, 404);
 });
 
-const get = (answer) => deskPage("/api/status", async () => answer, env);
+const get = (answer: Response) => deskPage("/api/status", async () => answer, env);
 
 test("the state of the screen passes as JSON only", async () => {
   const headers = { "Set-Cookie": "a=b" };
   const state = await get(Response.json({ clients: 0 }, { headers }));
-  assert.match(state.headers.get("content-type"), /^application\/json/u);
+  assert.match(state.headers.get("content-type") ?? "", /^application\/json/u);
   assert.equal(state.headers.get("set-cookie"), null);
   assert.deepEqual(await state.json(), { clients: 0 });
   await assert.rejects(get(new Response("<script>")));
@@ -42,10 +42,11 @@ test("the state of the screen passes as JSON only", async () => {
 
 const dialog = `/api/file-dialog/${"a".repeat(32)}`;
 // The guest answers with what a page of an attacker would like to send.
-function transfer(path, { answer, ...init } = {}) {
-  const asked = [];
-  const request = new Request(`https://${host}/task/x${path}`, { duplex: "half", ...init });
-  const ask = async (sent) => {
+function transfer(path: string, { answer, ...init }: RequestInit & { answer?: Response } = {}) {
+  const asked: Sent[] = [];
+  const streamed = { duplex: "half", ...init };
+  const request = new Request(`https://${host}/task/x${path}`, streamed);
+  const ask = async (sent: Sent) => {
     asked.push(sent);
     return answer ?? Response.json({ status: "ok" }, { headers: { "Set-Cookie": "a=b" } });
   };
@@ -63,22 +64,24 @@ test("only the requests of Selkies' page for files reach the guest", async () =>
   for (const path of ["/", "/api/status", "/api/tokens", "/api/files/", `${dialog}/other`])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
     assert.equal((await transfer(path)).response, null, path);
-  for (const [path, init, allow] of [
+  const others: [path: string, init: RequestInit, allow: string][] = [
     ["/api/upload", {}, "POST"],
     ["/api/files/a", sending, "GET"],
     [`${dialog}/file`, { method: "DELETE" }, "GET"],
-  ]) {
+  ];
+  for (const [path, init, allow] of others) {
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
     const { response } = await transfer(path, init);
     assert.deepEqual([response.status, response.headers.get("allow")], [405, allow], path);
   }
-  for (const [headers, status] of [
+  const refused: [headers: Record<string, string>, status: number][] = [
     [{ ...sending.headers, origin: "https://other.example.test" }, 403],
     [{ "content-length": "1" }, 403],
     [{ origin: sending.headers.origin }, 411],
     [{ ...sending.headers, "content-length": String(2 ** 26 + 1) }, 413],
     [{ ...sending.headers, "content-length": "x" }, 413],
-  ]) {
+  ];
+  for (const [headers, status] of refused) {
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
     const { response, asked } = await transfer("/api/upload", { ...sending, headers });
     assert.deepEqual([response.status, asked], [status, []]);
@@ -90,7 +93,11 @@ test("a file of the owner passes with the headers of its upload alone", async ()
   const { response, asked } = await transfer("/api/upload", { ...sending, headers });
   const [{ query, init }] = asked;
   assert.equal(query, null);
-  const { "content-type": type, "x-upload-id": id, ...others } = init.headers;
+  const {
+    "content-type": type,
+    "x-upload-id": id,
+    ...others
+  } = init.headers as Record<string, string>;
   assert.deepEqual([init.method, typeof type, typeof id], ["POST", "string", "string"]);
   // It counts as the only part, so that a broken upload never looks complete.
   assert.deepEqual(others, {
@@ -108,7 +115,7 @@ test("a part of a file and an answer keep their own headers", async () => {
   const part = { "x-upload-id": "a", "x-upload-offset": "5", "x-upload-total": "6" };
   const headers = { ...sending.headers, ...part };
   const { asked } = await transfer("/api/upload", { ...sending, headers });
-  const { "content-type": _, ...kept } = asked[0].init.headers;
+  const { "content-type": _, ...kept } = asked[0].init.headers as Record<string, string>;
   assert.deepEqual(kept, part);
   const answer = await transfer(`${dialog}/answer`, sending);
   assert.deepEqual(Object.keys(answer.asked[0].init.headers), ["content-type"]);

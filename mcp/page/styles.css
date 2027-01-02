@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./";
+@source not "./*.test.ts";
 
 @custom-variant dark (&:is(.dark *));
 /* A phone, also when it lies on its side. */

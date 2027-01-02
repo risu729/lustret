@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-// The contract between the public side (server.mjs) and the runtime. The runtime
+// The contract between the public side (server.ts) and the runtime. The runtime
 // checks every handle against its own records. This side only bounds the shape.
 // A reply outside these bounds is withheld, so the runtime must shorten lists
 // and names itself. It must also run an admitted operation in a Durable Object
@@ -20,12 +20,14 @@ const limits = {
 
 // JSON Schema cannot express flags, so the patterns have none.
 const uuid = v.pipe(v.string(), v.regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/));
-const bounded = (max) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
+const bounded = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
 // What an agent reads about one argument.
-const about = (schema, text) => v.pipe(schema, v.description(text));
+const about = <Schema extends v.GenericSchema>(schema: Schema, text: string) =>
+  v.pipe(schema, v.description(text));
 const count = (max = Number.MAX_SAFE_INTEGER) =>
   v.pipe(v.number(), v.safeInteger(), v.minValue(0), v.maxValue(max));
-const list = (schema, max = limits.list) => v.pipe(v.array(schema), v.maxLength(max));
+const list = <Schema extends v.GenericSchema>(schema: Schema, max: number = limits.list) =>
+  v.pipe(v.array(schema), v.maxLength(max));
 // What a profile is for, in the agent's words. It is one line, without spaces at
 // its ends, without marks that change the direction of the text around it and
 // without characters that nobody sees.
@@ -145,7 +147,7 @@ const link = v.pipe(v.string(), v.maxLength(4096), v.regex(/^https:\/\//));
 const file = v.strictObject({ file: uuid, name: fileName, bytes: count() });
 // A page chooses its title, and the owner the names in the vault. A long one must
 // not hide the rest of the reply.
-const shortened = (max) =>
+const shortened = (max: number) =>
   v.pipe(
     v.string(),
     v.transform((value) => value.slice(0, max).toWellFormed()),
@@ -316,6 +318,7 @@ export const refusals = {
   bad_site: "This is not a site whose data can be cleared. Pass a host such as www.example.com.",
   not_confirmed: "confirm does not match the domain. Call again without confirm to see it.",
 };
+type Reason = keyof typeof refusals;
 const named = "unknown_outcome";
 const inUse = "profile_in_use";
 // What to add to profile_in_use. The runtime knows a time only for an idle task.
@@ -331,18 +334,23 @@ const refusal = v.variant("refused", [
   v.strictObject({ refused: v.literal(named), operation: uuid }),
   v.strictObject({
     refused: v.literal(inUse),
-    use: v.picklist(Object.keys(uses)),
+    use: v.picklist(Object.keys(uses) as (keyof typeof uses)[]),
     freeAt: v.nullable(time),
   }),
   v.strictObject({
     refused: v.picklist(
-      Object.keys(refusals).filter((reason) => reason !== named && reason !== inUse),
+      (Object.keys(refusals) as Reason[]).filter((reason) => reason !== named && reason !== inUse),
     ),
   }),
 ]);
 
+export type Tool = keyof typeof inputs;
+export type Arguments<Name extends Tool = Tool> = v.InferOutput<(typeof inputs)[Name]>;
+export type Output<Name extends Tool = Tool> = v.InferOutput<(typeof outputs)[Name]>;
+export type Refusal = v.InferOutput<typeof refusal>;
+
 // The reply of one runtime call, or the reason why the runtime refused it.
-export function parseReply(name, reply) {
+export function parseReply(name: Tool, reply: unknown): Output | Refusal {
   if (reply !== null && typeof reply === "object" && "refused" in reply)
     return v.parse(refusal, reply);
   return v.parse(outputs[name], reply);

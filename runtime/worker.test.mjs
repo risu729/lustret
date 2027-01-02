@@ -6,7 +6,7 @@ import { test } from "vitest";
 import { build } from "esbuild";
 import { generateKeyPair } from "jose";
 import { Miniflare } from "miniflare";
-import { parseReply } from "../mcp/tools.mjs";
+import { parseReply } from "../mcp/tools.ts";
 import {
   ids,
   issue,
