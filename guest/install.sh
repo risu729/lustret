@@ -63,6 +63,8 @@ first_line() {
 	exec {output}< <(exec "${as_guest[@]}" "$@")
 	server="$!"
 	read -r -t 30 -u "${output}" line
+	# A server that fails right after its line has ended by then, so kill fails.
+	sleep 0.5
 	kill "${server}"
 	wait "${server}" || result="$?"
 	# It ends by itself on the signal, or the signal ends it.
