@@ -46,7 +46,8 @@ The [release script](../.github/scripts/deploy.mjs) runs
 `cf deploy --no-provision` for the Worker with its image. A resource that is
 missing stops the release, so these must exist beforehand:
 
-- the Worker, created without a version
+- the Worker, created without a version, and for now the
+  [earlier one](#the-earlier-public-worker)
 - the R2 bucket `lustret-files`, with a rule that deletes old files
 - the Access application of the tools' host
 - the entry points of Recludat and of Pateat's server for
@@ -75,8 +76,11 @@ works until the infrastructure repository has moved both hosts to
 an
 [OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
 that Cloudflare signed for it, and `Runtime` checks the Worker ID in that. To
-undo the move, attach the hosts to `lustret-mcp` again. Once they have moved for
-good, remove `Runtime` and then `lustret-mcp`.
+undo the move, attach the hosts to `lustret-mcp` again. Its copy of Selkies'
+page and of the tools' replies stays as it is, so change neither before the
+move. Once the hosts have moved for good, remove `Runtime` together with the
+setting `MCP_WORKER_ID`, whose value each release looks up, and only then
+`lustret-mcp`.
 
 [Logs](logs.md) tells where to look when a task failed.
 

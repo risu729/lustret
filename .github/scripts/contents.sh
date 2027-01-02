@@ -23,7 +23,7 @@ done
 	# a path that changes with tools such as TypeScript.
 	find "${output}/containers" "${output}/workers" -type f ! -path '*/bundle/*.map' -print0 |
 		LC_ALL=C sort --zero-terminated | xargs --null tail --verbose --lines=+1 |
-		LC_ALL=C sed '/^\/\/ .*\/node_modules\/\.bun\//d'
+		LC_ALL=C sed '/^\/\/ .*node_modules\/\.bun\//d'
 	git ls-files --stage -- guest \
 		':(exclude)*.test.mjs' ':(exclude)guest/test_*.py' ':(exclude)guest/README.md'
 } | sha256sum | cut --delimiter=' ' --fields=1
