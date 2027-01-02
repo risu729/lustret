@@ -35,8 +35,8 @@ not reached are not among them.
 | `profile moved` | `size`, `lent`, `packed`, `ready`, `copied`, `unpacked`, `checked` | A profile came into a [new image](research/profile-updates.md). `size` is in MiB. The others are times in ms: until the old copy had started, until its archive was complete, until the new Container could take it, for the copy between the two, for unpacking it and for the comparison |
 | `profile not moved` | `error`, `lent`, `packed`, `ready`, `copied`, `unpacked`, `checked` | One try failed. A time is missing if the try did not come that far. `Late profile` or `TimeoutError` means that the move took too long |
 | `memory used` | `used`, `filled`, `total`, `killed` | A browser has closed, or its Container ended. In MiB, the most that was in use without the files that Linux keeps in memory while there is room, the same with them, and all there was. The guest looks once a second, so shorter peaks are missing. `used` and `filled` are rounded down to 16. `killed` is how many processes Linux ended for want of memory, or null if it does not tell |
-| `mount lost`, `mount not renewed`, `files not listed`, `files unmounted by force` | `error` | A file can be missing |
-| `file request failed` | `method`, `error` | The bucket did not answer the mount |
+| `files not stored`, `files not fetched` | `files`, `error` | A file can be missing in the bucket or in the browser. `files` is how many failed. `Late files`: the runtime no longer waited, but they can still arrive |
+| `file request failed` | `method`, `error` | The bucket did not answer the guest |
 | `screen not started`, `takeover refused` | `error`, `reason` | The owner cannot see the browser or act in it |
 | `site not reached` | `reason` | A connection of Chrome that failed |
 | `vault not opened`, `vault request failed`, `service request failed` | `reason` | Managed Pateat got no answer |
@@ -70,5 +70,5 @@ key of the objects, or with the token of the
 [earlier public Worker](deployment.md#the-earlier-public-worker), has that word.
 `redactQueryString` removes the query, which names the site of each connection.
 The path of a request stays, and with it the names of files that the
-[mount](research/files.md) or the owner's page moves. So do the header with the
-path of an upload there and the address of the client.
+[guest](research/lustret-files.md) or the owner's page moves. So do the header
+with the path of an upload there and the address of the client.
