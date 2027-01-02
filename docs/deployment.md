@@ -42,7 +42,9 @@ starts quickly there, and every saved profile has to
 release builds a new image and the log says why. It
 [tests](../.github/scripts/check-image.sh) that image before it uploads it,
 because Debian can have changed since the checks built theirs. They build none
-at all if nothing that the test uses has changed. A run by hand builds one if
+at all if nothing that the test uses has changed. This test runs the image's
+Chrome and relay with the libraries of the runner. Only the checks run a whole
+task inside an image. A run by hand builds one if
 "Build a new browser image" is ticked. Each new one stays in the account's
 registry. Delete old images by hand before they fill the
 [storage limit](https://developers.cloudflare.com/containers/platform/limits/),

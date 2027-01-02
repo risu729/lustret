@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tell whether the checks have to build and test the browser image:
-# image-scope.sh <commit to compare with> [true to test it anyway]
+# image-scope.sh <commit to compare with>
 # Only skip it when the comparison proves that nothing the test uses has changed.
 # That is more than the image itself is made of (image-inputs.sh).
 set -euo pipefail
@@ -9,7 +9,7 @@ base="${1-}"
 if [[ ${base} =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "${base}^{tree}" 2>/dev/null; then
 	timeout 60 git fetch --quiet --no-tags --depth=1 origin "${base}" >&2 || true
 fi
-if [[ ${2-} != true ]] && git rev-parse --quiet --verify --end-of-options "${base}^{tree}" >/dev/null &&
+if git rev-parse --quiet --verify --end-of-options "${base}^{tree}" >/dev/null &&
 	git diff --quiet --no-ext-diff "${base}" HEAD -- \
 		guest managed runtime mcp package.json bun.lock bunfig.toml mise.toml mise.lock \
 		docs/research/fixtures/delivery .github/workflows/ci.yml \

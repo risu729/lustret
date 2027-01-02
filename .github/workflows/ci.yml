@@ -34,13 +34,13 @@ jobs:
         id: image
         shell: bash
         env:
-          # A pull request's merge has the base as its first parent.
+          # A pull request's merge has the base as its first parent. A run by
+          # hand releases whatever is new, so it has nothing to compare with.
           BASE: >-
-            ${{ github.event_name == 'push' && github.event.before || 'HEAD^' }}
-          IMAGE: ${{ inputs.image }}
+            ${{ github.event_name == 'pull_request' && 'HEAD^'
+            || github.event.before }}
         run: |-
-          bash .github/scripts/image-scope.sh "${BASE}" "${IMAGE}" \
-            >> "${GITHUB_OUTPUT}"
+          bash .github/scripts/image-scope.sh "${BASE}" >> "${GITHUB_OUTPUT}"
       # The image takes minutes to build, so the other checks run beside it.
       - name: Check repository and test the browser in isolation
         shell: bash
@@ -167,6 +167,7 @@ jobs:
         shell: bash
         run: mise run build:runtime
       # Debian can have changed since the checks, which may have built none.
+      # Only they run a whole task in an image.
       - name: Test the new image
         if: >-
           ${{ steps.build.outputs.required == 'true'

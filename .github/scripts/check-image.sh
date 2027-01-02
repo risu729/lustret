@@ -16,7 +16,9 @@ else
 	id="$(cat "${image}")"
 fi
 bash guest/check-image.sh "${id}" --hosted
-# The build ended only once Debian had no more updates for it. A mirror that
-# has got some since then, or that was behind, says nothing against the image.
+[[ ${1-} != --built ]] || exit 0
+# Try the probe that decides whether a release can keep an image. The build ended
+# only once Debian had no more updates, so `updates` means that a mirror has got
+# some since then or was behind, and says nothing against the image.
 status="$(bash guest/check-updates.sh "${id}")"
 echo "Debian package status is ${status}"

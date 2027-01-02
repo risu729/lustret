@@ -8,7 +8,7 @@ cd "$(dirname -- "$0")/../.."
 	read -r first
 	[[ ${first} == '*' ]]
 	printf '%s\n' guest/Dockerfile guest/.dockerignore
-	while IFS= read -r line; do
+	while IFS= read -r line || [[ -n ${line} ]]; do
 		# A pattern would mean something else to Git.
 		[[ ${line} =~ ^!([A-Za-z0-9_./-]+)$ ]]
 		printf 'guest/%s\n' "${BASH_REMATCH[1]}"

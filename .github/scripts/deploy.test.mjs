@@ -165,10 +165,21 @@ for (const [name, messages] of [
     assert.equal(await released(env, cloudflare(messages)), null);
   });
 
+const task = (browser) => [{ class_name: "Other" }, { class_name: "Task", images: { browser } }];
+const reference = `registry.cloudflare.com/${"d".repeat(32)}/lustret-guest-browser@sha256:${"e".repeat(64)}`;
+
 test("no version counts while none or several of a Worker run", async () => {
+  const complete = {
+    annotations: { "workers/message": commit, "workers/tag": digest },
+    resources: { script_runtime: { containers: task(reference) } },
+  };
   const one = { version_id: "newest", percentage: 50 };
   for (const deployments of [undefined, [], [{ versions: [] }], [{ versions: [one, one] }]]) {
-    const answers = () => Response.json({ success: true, result: { deployments } });
+    const answers = (url) =>
+      Response.json({
+        success: true,
+        result: url.endsWith("/deployments") ? { deployments } : complete,
+      });
     // oxlint-disable-next-line no-await-in-loop -- One answer after another.
     assert.equal(await released(env, answers), null);
     // oxlint-disable-next-line no-await-in-loop -- One answer after another.
@@ -176,10 +187,8 @@ test("no version counts while none or several of a Worker run", async () => {
   }
 });
 
-const task = (browser) => [{ class_name: "Other" }, { class_name: "Task", images: { browser } }];
-
 test("the image to keep is the browser of the private Worker that runs", async () => {
-  const image = `registry.cloudflare.com/${"d".repeat(32)}/lustret-guest-browser@sha256:${"e".repeat(64)}`;
+  const image = reference;
   const kept = (containers) => currentImage(env, cloudflare({ runtime: commit }, containers));
   assert.equal(await kept(task(image)), `${commit} ${image}`);
   assert.equal(await currentImage(env, cloudflare({ runtime: "by hand" }, task(image))), null);

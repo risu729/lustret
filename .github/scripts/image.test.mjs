@@ -71,10 +71,21 @@ test("the checks leave out the image only if nothing of its test has changed", (
   // A push of several commits starts before those of the checkout.
   assert.equal(required(image), false);
   assert.equal(required(git(origin, "rev-parse", `${image}^`)), true);
-  assert.equal(required("HEAD^", "false"), false);
-  assert.equal(required("HEAD^", "true"), true);
   for (const unknown of ["", "0".repeat(40), "main^{broken"]) assert.equal(required(unknown), true);
-  const used = ["guest/installed.py", "runtime/worker.mjs", "package.json", "mise.lock"];
+  const used = [
+    "guest/installed.py",
+    "managed/fetch.mjs",
+    "runtime/worker.mjs",
+    "mcp/page/app.tsx",
+    "package.json",
+    "bun.lock",
+    "bunfig.toml",
+    "mise.toml",
+    "mise.lock",
+    ".github/workflows/ci.yml",
+    ".github/scripts/check-image.sh",
+    ".github/scripts/image-scope.sh",
+  ];
   for (const path of [...used, "docs/research/fixtures/delivery/trial.py"]) {
     const before = git(origin, "rev-parse", "HEAD");
     commit(path);
