@@ -63,8 +63,8 @@ not named either.
 Cloudflare's lines have the address and headers of a request. It
 [hides](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#fetch-request-data)
 the login and every header with `token` in its name, so the header with the
-token between both Workers has that word. `redactQueryString` removes the query,
-which names the site of each connection. The path of a request stays, and with
-it the names of files that the [mount](research/files.md) or the owner's page
-moves. So do the header with the path of an upload there and the address of the
-client.
+token between both Workers, or with the key of the objects, has that word.
+`redactQueryString` removes the query, which names the site of each connection.
+The path of a request stays, and with it the names of files that the
+[mount](research/files.md) or the owner's page moves. So do the header with the
+path of an upload there and the address of the client.

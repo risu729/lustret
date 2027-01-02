@@ -57,8 +57,9 @@ printf x | "${helper[@]}" install "${pin[@]}"
 "${as_guest[@]}" test -r "${packages}/${digest}.crx"
 rm -- "${descriptors}/${id}.json" "${packages}/${digest}.crx"
 
-# The display of the browser works for the guest and names itself.
-display="$("${as_guest[@]}" timeout 5 /usr/bin/Xvfb -displayfd 1 -screen 0 1920x1080x24 \
+# The display of the browser works for the guest under the number that Chrome and
+# Selkies expect.
+display="$("${as_guest[@]}" timeout 5 /usr/bin/Xvfb :0 -displayfd 1 -screen 0 1920x1080x24 \
 	-nolisten tcp -noreset)" || test "$?" = 124
 test "${display}" = 0
 

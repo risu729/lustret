@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
 use rustix::process::{DumpableBehavior, set_dumpable_behavior};
-use supervisor::{browse, bus, receipt, share};
+use supervisor::{browse, bus, receipt, screen, share};
 
 const GUEST: &str = "10001";
 const INSTALLER: &str = "10002";
@@ -170,10 +170,9 @@ fn launch(program: Program, arguments: &[String]) -> Option<()> {
                 .ok()?
                 .keep();
             command.args(DESK_ARGUMENTS).arg(share::OUTPUT);
-            // The build checks that the supervisor's screen gets this number.
             command
                 .env(bus::VARIABLE, bus::ADDRESS)
-                .env("DISPLAY", ":0")
+                .env("DISPLAY", screen::DISPLAY)
                 .env("HOME", &own)
                 .env("XDG_RUNTIME_DIR", &own)
                 .env("SELKIES_BASIC_AUTH_USER", "lustret")
