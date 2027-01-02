@@ -55,16 +55,23 @@ export function openBrowse(container, signal) {
 }
 
 // The screen of the browser for its owner, on the port of desk.mjs. look is the
-// password of a page that cannot act.
-export function openScreen(container, { act, look }, signal) {
+// password of a page that cannot act. Everything in the guest can read arguments, so
+// both go through its input.
+export async function openScreen(container, { act, look }, signal) {
   signal.throwIfAborted();
-  return container.exec([...guest, "desk", act, look], {
+  const screen = await container.exec([...guest, "desk"], {
     user: "0:0",
     cwd: "/",
     signal,
+    stdin: "pipe",
     stdout: "ignore",
     stderr: "ignore",
   });
+  // A process that ends before it has read them tells so with its exit code.
+  const input = screen.stdin.getWriter();
+  input.write(new TextEncoder().encode(`${act}\n${look}\n`)).catch(() => {});
+  input.close().catch(() => {});
+  return screen;
 }
 
 // The mount needs root until it has opened /dev/fuse. It then changes to a user

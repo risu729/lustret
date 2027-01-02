@@ -129,12 +129,15 @@ tab stays open.
    more. It answers `failed <id>` if a tab stays open, if Chrome splits the
    domain into several sites or if data remains after 20 seconds. Any other
    result ends the run.
-4. Beside Chrome, `role desk <password> <password>` runs
+4. Beside Chrome, `role desk` runs
    [Selkies](../docs/research/takeover.md#the-whole-screen-with-selkies) on port
-   8082. The first password is for the owner who acts, the second one for a page
-   that only watches. It needs the X server and the bus of the supervisor, and
-   keeps what the owner chose for a page in a directory of its own in `/tmp`
-   until the browser closes.
+   8082. It reads two passwords from its input, each on a line. The first one is
+   for the owner who acts, the second one for a page that only watches.
+   Chrome and the scripts run as the same user, but can read them neither
+   from the arguments nor from the environment of Selkies. It needs the X
+   server and the bus of the supervisor, and keeps what the owner chose
+   for a page in a directory of its own in `/tmp` until the browser
+   closes.
 5. Drain the task, then write `close <id>` followed by LF to
    stdin. Use a new lowercase UUID for every request. The supervisor checks the
    reply, process exit, pipe EOF and absence of locks. It then deletes the

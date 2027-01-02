@@ -90,21 +90,32 @@ fn product() -> Option<String> {
     Some(format!("Chrome/{version}"))
 }
 
+/// Whether a directory belongs to this user alone.
+fn private(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| {
+        found.is_dir()
+            && found.mode() & 0o077 == 0
+            && found.uid() == rustix::process::geteuid().as_raw()
+    })
+}
+
+/// Creates it if it is missing.
+fn prepared(path: &Path) -> bool {
+    match DirBuilder::new().mode(0o700).create(path) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => false,
+        _ => private(path),
+    }
+}
+
 /// Rejects ambiguous ownership. Never removes a stale lock of Chrome.
 fn unlocked(profile: &Path) -> bool {
-    let Ok(found) = fs::symlink_metadata(profile) else {
-        return false;
-    };
-    let own = rustix::process::geteuid().as_raw();
     let locks = [
         "SingletonCookie",
         "SingletonLock",
         "SingletonSocket",
         "DevToolsActivePort",
     ];
-    found.is_dir()
-        && found.mode() & 0o077 == 0
-        && found.uid() == own
+    private(profile)
         && locks.iter().all(|name| {
             fs::symlink_metadata(profile.join(name))
                 .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
@@ -201,9 +212,12 @@ fn main() -> ExitCode {
     if rustix::process::geteuid().is_root() || std::env::args_os().len() != 1 {
         return ExitCode::from(2);
     }
-    match DirBuilder::new().mode(0o700).create(PROFILE) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return ExitCode::FAILURE,
-        _ => {}
+    if ![PROFILE, bus::DIRECTORY]
+        .map(Path::new)
+        .into_iter()
+        .all(prepared)
+    {
+        return ExitCode::FAILURE;
     }
     let Ok(runtime) = tokio::runtime::Runtime::new() else {
         return ExitCode::FAILURE;
@@ -247,7 +261,10 @@ mod tests {
         assert!(command.get_args().eq(want));
         assert_eq!(command.get_current_dir(), Some(Path::new("/home/guest")));
         let want = [
-            ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/lustret-bus"),
+            (
+                "DBUS_SESSION_BUS_ADDRESS",
+                "unix:path=/tmp/lustret-bus/socket",
+            ),
             ("DISPLAY", ":7"),
             ("HOME", "/home/guest"),
             ("LANG", "C.UTF-8"),
@@ -294,6 +311,21 @@ mod tests {
         let (input, _controller) = tokio::io::duplex(64);
         let mut input = BufReader::new(input);
         assert!(!attended(&interrupt, &mut input, &mut tokio::io::sink()).await);
+    }
+
+    #[test]
+    fn prepares_only_a_private_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("bus");
+        // The second time it is there already.
+        assert!(prepared(&path));
+        assert!(prepared(&path));
+        let link = root.path().join("link");
+        symlink(&path, &link).unwrap();
+        assert!(!prepared(&link));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o701)).unwrap();
+        assert!(!prepared(&path));
+        assert!(!prepared(&root.path().join("missing/bus")));
     }
 
     #[test]

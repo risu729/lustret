@@ -12,7 +12,9 @@ as_guest=("${drop[@]}" --reuid guest --regid guest -- env HOME=/tmp/out)
 install -D -m 0555 /checked/browse /opt/lustret/browse
 install -m 0555 /supervisor /pateat /role /opt/lustret/
 install -m 0555 /report /opt/lustret/files
-install -m 0555 /selkies/selkies /opt/lustret/selkies
+# Without the right to read its file, nobody but root can read its environment,
+# which has the passwords of the screen.
+install -m 0111 /selkies/selkies /opt/lustret/selkies
 install -D -m 0444 /selkies/LICENSE /usr/share/doc/selkies/LICENSE
 # The runtime mounts the files of the task on the last two.
 install -d -m 0755 /files /files/in /files/out
@@ -60,10 +62,12 @@ display="$("${as_guest[@]}" timeout 5 /usr/bin/Xvfb -displayfd 1 -screen 0 1920x
 	-nolisten tcp -noreset)" || test "$?" = 124
 test "${display}" = 0
 
-# So does the bus, with the address that every program expects.
+# So does the bus, with the address that every program expects. The supervisor
+# creates the directory.
+"${as_guest[@]}" mkdir -m 0700 /tmp/lustret-bus
 address="$("${as_guest[@]}" timeout 5 /usr/bin/dbus-daemon --config-file=/opt/lustret/bus.conf \
 	--print-address=1 --nofork --nopidfile)" || test "$?" = 124
-test "${address%,guid=*}" = unix:path=/tmp/lustret-bus
+test "${address%,guid=*}" = unix:path=/tmp/lustret-bus/socket
 
 # The role gate returns 2. The real supervisor returns 1 for a blocked
 # profile. Make sure a guest reaches that refusal through the fixed path.
@@ -90,8 +94,9 @@ result=0
 test "${result}" = 2
 
 result=0
-"${as_guest[@]}" /opt/lustret/role desk short || result=$?
+printf 'short\n' | "${as_guest[@]}" /opt/lustret/role desk || result=$?
 test "${result}" = 2
+"${as_guest[@]}" test ! -r /opt/lustret/selkies
 version="$("${as_guest[@]}" /opt/lustret/selkies --version)"
 expected="$(cat /selkies/version)"
 test "${version%% (*}" = "selkies ${expected}"

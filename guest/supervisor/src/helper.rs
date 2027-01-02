@@ -99,9 +99,9 @@ mod tests {
     #[test]
     fn expects_one_bus_address() {
         let guid = "guid=0123456789abcdef0123456789abcdef";
-        assert!(is_bus(&format!("unix:path=/tmp/lustret-bus,{guid}")));
+        assert!(is_bus(&format!("unix:path=/tmp/lustret-bus/socket,{guid}")));
         assert!(!is_bus(&format!("unix:path=/tmp/other,{guid}")));
-        assert!(!is_bus("unix:path=/tmp/lustret-bus,guid=0"));
+        assert!(!is_bus("unix:path=/tmp/lustret-bus/socket,guid=0"));
     }
 
     #[tokio::test]
