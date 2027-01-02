@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 import { syncFiles } from "./sync.mjs";
 
+const textOf = (lines) => lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+
 // The program in the guest. Each order waits for an answer of the test.
-function setup({ wanted = [], record = async () => {} } = {}) {
+function setup({ wanted = [], record = async () => {}, starting = null } = {}) {
   const orders = [];
   const lines = [];
   const recorded = [];
@@ -12,14 +14,19 @@ function setup({ wanted = [], record = async () => {} } = {}) {
   const container = {
     async exec(argv) {
       assert.equal(argv.at(-1), "files");
+      await starting;
       const given = Promise.withResolvers();
       const answer = Promise.withResolvers();
       const exit = Promise.withResolvers();
       exit.promise.catch(() => {});
+      const line = Promise.withResolvers();
       const order = {
         ended: false,
-        answer(value, code = 0) {
-          answer.resolve(JSON.stringify(value));
+        // What the program tells while it still works on something else.
+        tell: (...said) => line.resolve(textOf(said)),
+        answer(said, code = 0) {
+          line.resolve("");
+          answer.resolve(textOf(said));
           exit.resolve(code);
         },
         lose: () => exit.reject(new Error("Lost exec")),
@@ -35,8 +42,15 @@ function setup({ wanted = [], record = async () => {} } = {}) {
       });
       const stdout = new ReadableStream({
         async start(output) {
-          const text = await Promise.race([answer.promise, exit.promise.then(() => "")]);
-          output.enqueue(new TextEncoder().encode(text));
+          const end = exit.promise.then(() => "");
+          for (const part of [line.promise, answer.promise]) {
+            // oxlint-disable-next-line no-await-in-loop -- One comes after the other.
+            const text = await Promise.race([part, end]);
+            // A line can come in two pieces.
+            const bytes = new TextEncoder().encode(text);
+            output.enqueue(bytes.slice(0, 5));
+            output.enqueue(bytes.slice(5));
+          }
           output.close();
         },
       });
@@ -67,6 +81,9 @@ async function settled(promise) {
 }
 const never = new AbortController().signal;
 const file = (name) => ({ name, bytes: 1, etag: name });
+const is = (state, ...paths) => paths.map((path) => ({ path, state }));
+const stored = (...names) =>
+  names.map((name) => ({ path: `out/${name}`, state: "stored", bytes: 1, etag: name }));
 
 test("a script waits for what it should find, and each file comes once", async () => {
   const { files, orders, wanted } = setup({ wanted: ["in/1/a", "out/b"] });
@@ -74,13 +91,13 @@ test("a script waits for what it should find, and each file comes once", async (
   assert.equal(await settled(ready), false);
   assert.deepEqual(orders[0].fetch, ["in/1/a", "out/b"]);
   // The client has not sent the first one yet.
-  orders[0].answer({ files: ["out/b"], failed: 0 });
+  orders[0].answer([...is("here", "out/b"), ...is("missing", "in/1/a")]);
   await ready;
   wanted.push("in/2/c");
   const next = files.ready(never);
   await settle();
   assert.deepEqual(orders[1].fetch, ["in/1/a", "in/2/c"]);
-  orders[1].answer({ files: ["in/1/a", "in/2/c"], failed: 0 });
+  orders[1].answer(is("here", "in/1/a", "in/2/c"));
   await next;
   await files.ready(never);
   assert.equal(orders.length, 2);
@@ -121,11 +138,11 @@ test("a fetch that failed is tried again before the next script", async () => {
   await settle();
   const first = files.ready(never);
   await settle();
-  orders[1].answer({ files: [], failed: 1 });
+  orders[1].answer(is("failed", "in/1/a"));
   await first;
   const second = files.ready(never);
   await settle();
-  orders[2].answer({ files: ["in/1/a"], failed: 0 });
+  orders[2].answer(is("here", "in/1/a"));
   await second;
   assert.deepEqual(lines, [
     ["files not fetched", "Lost exec", {}],
@@ -133,30 +150,53 @@ test("a fetch that failed is tried again before the next script", async () => {
   ]);
 });
 
+test("an upload can come while another file is still on its way", async () => {
+  const { files, orders } = setup({ wanted: ["out/large", "in/1/a"] });
+  await settle();
+  orders[0].tell(...is("missing", "in/1/a"));
+  await settle();
+  const ready = files.ready(never);
+  await settle();
+  assert.deepEqual(orders[1].fetch, ["in/1/a"]);
+  orders[1].answer(is("here", "in/1/a"));
+  assert.equal(await settled(ready), false);
+  orders[0].answer(is("here", "out/large"));
+  await ready;
+});
+
 test("only files that were here can be gone", async () => {
-  const { files, orders, recorded } = setup({ wanted: ["out/earlier", "out/late", "in/1/a"] });
+  const wanted = ["out/earlier", "out/late", "out/lost", "in/1/a"];
+  const { files, orders, recorded } = setup({ wanted });
   await settle();
   const [fetching] = orders;
-  const store = async (...names) => {
+  async function store(...lines) {
     const storing = files.store();
     await settle();
-    orders.at(-1).answer({ files: names.map(file), failed: 0 });
+    orders.at(-1).answer(lines);
     await storing;
     return recorded.at(-1)[1];
-  };
-  // It has not arrived, so its absence means nothing.
-  assert.deepEqual(await store("new"), []);
-  // It arrives while the guest already looks.
+  }
+  // They have not arrived, so their absence means nothing, and a new file must not
+  // take their names.
+  assert.deepEqual(await store(...stored("new")), []);
+  assert.deepEqual(orders.at(-1).store, { hold: ["earlier", "late", "lost"] });
+  // They arrive while the guest already looks.
   const storing = files.store();
   await settle();
-  fetching.answer({ files: ["out/earlier", "in/1/a"], failed: 1 });
+  const states = [is("here", "out/earlier", "in/1/a"), is("failed", "out/late")];
+  fetching.answer([...states.flat(), ...is("missing", "out/lost")]);
   await settle();
-  orders.at(-1).answer({ files: [file("new")], failed: 0 });
+  orders.at(-1).answer(stored("new"));
   await storing;
   assert.deepEqual(recorded.at(-1)[1], []);
-  assert.deepEqual(await store("earlier"), ["new"]);
-  assert.deepEqual(await store(), ["earlier"]);
-  assert.deepEqual(await store(), []);
+  // The bucket still has the last version of a file that failed.
+  assert.deepEqual(await store(...stored("earlier"), ...is("failed", "out/new")), ["lost"]);
+  assert.deepEqual(orders.at(-1).store, { hold: ["late"] });
+  assert.deepEqual(await store(...stored("earlier")), ["new"]);
+  assert.deepEqual(await store(...is("missing", "out/earlier")), ["earlier"]);
+  const { length } = recorded;
+  await store();
+  assert.equal(recorded.length, length);
 });
 
 test("a large download holds up one reply, and the end waits longer for it", async (t) => {
@@ -164,31 +204,41 @@ test("a large download holds up one reply, and the end waits longer for it", asy
   const { files, lines, orders, recorded } = setup();
   const first = files.store();
   assert.equal(await settled(first), false);
+  orders[0].tell(...stored("small 2", "small 1"));
+  await settle();
   t.mock.timers.tick(20_000);
   await first;
+  assert.deepEqual(recorded, [[[file("small 1"), file("small 2")], []]]);
   // The next one does not wait again, and does not start another program.
   await files.store();
   assert.equal(orders.length, 1);
   const closing = files.close();
   t.mock.timers.tick(60_000);
   assert.equal(await settled(closing), false);
-  orders[0].answer({ files: [file("large")], failed: 0 });
+  orders[0].answer(stored("large"));
   await settle();
   // Something can have been completed since then.
   assert.equal(orders.length, 2);
-  orders[1].answer({ files: [file("large"), file("last")], failed: 2 });
+  orders[1].answer([...stored("large", "last"), ...is("failed", "out/a", "out/b")]);
   await closing;
-  assert.deepEqual(recorded, [
+  assert.deepEqual(recorded.slice(1), [
     [[file("large")], []],
-    [[file("large"), file("last")], []],
+    [
+      [file("large"), file("last")],
+      ["small 2", "small 1"],
+    ],
   ]);
   assert.deepEqual(lines, [["files not stored", true, { files: 2 }]]);
 });
 
 test("after a late end nothing runs in the guest", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { files, lines, orders } = setup({ wanted: ["out/large"] });
+  const { files, lines, orders, recorded, wanted } = setup({ wanted: ["out/large"] });
+  files.store();
+  await settle();
   const closing = files.close();
+  await settle();
+  orders[1].tell(...stored("small"));
   await settle();
   t.mock.timers.tick(2 * 60_000);
   await closing;
@@ -197,6 +247,24 @@ test("after a late end nothing runs in the guest", async (t) => {
     [true, true],
   );
   assert.deepEqual(lines[0], ["files not stored", "Late files", {}]);
+  assert.deepEqual(recorded, [[[file("small")], []]]);
+  wanted.push("in/1/a");
+  await Promise.all([files.store(), files.ready(never)]);
+  assert.equal(orders.length, 2);
+});
+
+test("a program that starts too late ends at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const starting = Promise.withResolvers();
+  const { files, orders } = setup({ starting: starting.promise });
+  const closing = files.close();
+  await settle();
+  t.mock.timers.tick(2 * 60_000);
+  await settle();
+  starting.resolve();
+  await closing;
+  await settle();
+  assert(orders.every(({ ended }) => ended));
 });
 
 test("a folder that is not empty is no success", async (t) => {
@@ -204,14 +272,20 @@ test("a folder that is not empty is no success", async (t) => {
   const { files, orders } = setup();
   const good = files.clear();
   await settle();
-  orders[0].answer({ files: [], failed: 0 });
+  orders[0].answer([]);
   await good;
-  const bad = assert.rejects(files.clear(), /Unavailable files/u);
+  // Another try can still save the logins.
+  const second = files.clear();
   await settle();
-  orders[1].answer("", 1);
-  await bad;
+  orders[1].answer([], 1);
+  await settle();
+  orders[2].answer([]);
+  await second;
   const late = assert.rejects(files.clear(), /Unavailable files/u);
   await settle();
+  t.mock.timers.tick(10_000);
+  await settle();
+  assert.equal(orders[3].ended, true);
   t.mock.timers.tick(10_000);
   await late;
 });

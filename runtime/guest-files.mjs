@@ -6,6 +6,7 @@ import { valid } from "./files.mjs";
 // 10,000 parts need about a tenth of this.
 const textLimit = 1 << 20;
 const identifier = /^[0-9a-f-]{36}$/u;
+const size = /^\d{1,13}$/u;
 
 class Refusal extends Error {
   constructor(status) {
@@ -35,25 +36,43 @@ async function partsOf(request) {
   admit(length <= textLimit, 413);
   const parts = await request.json().catch(() => null);
   admit(Array.isArray(parts));
-  return parts.map(({ partNumber, etag }) => {
+  return parts.map((part) => {
+    const { partNumber, etag } = part ?? {};
     admit(Number.isInteger(partNumber) && typeof etag === "string");
     return { partNumber, etag };
   });
 }
 
-// allow(bytes) resolves to whether the task may write that many more bytes. log
-// notes what the bucket could not do.
-export function guestFiles({ bucket, prefix, allow, log = () => {} }) {
+// The name of an upload in parts has a token of its own before the one of the bucket.
+// The finished file keeps the token.
+const nameOf = (token, uploadId) => `${token}.${uploadId}`;
+const tokenOf = (upload) => upload.slice(0, 36);
+const uploadIdOf = (upload) => upload.slice(37);
+
+// allow(bytes) resolves to whether the task may write that many more bytes, and counts
+// them. fits(bytes) only looks. log notes what the bucket could not do.
+export function guestFiles({ bucket, prefix, allow, fits, log = () => {} }) {
   async function take(request, key, search) {
     const length = request.headers.get("content-length");
-    admit(/^\d{1,13}$/u.test(length ?? ""), 411);
+    admit(size.test(length ?? ""), 411);
     admit(await allow(Number(length)), 403);
     const body = request.body ?? "";
     const upload = search.get("upload");
     if (upload === null) return bucket.put(key, body);
     const part = Number(search.get("part"));
     admit(Number.isInteger(part) && part >= 1 && part <= 10_000);
-    return bucket.resumeMultipartUpload(key, upload).uploadPart(part, body);
+    return bucket.resumeMultipartUpload(key, uploadIdOf(upload)).uploadPart(part, body);
+  }
+
+  // The guest asks again if it has not heard that the first time worked.
+  async function complete(key, upload, parts) {
+    try {
+      return await bucket.resumeMultipartUpload(key, uploadIdOf(upload)).complete(parts);
+    } catch (error) {
+      const object = await bucket.head(key);
+      if (object?.customMetadata?.upload === tokenOf(upload)) return object;
+      throw error;
+    }
   }
 
   async function answer(request) {
@@ -79,18 +98,22 @@ export function guestFiles({ bucket, prefix, allow, log = () => {} }) {
       return Response.json({ etag });
     }
     if (method === "POST" && search.has("uploads")) {
-      const { uploadId } = await bucket.createMultipartUpload(key);
-      return Response.json({ upload: uploadId });
+      const bytes = search.get("uploads");
+      admit(size.test(bytes));
+      admit(await fits(Number(bytes)), 403);
+      const token = crypto.randomUUID();
+      const customMetadata = { upload: token };
+      const { uploadId } = await bucket.createMultipartUpload(key, { customMetadata });
+      return Response.json({ upload: nameOf(token, uploadId) });
     }
     const upload = search.get("upload");
     admit(upload);
-    const multipart = bucket.resumeMultipartUpload(key, upload);
     if (method === "POST") {
-      const { etag } = await multipart.complete(await partsOf(request));
+      const { etag } = await complete(key, upload, await partsOf(request));
       return Response.json({ etag });
     }
     admit(method === "DELETE", 405);
-    await multipart.abort();
+    await bucket.resumeMultipartUpload(key, uploadIdOf(upload)).abort();
     return Response.json({});
   }
 

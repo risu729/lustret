@@ -94,7 +94,7 @@ test("parts that arrive in any order become one file", async () => {
   data[0] = 1;
   const size = 5 * 1024 * 1024;
   const pieces = [0, 1, 2].map((index) => data.subarray(index * size, (index + 1) * size));
-  const { upload } = await changed("POST", "/out/large?uploads");
+  const { upload } = await changed("POST", "/out/large?uploads=12582912");
   const at = `/out/large?upload=${encodeURIComponent(upload)}`;
   const parts = [];
   for (const partNumber of [3, 1, 2]) {
@@ -107,8 +107,12 @@ test("parts that arrive in any order become one file", async () => {
   const whole = await send("GET", "/out/large");
   assert.equal(sum(whole.data), sum(data));
   assert.equal(whole.headers.get("etag"), `"${etag}"`);
+  // The guest has not got that answer.
+  assert.deepEqual(await changed("POST", at, JSON.stringify(parts)), { etag });
+  await changed("PUT", "/out/large", "other");
+  assert.equal((await send("POST", at, JSON.stringify(parts))).status, 500);
 
-  const { upload: other } = await changed("POST", "/out/given-up?uploads");
+  const { upload: other } = await changed("POST", "/out/given-up?uploads=12582912");
   const path = `/out/given-up?upload=${encodeURIComponent(other)}`;
   await changed("DELETE", path);
   assert.equal((await send("PUT", `${path}&part=1`, "x")).status, 500);
@@ -119,13 +123,16 @@ test("what the guest may not send is refused", async () => {
   assert.equal((await send("PUT", "/out/a", "synthetic", limited)).status, 403);
   assert.equal((await send("PUT", "/out/a?upload=x&part=1", "synthetic", limited)).status, 403);
   assert.equal((await send("PUT", "/out/a", "8 bytes.", limited)).status, 200);
-  const { upload } = await changed("POST", "/out/b?uploads");
+  assert.equal((await send("POST", "/out/a?uploads=9", undefined, limited)).status, 403);
+  const { upload } = await changed("POST", "/out/b?uploads=12582912");
   const at = `/out/b?upload=${encodeURIComponent(upload)}`;
   const wrong = [
     ["PUT", `${at}&part=0`, "x", 400],
     ["PUT", `${at}&part=10001`, "x", 400],
     ["PUT", at, "x", 400],
+    ["POST", "/out/b?uploads", undefined, 400],
     ["POST", at, "{}", 400],
+    ["POST", at, "[null]", 400],
     ["POST", at, "[", 400],
     ["POST", at, '[{"partNumber":"1","etag":"a"}]', 400],
     ["POST", at, " ".repeat(2 ** 20 + 1), 413],

@@ -79,7 +79,8 @@ async function limited(call, limit = callLimit) {
 // that as cleared. It cannot be stopped. Every one of them lists the open tabs.
 // used of an outcome names the tabs where a script without a choice goes on.
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
-// running. browser.report looks for files that were completed after a script.
+// running. browser.report looks for files that were completed after a script, and
+// browser.keep does so for the last time.
 // browsers.usage asks another task how it uses its profile, browsers.giveWay asks
 // it to stop a browser that it has not used yet, and browsers.tell gets what the
 // owner can see of this one.
@@ -538,7 +539,8 @@ export function session({
         const waits = await postpone(owned, scope, admitted).catch(() => false);
         if (waits) throw error;
       }
-      await abandon(owned);
+      // close_session stops this browser once it has kept the files.
+      if (!owned.leaving) await abandon(owned);
       throw new Refusal("no_task");
     }
   }
@@ -716,6 +718,15 @@ export function session({
     await owned.save;
   }
 
+  // A browser without a named profile has nothing else to save. A large download can
+  // still be on its way to the bucket.
+  async function keepFiles(owned) {
+    owned.leaving = true;
+    if (owned.operation) requestStop(owned.operation);
+    await owned.browser.keep().catch(ignore);
+    owned.lease.abort();
+  }
+
   const tools = {
     execute: ({ script, tab, accounts, ...args }) =>
       admit({
@@ -807,11 +818,19 @@ export function session({
       run = null;
       kept = null;
       announce();
-      closed?.lease.abort();
+      const keeps = closed?.browser && closed.savingAt === null;
+      if (!keeps) closed?.lease.abort();
+      const left = keeps ? keepFiles(closed) : null;
       sql.exec("UPDATE session SET clean = NULL");
       if (early) await drop("early browser not used");
-      // This fails if the browser might still run.
-      await exclusive(stopGuest);
+      // This fails if the browser might still run. The alarm cannot stop it before its
+      // files are kept.
+      const ended = exclusive(async () => {
+        await left;
+        await stopGuest();
+      });
+      waitUntil(ended.catch(ignore));
+      await ended;
       return { closed: true };
     },
   };

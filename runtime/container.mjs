@@ -148,6 +148,7 @@ export function containerGuest({
         lastPage: () => lastPage({ container, lease: signal }),
         quiet: () => quietTabs({ container, lease: signal }),
         report: () => files.store(),
+        keep: () => files.close(),
         async close() {
           await files.close();
           // Nobody has its password any more.

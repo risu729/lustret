@@ -94,7 +94,9 @@ test("a name must fit on the disk of the browser", () => {
 test("a task has a limited amount to write", (t) => {
   const { files } = setup(t);
   const gigabyte = 1024 ** 3;
+  assert.equal(files.fits(20 * gigabyte), true);
   assert.equal(files.allow(20 * gigabyte), true);
+  assert.equal(files.fits(1), false);
   assert.equal(files.allow(1), false);
   assert.equal(files.allow(0), true);
 });

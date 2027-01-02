@@ -307,6 +307,7 @@ export class Task extends OwnObject {
     endLoan: () => this.#endLoan(),
     runs: (key) => this.#key !== null && this.#key === key,
     allow: (bytes) => this.#files.allow(bytes),
+    fits: (bytes) => this.#files.fits(bytes),
     askVault: (launch, body) => this.#vault?.ask(launch, body) ?? null,
     isCurrent: (launch) => this.#vault?.current(launch) ?? false,
   };
@@ -432,10 +433,13 @@ class ContainerEntrypoint extends WorkerEntrypoint {
 export class Files extends ContainerEntrypoint {
   [respond](request) {
     const { task } = this.ctx.props;
+    const askTask = (name, bytes) =>
+      ask(this.env, this.ctx.exports.Task.getByName(task), name, bytes);
     const answer = guestFiles({
       bucket: this.env.FILES,
       prefix: prefixOf(task),
-      allow: (bytes) => ask(this.env, this.ctx.exports.Task.getByName(task), "allow", bytes),
+      allow: (bytes) => askTask("allow", bytes),
+      fits: (bytes) => askTask("fits", bytes),
       log: logger({ task }),
     });
     return answer(request);

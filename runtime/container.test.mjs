@@ -18,7 +18,7 @@ const lost = { name: "Error", message: "Lost container" };
 const quick = (code, text = "") => ({ exitCode: code, stdout: new Response(text).body });
 
 // What the guest does with the files of the task, as sync.test.mjs does in detail.
-function filesystem({ answer = () => ({ files: [], failed: 0 }) }) {
+function filesystem({ answer = () => [] }) {
   const steps = [];
   const screens = [];
   const memory = Promise.withResolvers();
@@ -38,7 +38,8 @@ function filesystem({ answer = () => ({ files: [], failed: 0 }) }) {
       const text = order.promise.then(async (given) => {
         const [name] = Object.keys(given);
         steps.push(name);
-        return JSON.stringify(await answer(name, given[name]));
+        const lines = await answer(name, given[name]);
+        return lines.map((line) => `${JSON.stringify(line)}\n`).join("");
       });
       const stdin = new WritableStream({
         write: (chunk) => order.resolve(JSON.parse(new TextDecoder().decode(chunk))),
@@ -209,7 +210,8 @@ test("the files are recorded on request, and a failure hides nothing", async () 
   const { files, lines, recorded, start } = setup({
     answer() {
       if (fail) throw new Error("synthetic");
-      return { files: [file], failed: 0 };
+      const { name, ...rest } = file;
+      return [{ path: `out/${name}`, state: "stored", ...rest }];
     },
   });
   const browser = await start();
@@ -261,7 +263,7 @@ test("no copy is made that could contain the files of the task", async () => {
   const fixture = setup({
     answer(name) {
       if (name === "clear") throw new Error("synthetic");
-      return { files: [], failed: 0 };
+      return [];
     },
   });
   confirm(fixture);

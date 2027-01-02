@@ -7,10 +7,11 @@ use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Either, Full, Limited};
@@ -27,6 +28,7 @@ use supervisor::share;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+use tokio::time::{Instant, timeout, timeout_at};
 
 /// The runtime answers on this name for the task of this Container. No packet
 /// with it leaves the machine.
@@ -41,6 +43,9 @@ const LIMIT: usize = 100;
 const PART: u64 = 32 << 20;
 const REQUESTS: usize = 6;
 const PIECE: u64 = 256 << 10;
+/// How long a request may stand still. One that never ends would hold up every
+/// later order.
+const PATIENCE: Duration = Duration::from_secs(60);
 /// Far more than any order or answer has.
 const TEXT: usize = 4 << 20;
 /// Chrome writes under the first ending and renames the file once it is complete.
@@ -56,24 +61,33 @@ type Failure = Box<dyn Error + Send + Sync>;
 enum Order {
     /// Get these files, such as `in/<folder>/<name>`, unless they are here.
     Fetch(Vec<String>),
-    /// Give the runtime every complete file that it does not have yet.
-    Store {},
+    /// Give the runtime every complete file that it does not have yet. It has
+    /// an older file under each name in hold, which has not arrived here yet.
+    Store { hold: Vec<String> },
     /// Delete everything, so that no copy of the disk contains it.
     Clear {},
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
-struct Stored {
-    name: String,
-    bytes: u64,
-    etag: String,
+/// What has become of one file. Each is a line of the output as soon as it is
+/// known, because another file can take much longer.
+#[derive(Debug, Serialize)]
+struct Line {
+    path: String,
+    #[serde(flatten)]
+    outcome: Outcome,
 }
 
-/// failed counts the files that a later order should try again.
-#[derive(Debug, Serialize)]
-struct Report<T> {
-    files: Vec<T>,
-    failed: usize,
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase", tag = "state")]
+enum Outcome {
+    /// It is here now.
+    Here,
+    /// The runtime has this version.
+    Stored { bytes: u64, etag: String },
+    /// Nobody has it, or it changes at the moment.
+    Missing,
+    /// A later order should try again.
+    Failed,
 }
 
 /// Changes with every change of the file.
@@ -120,13 +134,34 @@ struct Begun {
     upload: String,
 }
 
+/// When a request has last taken a piece of its body.
+#[derive(Clone)]
+struct Moved(Arc<Mutex<Instant>>);
+
+impl Moved {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(Instant::now())))
+    }
+
+    fn at(&self) -> Instant {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn now(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+}
+
 /// A range of a file as the body of a request. The memory it needs does not
 /// depend on its length. The disk is local, so a read does not wait long.
 struct Range {
     file: Arc<File>,
     at: u64,
     left: u64,
+    moved: Moved,
 }
+
+type Sent = Either<Full<Bytes>, Range>;
 
 impl Body for Range {
     type Data = Bytes;
@@ -139,6 +174,7 @@ impl Body for Range {
         if self.left == 0 {
             return Poll::Ready(None);
         }
+        self.moved.now();
         let size = usize::try_from(self.left.min(PIECE)).expect("a piece fits");
         let mut piece = vec![0; size];
         // A file that became shorter breaks the request, so nobody keeps a part.
@@ -199,9 +235,10 @@ struct Files {
     root: PathBuf,
     state: PathBuf,
     runtime: String,
-    client: Client<HttpConnector, Either<Full<Bytes>, Range>>,
+    client: Client<HttpConnector, Sent>,
     requests: Semaphore,
     part: u64,
+    patience: Duration,
 }
 
 impl Files {
@@ -213,6 +250,7 @@ impl Files {
             client: Client::builder(TokioExecutor::new()).build(HttpConnector::new()),
             requests: Semaphore::new(REQUESTS),
             part: PART,
+            patience: PATIENCE,
         };
         for directory in [files.known(), files.partial()] {
             private(&directory)?;
@@ -235,11 +273,12 @@ impl Files {
         &self,
         method: Method,
         path: &str,
-        body: impl Fn() -> Either<Full<Bytes>, Range>,
+        body: impl Fn(&Moved) -> Sent,
     ) -> Result<Option<Response<Incoming>>, Failure> {
         let mut last = None;
         for _ in 0..2 {
-            let body = body();
+            let moved = Moved::new();
+            let body = body(&moved);
             let mut request = Request::builder()
                 .method(method.clone())
                 .uri(format!("{}/{path}", self.runtime));
@@ -248,17 +287,37 @@ impl Files {
                 request = request.header(CONTENT_LENGTH, length);
             }
             let request = request.body(body)?;
-            match self.client.request(request).await {
+            let answer = self.moving(&moved, self.client.request(request)).await;
+            match answer.and_then(|answer| Ok(answer?)) {
                 Ok(answer) if answer.status().is_server_error() => {
                     last = Some(answer.status().as_str().into());
                 }
                 Ok(answer) => {
                     return Ok(Some(answer).filter(|answer| answer.status() == StatusCode::OK));
                 }
-                Err(error) => last = Some(error.into()),
+                Err(error) => last = Some(error),
             }
         }
         Err(last.unwrap_or_else(|| "unanswered".into()))
+    }
+
+    /// Gives up on a request that stands still.
+    async fn moving<T>(
+        &self,
+        moved: &Moved,
+        request: impl Future<Output = T>,
+    ) -> Result<T, Failure> {
+        let mut request = pin!(request);
+        loop {
+            let end = moved.at() + self.patience;
+            match timeout_at(end, &mut request).await {
+                Ok(answer) => return Ok(answer),
+                Err(late) if moved.at() + self.patience <= Instant::now() => {
+                    return Err(late.into());
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     /// Asks for a change. A refusal is a failure here.
@@ -266,57 +325,70 @@ impl Files {
         &self,
         method: Method,
         path: &str,
-        body: impl Fn() -> Either<Full<Bytes>, Range>,
+        body: impl Fn(&Moved) -> Sent,
     ) -> Result<T, Failure> {
         let _turn = self.requests.acquire().await?;
         let answer = self.ask(method, path, body).await?.ok_or("refused")?;
-        let text = Limited::new(answer.into_body(), TEXT).collect().await?;
+        let text = Limited::new(answer.into_body(), TEXT).collect();
+        let text = timeout(self.patience, text).await??;
         Ok(serde_json::from_slice(&text.to_bytes())?)
     }
 
     /// Gets one file. None if the runtime does not have it, which is so while
     /// its upload has not ended.
-    async fn fetch(&self, path: &str) -> Result<Option<()>, Failure> {
+    async fn fetch(&self, path: &str) -> Result<Outcome, Failure> {
         if !named(path) {
             return Err("unknown folder".into());
         }
         let target = self.root.join(path);
+        // An order that was cut has got it already.
+        let found = fs::symlink_metadata(&target).map(|found| Version::of(&found));
+        let noted = path
+            .strip_prefix("out/")
+            .and_then(|name| self.recall(name))
+            .map(|known| known.version);
+        if noted.is_some() && noted == found.ok() {
+            return Ok(Outcome::Here);
+        }
         let _turn = self.requests.acquire().await?;
         let address: Vec<_> = path.split('/').map(escaped).collect();
-        let none = || Either::Left(Full::default());
+        let none = |_: &Moved| Either::Left(Full::default());
         let Some(answer) = self.ask(Method::GET, &address.join("/"), none).await? else {
-            return Ok(None);
+            return Ok(Outcome::Missing);
         };
         let etag = answer.headers().get(ETAG).ok_or("no version")?;
         let etag = etag.to_str()?.trim_matches('"').to_owned();
         let mut partial = tempfile::NamedTempFile::new_in(self.partial())?;
         let mut body = answer.into_body();
         // The body ends with an error if it is shorter than announced.
-        while let Some(frame) = body.frame().await {
+        while let Some(frame) = timeout(self.patience, body.frame()).await? {
             if let Ok(data) = frame?.into_data() {
                 partial.write_all(&data)?;
             }
         }
         if let Some(name) = path.strip_prefix("out/") {
-            let Some(file) = placed(partial, &target)? else {
-                return Ok(Some(()));
-            };
-            let version = Version::of(&file.metadata()?);
-            self.remember(name, &Known { version, etag })?;
+            let (file, given) = placed(partial, &self.root.join("out"), name)?;
+            if given == name {
+                let version = Version::of(&file.metadata()?);
+                self.remember(name, &Known { version, etag })?;
+            }
         } else {
             private(target.parent().ok_or("no folder")?)?;
-            placed(partial, &target)?;
+            partial.persist(&target)?;
         }
-        Ok(Some(()))
+        Ok(Outcome::Here)
     }
 
-    async fn fetch_all(self: Arc<Self>, paths: Vec<String>) -> Report<String> {
+    fn fetch_all(self: &Arc<Self>, paths: Vec<String>) -> JoinSet<Line> {
         let mut works = JoinSet::new();
         for path in paths {
-            let files = Arc::clone(&self);
-            works.spawn(async move { files.fetch(&path).await.map(|got| got.map(|()| path)) });
+            let files = Arc::clone(self);
+            works.spawn(async move {
+                let outcome = files.fetch(&path).await.unwrap_or(Outcome::Failed);
+                Line { path, outcome }
+            });
         }
-        gathered(works).await
+        works
     }
 
     fn remember(&self, name: &str, known: &Known) -> Result<(), Failure> {
@@ -330,32 +402,33 @@ impl Files {
         serde_json::from_slice(&fs::read(self.known().join(name)).ok()?).ok()
     }
 
-    /// Sends a file unless the runtime has this version. None if it is gone, no
-    /// regular file, or changes at the same time.
-    async fn store(self: Arc<Self>, name: String) -> Result<Option<Stored>, Failure> {
-        let path = self.root.join("out").join(&name);
+    /// Sends a file unless the runtime has this version.
+    async fn store(self: &Arc<Self>, name: &str) -> Result<Outcome, Failure> {
+        let path = self.root.join("out").join(name);
         let file = match open(&path) {
             Ok(Some(file)) => file,
-            Ok(None) => return Ok(None),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Ok(None) => return Ok(Outcome::Missing),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Outcome::Missing);
+            }
             Err(error) => return Err(error.into()),
         };
         let version = Version::of(&file.metadata()?);
         let bytes = version.bytes;
-        if let Some(known) = self.recall(&name).filter(|known| known.version == version) {
+        if let Some(known) = self.recall(name).filter(|known| known.version == version) {
             let etag = known.etag;
-            return Ok(Some(Stored { name, bytes, etag }));
+            return Ok(Outcome::Stored { bytes, etag });
         }
-        let etag = self.send(&name, Arc::new(file), bytes).await?;
+        let etag = self.send(name, Arc::new(file), bytes).await?;
         // Also if the name belongs to another file by now.
         let now = fs::symlink_metadata(&path).map(|found| Version::of(&found));
         if now.ok() != Some(version) {
-            return Ok(None);
+            return Ok(Outcome::Missing);
         }
         let known = Known { version, etag };
-        self.remember(&name, &known)?;
+        self.remember(name, &known)?;
         let etag = known.etag;
-        Ok(Some(Stored { name, bytes, etag }))
+        Ok(Outcome::Stored { bytes, etag })
     }
 
     async fn send(
@@ -367,17 +440,23 @@ impl Files {
         let path = format!("out/{}", escaped(name));
         let range = |at: u64| {
             let (file, left) = (Arc::clone(&file), (bytes - at).min(self.part));
-            move || {
-                let file = Arc::clone(&file);
-                Either::Right(Range { file, at, left })
+            move |moved: &Moved| {
+                let (file, moved) = (Arc::clone(&file), moved.clone());
+                Either::Right(Range {
+                    file,
+                    at,
+                    left,
+                    moved,
+                })
             }
         };
         if bytes <= self.part {
             let Taken { etag } = self.change(Method::PUT, &path, range(0)).await?;
             return Ok(etag);
         }
-        let none = || Either::Left(Full::default());
-        let begin = format!("{path}?uploads");
+        let none = |_: &Moved| Either::Left(Full::default());
+        // With the whole size, so that one that is too long is refused at once.
+        let begin = format!("{path}?uploads={bytes}");
         let Begun { upload } = self.change(Method::POST, &begin, none).await?;
         let whole = format!("{path}?upload={}", escaped(&upload));
         let sent = async {
@@ -398,7 +477,7 @@ impl Files {
             }
             parts.sort_by_key(|part| part.part_number);
             let parts = Bytes::from(serde_json::to_vec(&parts)?);
-            let list = || Either::Left(Full::new(parts.clone()));
+            let list = |_: &Moved| Either::Left(Full::new(parts.clone()));
             let Taken { etag } = self.change(Method::POST, &whole, list).await?;
             Ok(etag)
         };
@@ -410,7 +489,7 @@ impl Files {
         sent
     }
 
-    async fn store_all(self: Arc<Self>) -> io::Result<Report<Stored>> {
+    fn store_all(self: &Arc<Self>, hold: &[String]) -> io::Result<JoinSet<Line>> {
         let mut names = Vec::new();
         for entry in fs::read_dir(self.root.join("out"))? {
             let entry = entry?;
@@ -425,15 +504,24 @@ impl Files {
         names.sort();
         let mut works = JoinSet::new();
         for name in names.into_iter().take(LIMIT) {
-            works.spawn(Arc::clone(&self).store(name));
+            let files = Arc::clone(self);
+            // Sending it would replace the older file, which is nowhere else.
+            let waits = hold.contains(&name);
+            works.spawn(async move {
+                let outcome = if waits {
+                    Outcome::Failed
+                } else {
+                    files.store(&name).await.unwrap_or(Outcome::Failed)
+                };
+                let path = format!("out/{name}");
+                Line { path, outcome }
+            });
         }
-        let mut report = gathered(works).await;
-        report.files.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(report)
+        Ok(works)
     }
 
     /// The folders themselves stay.
-    fn clear(&self) -> io::Result<Report<()>> {
+    fn clear(&self) -> io::Result<()> {
         for directory in [
             self.root.join("in"),
             self.root.join("out"),
@@ -448,8 +536,7 @@ impl Files {
                 }
             }
         }
-        let (files, failed) = (Vec::new(), 0);
-        Ok(Report { files, failed })
+        Ok(())
     }
 }
 
@@ -458,25 +545,41 @@ fn private(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
-/// Gives a complete file its name. None if another one has that already, which
-/// then is the newer one.
-fn placed(partial: tempfile::NamedTempFile, target: &Path) -> io::Result<Option<File>> {
-    match partial.persist_noclobber(target) {
-        Ok(file) => Ok(Some(file)),
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
-        Err(error) => Err(error.error),
+/// Gives a complete file of an earlier browser its name, and returns that. Chrome
+/// can have used the name already. Then it gets another one in Chrome's way,
+/// because a script may look for the newer file where Chrome has put it.
+fn placed(
+    mut partial: tempfile::NamedTempFile,
+    folder: &Path,
+    name: &str,
+) -> io::Result<(File, String)> {
+    let (stem, ending) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    let mut given = name.to_owned();
+    for number in 1..=LIMIT {
+        match partial.persist_noclobber(folder.join(&given)) {
+            Ok(file) => return Ok((file, given)),
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                partial = error.file;
+            }
+            Err(error) => return Err(error.error),
+        }
+        given = format!("{stem} ({number}){ending}");
     }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
-async fn gathered<T: 'static>(mut works: JoinSet<Result<Option<T>, Failure>>) -> Report<T> {
-    let (mut files, mut failed) = (Vec::new(), 0);
-    while let Some(work) = works.join_next().await {
-        match work {
-            Ok(Ok(found)) => files.extend(found),
-            _ => failed += 1,
-        }
+/// Prints each line once it is known.
+async fn tell(mut works: JoinSet<Line>, output: &mut impl Write) -> Result<(), Failure> {
+    while let Some(line) = works.join_next().await {
+        let mut line = serde_json::to_vec(&line?)?;
+        line.push(b'\n');
+        output.write_all(&line)?;
+        output.flush()?;
     }
-    Report { files, failed }
+    Ok(())
 }
 
 async fn serve(
@@ -493,11 +596,10 @@ async fn serve(
     let work = async {
         let files = Arc::new(files);
         match serde_json::from_slice(&line)? {
-            Order::Fetch(paths) => serde_json::to_writer(output, &files.fetch_all(paths).await)?,
-            Order::Store {} => serde_json::to_writer(output, &files.store_all().await?)?,
-            Order::Clear {} => serde_json::to_writer(output, &files.clear()?)?,
+            Order::Fetch(paths) => tell(files.fetch_all(paths), output).await,
+            Order::Store { hold } => tell(files.store_all(&hold)?, output).await,
+            Order::Clear {} => Ok(files.clear()?),
         }
-        Ok(())
     };
     let mut rest = [0];
     tokio::select! {

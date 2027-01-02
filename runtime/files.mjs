@@ -32,6 +32,8 @@ export function taskFiles({ sql, bucket, prefix, issue }) {
         .map(({ name, etag }) => [name, etag]),
     );
 
+  const spent = () => sql.exec("SELECT bytes FROM files_written").toArray()[0]?.bytes ?? 0;
+
   const drop = (name) => sql.exec("DELETE FROM files WHERE name = ?", name);
 
   return {
@@ -42,12 +44,13 @@ export function taskFiles({ sql, bucket, prefix, issue }) {
         .map(({ file, name, bytes }) => ({ file, name, bytes })),
     // Record a write before it starts. False if it is over the budget.
     allow(bytes) {
-      const [row] = sql.exec("SELECT bytes FROM files_written").toArray();
-      const total = (row?.bytes ?? 0) + bytes;
+      const total = spent() + bytes;
       if (total > budget) return false;
       sql.exec("INSERT OR REPLACE INTO files_written VALUES (1, ?)", total);
       return true;
     },
+    // Whether a file that comes in parts fits. Each part counts once it comes.
+    fits: (bytes) => spent() + bytes <= budget,
     // What a browser of the task should find on its disk, as paths below /files.
     wanted: () => [
       ...sql

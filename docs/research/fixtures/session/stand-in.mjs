@@ -58,13 +58,13 @@ function carry() {
       for (const folder of folders)
         for (const name of readdirSync(folder)) rmSync(`${folder}/${name}`);
     const names = order.store ? readdirSync("/files/out") : [];
-    const files = names.map((name) => ({
-      name,
-      size: statSync(`/files/out/${name}`).size,
-      version: "synthetic",
+    const lines = names.map((name) => ({
+      path: `out/${name}`,
+      state: "stored",
+      bytes: statSync(`/files/out/${name}`).size,
       etag: "synthetic",
     }));
-    return JSON.stringify({ files: order.fetch ?? files, failed: 0 });
+    return lines.map((line) => `${JSON.stringify(line)}\n`).join("");
   })();
   return {
     exitCode: answer.then(() => 0),

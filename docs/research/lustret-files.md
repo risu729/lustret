@@ -119,15 +119,17 @@ the guest holds no storage key.
   sends every file there that is new or has changed since it was sent. It
   compares the inode, the size and both times. A file that changes while it is
   sent waits for the next time. A read-only file is sent like any other. Links,
-  folders and pipes are not.
+  folders and pipes are not, and they are deleted with the browser.
 - Chrome renames a download once it is complete, and first writes to
   `.com.google.Chrome.*` and `*.crdownload`. Selkies does the same with
   `.selkies-upload-*`. The program skips these names. No download events are
   needed for this, so the task does not know which tab started a download.
 - A file of up to 32 MiB goes in one request. A longer one goes as an R2
-  multipart upload in parts of 32 MiB. At most six requests run at once, and one
-  that fails is sent once more. A file is read in pieces, so its size does not
-  decide how much memory this needs.
+  multipart upload in parts of 32 MiB. At most six requests run at once. One
+  that fails or stands still for a minute is sent once more. A file is read in
+  pieces, so its size does not decide how much memory this needs.
+- The program tells what has become of each file as soon as it knows, so one
+  large file does not hide the others.
 - The task [records](../../runtime/files.mjs) a file only if the bucket has it
   with the size and ETag that the guest reports. A file that changes later gets
   a new ID.
@@ -137,22 +139,28 @@ the guest holds no storage key.
   gets no reason.
 - A download does not keep the browser open. A long one needs `keepOpenMinutes`.
   Nothing is sent before it is complete. Before a save the runtime waits up to
-  two minutes for the last files. What is not stored by then is lost, but the
-  profile is saved.
+  two minutes for the last files. It does the same when a task without a saved
+  profile is closed. What is not stored by then is lost, but the profile is
+  saved.
 - The next browser of the same task gets its files back from the bucket while
   Chrome starts. Its first script waits up to a minute for them. A file that
   failed or came too late stays on the list of the task, and is tried again
-  before the next script if it failed.
+  before the next script if it failed. Chrome can have used its name by then.
+  The older file then becomes `name (1).pdf`. Until it is here, the newer one is
+  not stored, because it would replace the older one in the bucket.
 - Once Chrome has ended, the program deletes everything in both folders. There
   is no save without that, so that no copy of the disk has files of a task.
 - A task may write 20 GiB in total. A rename counts again, and so does a part
-  that is sent twice. One task lists 100 files. Everything in both folders also
-  has to fit on the disk of the Container, which has 16 GB.
+  that is sent twice. A file that no longer fits is refused before its first
+  part. One task lists 100 files. Others are not stored. Everything in both
+  folders also has to fit on the disk of the Container, which has 16 GB.
 - A name can have 255 bytes, which is the limit of Linux. That is 85 letters of
   Japanese.
 - The files and all records of a task are deleted a day after it ends. A task
   that nobody ends could go on for a day, so there it takes two days from the
-  last save.
+  last save. The parts of an upload that was cut are not files yet. R2 deletes
+  them
+  [after seven days](https://developers.cloudflare.com/r2/buckets/object-lifecycles/).
 
 The [local run](lustret.md#building-the-workers) uses real Chrome against the
 local R2 of the Workers runtime. It downloads 40 MB in two parts and compares

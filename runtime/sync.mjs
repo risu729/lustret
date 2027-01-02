@@ -26,6 +26,15 @@ async function within(limit, work, stop = null) {
   }
 }
 
+async function* linesOf(stream) {
+  let rest = "";
+  for await (const text of stream.pipeThrough(new TextDecoderStream())) {
+    const lines = (rest + text).split("\n");
+    rest = lines.pop();
+    yield* lines;
+  }
+}
+
 // wanted gives the paths of every file that the task should find here. record gets
 // the name, size and version of every file that the bucket has confirmed to the
 // guest, and the names of those that are gone. log notes what can cost a file.
@@ -34,71 +43,125 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
   const here = new Set();
   const asked = new Set();
   const running = new Set();
+  // Nothing may run in the guest any more, except what deletes the files.
+  let closed = false;
   // The end of the browser is no failure of its files.
   function note(message, more) {
     if (!signal.aborted) log(message, more);
   }
 
-  async function run(order) {
+  // settled gets each file as soon as the guest knows what has become of it. The
+  // guest gives up once stopped resolves.
+  async function give(order, settled, stopped) {
     const { stdin, stdout, exitCode } = await openFiles(container, signal);
     const input = stdin.getWriter();
     input.closed.catch(ignore);
-    // The guest gives up once this ends.
-    const one = { exit: exitCode.catch(ignore), end: () => input.close().catch(ignore) };
-    running.add(one);
+    const end = () => input.close().catch(ignore);
+    stopped.then(end);
     try {
       input.write(new TextEncoder().encode(`${JSON.stringify(order)}\n`)).catch(ignore);
-      const [code, text] = await Promise.all([exitCode, new Response(stdout).text()]);
+      async function read() {
+        for await (const line of linesOf(stdout)) settled(JSON.parse(line));
+      }
+      const [code] = await Promise.all([exitCode, read()]);
       if (code !== 0) throw new Error("Unavailable files");
-      return JSON.parse(text);
     } finally {
-      running.delete(one);
-      one.end();
+      end();
     }
+  }
+  function run(order, settled = ignore) {
+    const stop = Promise.withResolvers();
+    const work = give(order, settled, stop.promise);
+    const one = { ended: work.catch(ignore), end: stop.resolve };
+    running.add(one);
+    one.ended.then(() => running.delete(one));
+    return { ...one, work };
   }
 
   async function fetchNew() {
     const paths = wanted().filter((path) => !here.has(path) && !asked.has(path));
-    if (!paths.length) return;
+    if (!paths.length || closed) return;
     for (const path of paths) asked.add(path);
+    let failed = 0;
     try {
-      const { files, failed } = await run({ fetch: paths });
-      for (const path of files) here.add(path);
+      await run({ fetch: paths }, ({ path, state }) => {
+        // The client can send a missing upload while this still gets a large file.
+        asked.delete(path);
+        if (state === "failed") failed += 1;
+        // A listed file that the bucket has lost leaves the list with the next store.
+        else if (state === "here" || path.startsWith(folder)) here.add(path);
+      }).work;
       if (failed) note("files not fetched", { files: failed, error: true });
     } catch (error) {
       note("files not fetched", { error });
-    } finally {
       for (const path of paths) asked.delete(path);
     }
   }
-  // An earlier browser of the task can have left files. They must be here before a
-  // script looks for them, and before Chrome could give away their names.
+  // An earlier browser of the task can have left files. They should be here before a
+  // script looks for them.
   let earlier = fetchNew();
 
+  // What the guest has stored and the task does not know yet, by name.
+  const fresh = new Map();
+  let recording = Promise.resolve();
+  function recordFresh(gone = []) {
+    const files = [...fresh.values()].toSorted((a, b) => (a.name < b.name ? -1 : 1));
+    fresh.clear();
+    if (files.length || gone.length)
+      recording = recording
+        .then(() => record(files, gone))
+        .catch((error) => note("files not stored", { error }));
+    return recording;
+  }
+
   async function store() {
+    if (closed) return;
     const before = [...here].filter((path) => path.startsWith(folder));
-    const { files, failed } = await run({ store: {} });
-    if (failed) note("files not stored", { files: failed, error: true });
-    const found = new Set(files.map(({ name }) => folder + name));
-    const gone = before.filter((path) => !found.has(path));
-    for (const path of found) here.add(path);
-    for (const path of gone) here.delete(path);
-    await record(
-      files,
-      gone.map((path) => path.slice(folder.length)),
-    );
+    // Chrome can use the name of one that has not arrived yet.
+    const hold = wanted()
+      .filter((path) => path.startsWith(folder) && !here.has(path))
+      .map((path) => path.slice(folder.length));
+    const found = new Set();
+    let failed = 0;
+    try {
+      await run({ store: { hold } }, ({ path, state, bytes, etag }) => {
+        // An earlier version of a file that failed is still in the bucket.
+        if (state !== "missing") found.add(path);
+        if (state === "failed") failed += 1;
+        if (state !== "stored") return;
+        here.add(path);
+        const name = path.slice(folder.length);
+        fresh.set(name, { name, bytes, etag });
+      }).work;
+      if (failed) note("files not stored", { files: failed, error: true });
+      const gone = before.filter((path) => !found.has(path));
+      for (const path of gone) here.delete(path);
+      await recordFresh(gone.map((path) => path.slice(folder.length)));
+    } catch (error) {
+      note("files not stored", { error });
+      await recordFresh();
+    }
   }
   // One at a time. A second one would send the same files again.
   let storing = null;
   let late = false;
   function startStore() {
-    storing ??= store()
-      .catch((error) => note("files not stored", { error }))
-      .finally(() => {
-        storing = null;
-        late = false;
-      });
+    storing ??= store().finally(() => {
+      storing = null;
+      late = false;
+    });
     return storing;
+  }
+
+  async function cleared() {
+    const { work, end } = run({ clear: {} });
+    const done = work.then(
+      () => true,
+      () => false,
+    );
+    const inTime = await within(endLimit, done);
+    end();
+    return inTime && done;
   }
 
   return {
@@ -110,24 +173,29 @@ export function syncFiles({ container, signal, wanted, record, log = ignore }) {
       if (!(await within(fetchLimit, works, stop)) && !stop.aborted)
         note("files not fetched", { error: new Error("Late files") });
     },
-    // After a late one, do not hold every reply until it ends.
+    // After a late one, do not hold every reply until it ends. The smaller files are
+    // on the list meanwhile.
     async store() {
       if (!late) late = !(await within(storeLimit, startStore())) && storing !== null;
+      if (late) await recordFresh();
     },
     // Call while Chrome still runs, so that only what has just been downloaded can be
     // lost. Nothing of this runs in the guest afterwards.
     async close() {
       const last = Promise.resolve(storing).then(startStore);
-      if (!(await within(lastStoreLimit, last)))
-        note("files not stored", { error: new Error("Late files") });
+      const done = await within(lastStoreLimit, last);
+      closed = true;
+      if (!done) note("files not stored", { error: new Error("Late files") });
       const left = [...running];
       for (const { end } of left) end();
-      await within(endLimit, Promise.all(left.map(({ exit }) => exit)));
+      await within(endLimit, Promise.all(left.map(({ ended }) => ended)));
+      await recordFresh();
     },
     // Call once Chrome has ended and before a copy of the disk is made. The next task
-    // with this profile must not find the files of this one, so a failure counts.
+    // with this profile must not find the files of this one, so a failure counts. It
+    // would cost the logins, so try twice.
     async clear() {
-      if (!(await within(endLimit, run({ clear: {} })))) throw new Error("Unavailable files");
+      if (!(await cleared()) && !(await cleared())) throw new Error("Unavailable files");
     },
   };
 }
