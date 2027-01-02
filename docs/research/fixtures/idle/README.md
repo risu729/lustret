@@ -30,14 +30,14 @@ mise exec -- bash docs/research/fixtures/idle/run.sh /opt/google/chrome check
 mise exec -- bash docs/research/fixtures/idle/run.sh /opt/google/chrome
 ```
 
-Keep the browser sandbox enabled. The launcher stops if it cannot create
-the required namespaces. The outer controller and each nested guest
-have separate network, PID, IPC, UTS and user namespaces. The
-[isolation checks](../delivery/trial.py) require loopback alone, no IPv4
-routes and disposable writable mounts. Only the current home is shared
-writable between the controller and that guest. The browser has no access
-to the controller's SQLite files or saved profile copies. All writable
-browser state, build files and copies disappear with the temporary mounts.
+Keep the browser sandbox enabled. The launcher stops if it cannot create the
+required namespaces. The outer controller and each nested guest have separate
+network, PID, IPC, UTS and user namespaces. The
+[isolation checks](../../../../guest/trial/trial.py) require loopback alone, no
+IPv4 routes and disposable writable mounts. Only the current home is shared
+writable between the controller and that guest. The browser has no access to the
+controller's SQLite files or saved profile copies. All writable browser state,
+build files and copies disappear with the temporary mounts.
 
 ## What to look for
 

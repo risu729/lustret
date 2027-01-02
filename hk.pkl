@@ -27,8 +27,6 @@ local picked =
   )
 
 steps = (picked) {
-  // TigrisFS tests compile only with their upstream module.
-  ["gofmt"] = helpers.builtins().go_fmt
   ["cargo-clippy"] = (helpers.builtins().cargo_clippy) {
     glob = List("guest/supervisor/**/*.rs", "guest/supervisor/Cargo.*", "guest/chrome.lock")
     check =
