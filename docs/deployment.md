@@ -1,33 +1,28 @@
 # Deployment
 
-The [CI workflow](../.github/workflows/ci.yml) deploys both Workers from `main`
+The [CI workflow](../.github/workflows/ci.yml) deploys the Worker from `main`
 after its checks and CodeQL. On 2026-12-25 at 09:38 UTC (18:38 JST) the owner
 allowed sign-ins to real sites as a test, with managed Pateat and the owner's
 vault. Begin with an account of little value.
 
-| Worker | Reached through |
-| --- | --- |
-| `lustret-mcp` | One host for the tools behind Cloudflare Access, and one for [links to files](research/lustret-files.md) without a login |
-| `lustret-runtime` | Only `lustret-mcp`, through a service binding |
+One Worker, `lustret-runtime`, does everything. It has one host for the tools
+and the owner's pages behind Cloudflare Access, and one for
+[links to files](research/lustret-files.md) without a login. Any other host gets
+a 404, and so does a path that neither has.
 
-With each call `lustret-mcp` sends an
-[OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
-that Cloudflare signed for it. `lustret-runtime` [checks](../runtime/caller.mjs)
-the Worker ID in it. Another Worker of the account could bind to its Durable
-Objects, so they answer only calls with a key that only `lustret-runtime` has.
-Each release makes a new one, and no other place keeps it.
+Another Worker of the account could bind to its Durable Objects, so they answer
+only calls with a [key](../runtime/caller.mjs) that only this Worker has. Each
+release makes a new one, and no other place keeps it.
 The entry points for a Container ask for a random key, which only the
 Container's own task knows.
 
 Each release ends the open tasks. A push therefore deploys only if it changes
-what runs. The workflow builds both Workers and takes a
+what runs. The workflow builds the Worker and takes a
 [digest](../.github/scripts/contents.sh) of the result, `NETWORKS` and the
 inputs of the browser image. Each release leaves its digest and its commit on
-both Workers, as the version's tag and message. A push with the digest of the
-last complete release stops there, and so does one behind a newer release. An
-update of a linter, for example, or of a
-build tool that writes the same files, deploys nothing. A release is complete
-when both Workers name the same commit and digest.
+the version, as its tag and message. A push with the digest of the last release
+stops there, and so does one behind a newer release. An update of a linter, for
+example, or of a build tool that writes the same files, deploys nothing.
 
 The digest does not cover the other settings, the release script, `cf` itself or
 updates from Debian. A run of the workflow by hand deploys them, unless a newer
@@ -56,12 +51,11 @@ but not until 30 days after a later release replaced them: a saved profile still
 ## Order
 
 The [release script](../.github/scripts/deploy.mjs) runs
-`cf deploy --no-provision` for the private Worker with its image, then for the
-public one. The private Worker must exist first, because the
-public one calls it. A resource that is missing stops the release, so these
-must exist beforehand:
+`cf deploy --no-provision` for the Worker with its image. A resource that is
+missing stops the release, so these must exist beforehand:
 
-- both Workers, created without a version
+- the Worker, created without a version, and for now the
+  [earlier one](#the-earlier-public-worker)
 - the R2 bucket `lustret-files`, with a rule that deletes old files
 - the Access application of the tools' host
 - the entry points of Recludat and of Pateat's server for
@@ -71,15 +65,30 @@ The owner's infrastructure repository declares the bucket, the Access
 application, the `production` environment and both public hosts. A release names
 no host, and cf 1.4.0 then leaves the attached ones as they are.
 
-`MCP_HOST` and `FILES_HOST` must equal the attached hosts. The public Worker
+`MCP_HOST` and `FILES_HOST` must equal the attached hosts. The Worker
 answers 404 on any other host, and a release does not notice the difference.
 After a change of a host, change the setting and run the workflow by hand.
 
-A new version of the private Worker resets its Durable Objects at once
+A new version resets its Durable Objects at once
 (`--durable-objects-code-update-mode immediate`). By default an active object
 would keep the old code for up to five minutes, while the others have the new
 one. Two versions have different keys for the objects, so they refuse each
 other. Never split the traffic between two versions.
+
+### The earlier public Worker
+
+Until 2027-01 the Worker `lustret-mcp` had both hosts and passed each call on
+through a service binding. No release changes it any more. Its last version
+works until the infrastructure repository has moved both hosts to
+`lustret-runtime`, because the entry point `Runtime` still answers it: it sends
+an
+[OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
+that Cloudflare signed for it, and `Runtime` checks the Worker ID in that. To
+undo the move, attach the hosts to `lustret-mcp` again. Its copy of Selkies'
+page and of the tools' replies stays as it is, so change neither before the
+move. Once the hosts have moved for good, remove `Runtime` together with the
+setting `MCP_WORKER_ID`, whose value each release looks up, and only then
+`lustret-mcp`.
 
 [Logs](logs.md) tells where to look when a task failed.
 
@@ -90,26 +99,24 @@ The `production` environment holds `CLOUDFLARE_API_TOKEN`,
 are public and the values identify the owner's account. Every release sends the
 settings again.
 
-| Setting | Meaning | Worker |
-| --- | --- | --- |
-| `MCP_HOST` | Host of the tools | public |
-| `FILES_HOST` | Host of the links to files | both |
-| `ACCESS_ISSUER`, `ACCESS_AUDIENCE` | What the Access assertion must name | public |
-| `OWNER_SUBJECT` | The only user | public |
-| `NETWORKS` | More networks for `open_session`, such as `first=<ID> second=<ID>`. Can be empty | private, at build time |
+| Setting | Meaning |
+| --- | --- |
+| `MCP_HOST` | Host of the tools and the owner's pages |
+| `FILES_HOST` | Host of the links to files |
+| `ACCESS_ISSUER`, `ACCESS_AUDIENCE` | What the Access assertion must name |
+| `OWNER_SUBJECT` | The only user |
+| `NETWORKS` | More networks for `open_session`, such as `first=<ID> second=<ID>`. Can be empty. Used by the build |
 
-The release also sends the private Worker the account ID, the ID of the public
-Worker, which it reads from Cloudflare, and the new key for its objects. A
-Worker that is deleted and created again gets a new ID, so run the workflow by
-hand after that.
+The release also sends the account ID, the ID of `lustret-mcp`, which it reads
+from Cloudflare, and the new key for the objects.
 
-The token can edit these two Workers, write Containers in the account, bind
-Workers to any network of the account and change routes in the zone of the two
-hosts. Cloudflare has no narrower permission for the last three.
+The token can edit both Workers, write Containers in the account and bind
+Workers to any network of the account. Cloudflare has no narrower permission for
+the last two. It cannot change the routes of the two hosts.
 
 ## Sites
 
-The private Worker reaches sites through its `NETWORK` binding, the account's
+The Worker reaches sites through its `NETWORK` binding, the account's
 default Workers VPC network. `NETWORKS` adds one binding for each other
 [virtual network](https://developers.cloudflare.com/workers-vpc/configuration/vpc-networks/#select-a-virtual-network)
 that a task can choose. A name has lowercase letters and digits, and an agent
@@ -139,9 +146,9 @@ the bindings, deploy and tell the owner.
 ## Managed Pateat
 
 `mise run build` downloads the [pinned release](../managed/README.md) and
-verifies it. The private Worker carries the package as its only asset and the
-receipt as a setting, and installs both in each new Container. It has no public
-address, so the asset has none either.
+verifies it. The Worker carries the package as an asset and the receipt as a
+setting, and installs both in each new Container. Every request goes through
+the Worker first, and it serves only the files of the owner's pages.
 
 | Binding | Reaches | Purpose |
 | --- | --- | --- |

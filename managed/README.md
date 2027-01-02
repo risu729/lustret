@@ -44,8 +44,8 @@ It does not fetch, publish, install or activate a release.
 
 ## The pinned release
 
-[pateat.lock](pateat.lock) holds the pin. The build of the private Worker and
-`mise run check:managed`, a part of the required CI check, run
+[pateat.lock](pateat.lock) holds the pin. Each build of the Worker, also the one
+in `mise run check:worker` for the required CI check, runs
 [fetch.mjs](fetch.mjs). It reads the release from GitHub, requires it to be
 published, immutable and without other files, and passes the bytes to
 `verifyManaged`. A token in `GITHUB_TOKEN` is optional and goes only to GitHub's
@@ -61,7 +61,7 @@ input. The [shared parser](receipt.mjs) checks only its shape and limits.
 
 1. Call the [guest installer](../guest/README.md#installing-managed-pateat)
    in `check` mode. An exact local match finishes without a fetch.
-2. On exit 3, read only `/pateat-managed.crx` from the private binding.
+2. On exit 3, read only `/pateat-managed.crx` from the assets binding.
    The synthetic origin `assets.invalid` is local to the binding.
    Require an unencoded, complete 200 response without redirects. Check
    any declared length. Stream at most the verified length to `install`

@@ -1,4 +1,4 @@
-// The lines that both Workers add to Workers Logs (docs/logs.md). Each is one
+// The lines that the Worker adds to Workers Logs (docs/logs.md). Each is one
 // object, whose fields the log can filter by. Give it only what this service made
 // up itself: kinds, IDs, times and numbers. Nothing from a script, a page, a file,
 // a person or the vault, and no address, belongs here.

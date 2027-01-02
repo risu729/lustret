@@ -6,23 +6,12 @@ import { assetFile, deskPage, deskTransfer, socket } from "./desk.mjs";
 import { logger } from "./log.mjs";
 import { inputs, parseReply, refusals, uses } from "./tools.mjs";
 
-// The private Worker logs how each call ended. These lines are for the rest.
+// The runtime logs how each call ended. These lines are for the rest.
 const log = logger();
 
 // Answer before the Portal ends the request at 60 seconds. Status reports what
 // became of the operation.
 const replyLimitMs = 45_000;
-
-// The private Worker knows this one by a token that Cloudflare signed for it. The
-// token is valid for five minutes, so ask for a new one with each call.
-const privateWorker = ({ RUNTIME: runtime, RUNTIME_TOKEN: binding }) => ({
-  call: async (name, args) => runtime.call(name, args, await binding.getToken()),
-  async fetch(input, init) {
-    const request = new Request(input, init);
-    request.headers.set("lustret-caller-token", await binding.getToken());
-    return await runtime.fetch(request);
-  },
-});
 
 const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
 const change = { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
@@ -213,14 +202,14 @@ const fileLink = /^\/[0-9a-f]{64}$/u;
 
 // The links of create_upload and create_download. A client's shell has no
 // login, so this host has no Access application. It serves nothing else.
-async function serveFile(request, env) {
+async function serveFile(request, env, runtime) {
   if (!fileLink.test(new URL(request.url).pathname)) return respond(404);
   try {
     // One private object finds and issues every link. Keep a flood of guesses away.
     const key = client(request.headers.get("cf-connecting-ip") ?? "");
     const { success } = await env.FILES_LIMIT.limit({ key });
     if (!success) return respond(429, new Response(null, { headers: { "Retry-After": "60" } }));
-    const result = await privateWorker(env).fetch(request);
+    const result = await runtime.fetch(request);
     const response = respond(result.status, result);
     response.headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
     return response;
@@ -250,7 +239,7 @@ const isPage = (path) =>
 
 // One page for every address. Its script asks the runtime what to show.
 async function ownerPage(env) {
-  const page = await assetFile("/page/index.html", env);
+  const page = await assetFile("/mcp/page/index.html", env);
   const policy = [
     "default-src 'none'",
     "script-src 'self'",
@@ -269,7 +258,7 @@ async function ownerPage(env) {
 
 // The page where the owner acts in the browser of a task, and its connection to
 // the runtime. The caller has checked the login, which ends at until.
-async function serveTakeover(request, env, until) {
+async function serveTakeover(request, env, runtime, until) {
   const { pathname, origin } = new URL(request.url);
   if (isFile(pathname)) {
     if (request.method !== "GET") return respond(405, null, "GET");
@@ -289,13 +278,13 @@ async function serveTakeover(request, env, until) {
   if (kind && (kind === "live") === Boolean(path)) return respond(404);
   if ((kind === "look" && hand) || (kind === "act" && !hand)) return respond(404);
   const live = kind === "live" || path === socket || pathname === listPath;
-  const runtime = ({ query = null, init } = {}) => {
+  const ask = ({ query = null, init } = {}) => {
     const search = new URLSearchParams({ until, ...(query !== null && { path: query }) });
-    return privateWorker(env).fetch(`https://runtime.internal${pathname}?${search}`, init);
+    return runtime.fetch(new Request(`https://runtime.internal${pathname}?${search}`, init));
   };
   if (kind === "act") {
     try {
-      const file = await deskTransfer(path, request, runtime);
+      const file = await deskTransfer(path, request, ask);
       if (file) return respond(file.status, file);
     } catch (error) {
       return failed(error);
@@ -304,7 +293,7 @@ async function serveTakeover(request, env, until) {
   if (request.method !== "GET") return respond(405, null, "GET");
   if (path && !live) {
     try {
-      const file = await deskPage(path, () => runtime(), env);
+      const file = await deskPage(path, () => ask(), env);
       return respond(file.status, file);
     } catch (error) {
       return failed(error);
@@ -312,7 +301,7 @@ async function serveTakeover(request, env, until) {
   }
   if (pathname === listPath && !request.headers.has("upgrade")) {
     try {
-      const list = await runtime();
+      const list = await ask();
       return respond(list.status, list);
     } catch (error) {
       return failed(error);
@@ -323,7 +312,7 @@ async function serveTakeover(request, env, until) {
     // A browser sends the login with a WebSocket of any site.
     if (request.headers.get("origin") !== origin) return respond(403);
     try {
-      return await runtime({ init: { headers: { Upgrade: "websocket" } } });
+      return await ask({ init: { headers: { Upgrade: "websocket" } } });
     } catch (error) {
       return failed(error);
     }
@@ -337,14 +326,16 @@ async function serveTakeover(request, env, until) {
   }
 }
 
-export async function serve(request, env, { resolveKeys } = {}) {
+// runtime runs the tasks. Its call does what a tool asks, and its fetch answers a link
+// to a file and the owner's pages. It relies on the checks here.
+export async function serve(request, env, runtime, { resolveKeys } = {}) {
   const url = new URL(request.url);
   if (
     env.FILES_HOST &&
     env.FILES_HOST !== env.MCP_HOST &&
     url.origin === "https://" + env.FILES_HOST
   )
-    return serveFile(request, env);
+    return serveFile(request, env, runtime);
   if (
     !env.MCP_HOST ||
     url.origin !== "https://" + env.MCP_HOST ||
@@ -357,9 +348,9 @@ export async function serve(request, env, { resolveKeys } = {}) {
   if (origin !== null && origin !== url.origin) return respond(403);
   const { status, until } = await authorize(request, env, resolveKeys, log);
   if (status !== 200) return respond(status);
-  if (url.pathname !== "/mcp") return serveTakeover(request, env, until);
+  if (url.pathname !== "/mcp") return serveTakeover(request, env, runtime, until);
   if (request.method !== "POST") return respond(405);
-  const handler = createMcpHandler(() => makeServer(privateWorker(env), env.MCP_HOST), {
+  const handler = createMcpHandler(() => makeServer(runtime, env.MCP_HOST), {
     logger: {},
     legacy: "reject",
     responseMode: "json",

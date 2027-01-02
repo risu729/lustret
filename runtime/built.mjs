@@ -1,4 +1,4 @@
-// Run both built Workers and the built image together, with the names, exports
+// Run the built Worker and the built image together, with the names, exports
 // and bindings of their deployment configurations. The build and the upload's
 // dry run do not compare those with the code.
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { Miniflare } from "miniflare";
 import { build, id, pack, release } from "../managed/release.fixture.mjs";
 import { verifyManaged } from "../managed/verify.mjs";
 import { docker, engine } from "./engine.mjs";
-import { ids, OBJECTS_KEY, runtimeId, signer, signingKeys, tokens } from "./signer.fixture.mjs";
+import { ids, OBJECTS_KEY, runtimeId, signer, tokens } from "./signer.fixture.mjs";
 
 const settings = {
   MCP_HOST: "mcp.example.test",
@@ -27,11 +27,13 @@ const settings = {
   OBJECTS_KEY,
 };
 
-async function built(directory, handler = assert.fail) {
-  const output = new URL(`../${directory}/.cloudflare/output/v1/workers/default/`, import.meta.url);
+const output = new URL("../.cloudflare/output/v1/", import.meta.url);
+const workerOutput = new URL("workers/default/", output);
+
+async function built(handler) {
   const [config, contents] = await Promise.all([
-    readFile(new URL("worker.config.json", output), "utf8").then(JSON.parse),
-    readFile(new URL("bundle/index.js", output), "utf8"),
+    readFile(new URL("worker.config.json", workerOutput), "utf8").then(JSON.parse),
+    readFile(new URL("bundle/index.js", workerOutput), "utf8"),
   ]);
   assert.equal(config.workersDev, false);
   assert.equal(config.previewUrls, false);
@@ -40,8 +42,7 @@ async function built(directory, handler = assert.fail) {
   const local = {
     secret: (name) => ({ type: "text", value: settings[name] }),
     "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
-    "oidc-token": (_, { audience }) =>
-      tokens(audience, directory === "mcp" ? ids.MCP_WORKER_ID : runtimeId),
+    "oidc-token": (_, { audience }) => tokens(audience, runtimeId),
   };
   const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
     name,
@@ -52,7 +53,7 @@ async function built(directory, handler = assert.fail) {
       ...config,
       assets: {
         ...config.assets,
-        directory: fileURLToPath(new URL("assets", output)),
+        directory: fileURLToPath(new URL("assets", workerOutput)),
         hasUserWorker: true,
       },
       env: Object.fromEntries(env),
@@ -107,13 +108,17 @@ chrome.tabs.onUpdated.addListener(async (tab) => {
   return { crx, receipt: verifyManaged(release(crx, Buffer.from("synthetic"))) };
 }
 
-// The release that the build contains, as the assets of the private Worker.
+// The release that the build contains, beside the files of the owner's pages.
 async function pinned() {
-  const output = new URL(".cloudflare/output/v1/workers/default/", import.meta.url);
-  const assets = new URL("assets/", output);
-  assert.deepEqual(await readdir(assets), ["pateat-managed.crx"]);
+  const assets = new URL("assets/", workerOutput);
+  assert.deepEqual((await readdir(assets)).toSorted(), [
+    "assets",
+    "desk",
+    "mcp",
+    "pateat-managed.crx",
+  ]);
   const [config, crx] = await Promise.all([
-    readFile(new URL("worker.config.json", output), "utf8").then(JSON.parse),
+    readFile(new URL("worker.config.json", workerOutput), "utf8").then(JSON.parse),
     readFile(new URL("pateat-managed.crx", assets)),
   ]);
   const { value: receipt } = config.env.PATEAT;
@@ -122,11 +127,12 @@ async function pinned() {
 }
 
 // Both Workers of the owner that managed Pateat needs, and the assets, as one Worker.
-async function managed(runtime, { crx, receipt }) {
-  Object.assign(runtime.config.env, {
+async function managed(worker, { crx, receipt }) {
+  delete worker.config.assets;
+  Object.assign(worker.config.env, {
     PATEAT: { type: "json", value: receipt },
     ASSETS: { type: "worker", worker: "recludat" },
-    SERVICE: { ...runtime.config.env.SERVICE, worker: "recludat" },
+    SERVICE: { ...worker.config.env.SERVICE, worker: "recludat" },
   });
   const contents = await readFile(new URL("vault.fixture.mjs", import.meta.url), "utf8");
   return {
@@ -155,19 +161,13 @@ async function within(what, work) {
 async function connected(t, { pateat = null } = {}) {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const keys = { keys: [{ ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" }] };
-  const [front, back] = await Promise.all([
-    built("mcp", () => Response.json(keys)),
-    built("runtime", (request) => signingKeys(request) ?? assert.fail(request.url)),
-  ]);
-  const { Task } = back.config.exports;
+  const worker = await built(({ url }) => {
+    assert.equal(url, `${settings.ACCESS_ISSUER}/cdn-cgi/access/certs`);
+    return Response.json(keys);
+  });
+  const { Task } = worker.config.exports;
   const guest = JSON.parse(
-    await readFile(
-      new URL(
-        `.cloudflare/output/v1/containers/${Task.container}/container.config.json`,
-        import.meta.url,
-      ),
-      "utf8",
-    ),
+    await readFile(new URL(`containers/${Task.container}/container.config.json`, output), "utf8"),
   );
   assert.equal(guest.schedulingPolicy, "durable-object");
   assert.deepEqual(guest.ssh, { enabled: false });
@@ -191,17 +191,16 @@ async function connected(t, { pateat = null } = {}) {
   let server;
   t.after(async () => {
     try {
-      await within("The end of the Workers", server?.dispose());
+      await within("The end of the Worker", server?.dispose());
     } finally {
       await within("The end of the relay", relay.close()).finally(() =>
         rm(directory, { recursive: true }),
       );
     }
   });
-  delete back.config.assets;
-  const parts = ["PATEAT", "ASSETS", "VAULT", "VAULT_TOKEN", "SERVICE", "SERVICE_TOKEN"];
-  if (!pateat) for (const part of parts) delete back.config.env[part];
-  const vaults = pateat ? [await managed(back, pateat)] : [];
+  const parts = ["PATEAT", "VAULT", "VAULT_TOKEN", "SERVICE", "SERVICE_TOKEN"];
+  if (!pateat) for (const part of parts) delete worker.config.env[part];
+  const vaults = pateat ? [await managed(worker, pateat)] : [];
   async function serve(list) {
     await server?.dispose();
     Task.container = { images: list.map(({ name, image }) => ({ name, image })) };
@@ -209,7 +208,7 @@ async function connected(t, { pateat = null } = {}) {
       cf: false,
       containerEngine: `unix://${socket}`,
       resourcePersistencePath: join(directory, "storage"),
-      workers: [front, back, ...networks, signer, ...vaults],
+      workers: [worker, ...networks, signer, ...vaults],
     });
   }
   await serve(images);
@@ -243,8 +242,8 @@ async function connected(t, { pateat = null } = {}) {
   // What a client does with a link. It sends no login.
   const send = (url, init) => within(`The answer of ${url}`, server.dispatchFetch(url, init));
   // What the owner's page asks. A path that starts a WebSocket needs its origin.
-  const visit = (path, headers = {}, init = {}) =>
-    send(`https://${settings.MCP_HOST}${path}`, {
+  const visit = (path, headers = {}, init = {}, host = settings.MCP_HOST) =>
+    send(`https://${host}${path}`, {
       ...init,
       headers: { "cf-access-jwt-assertion": jwt, ...headers },
     });
@@ -398,7 +397,7 @@ return JSON.stringify(attached);`,
   // The host serves no tool, and the host of the tools serves no file.
   assert.equal((await send(`https://${settings.FILES_HOST}/mcp`)).status, 404);
   assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 404);
-  // Many guesses from one address stop before the private Worker. The limit
+  // Many guesses from one address stop before the list of links. The limit
   // counts whole minutes, and these are too many for two of them.
   const guess = `https://${settings.FILES_HOST}/${"0".repeat(64)}`;
   const guesses = await Promise.all(Array.from({ length: 130 }, () => send(guess)));
@@ -526,6 +525,12 @@ await handoff("Type something");`;
   const served = await Promise.all(files.map((file) => visit(file)));
   assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
   assert.equal((await visit(`${path}/look/api/status`)).status, 200);
+  // The package of managed Pateat is an asset too, but nobody gets it.
+  const hosts = [settings.MCP_HOST, settings.FILES_HOST];
+  const packages = await Promise.all(
+    hosts.map((host) => visit("/pateat-managed.crx", {}, {}, host)),
+  );
+  assert.deepEqual(new Set(packages.map((answer) => answer.status)), new Set([404]));
 
   // Somebody who only looks types nothing.
   const looking = await picture("look");

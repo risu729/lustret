@@ -56,8 +56,7 @@ depends = [
   "test-mcp",
   "test-release",
   "test-runtime",
-  "check:managed",
-  "check:mcp",
+  "check:worker",
 ]
 
 [tasks.test-runtime]
@@ -73,38 +72,27 @@ description = "Test the release script without credentials."
 run = "node --test .github/scripts/*.test.mjs"
 
 [tasks.build]
-description = "Build both Workers for a release, and the browser image unless BROWSER_IMAGE names one."
+description = "Build the Worker for a release, and the browser image unless BROWSER_IMAGE names one."
 run = """
-rm -rf runtime/release mcp/release
-node managed/fetch.mjs runtime/release
+rm -rf release
+node managed/fetch.mjs release
 unset GITHUB_TOKEN
-node mcp/desk-files.mjs mcp/release
-cd mcp && vite build --mode production
-cd ../runtime && vite build --mode production
+node mcp/desk-files.mjs release
+vite build --mode production
 """
 
-[tasks."build:runtime"]
+[tasks."build:image"]
 description = "Repeat the last part of `build` for another BROWSER_IMAGE, or without one for a new image."
-dir = "runtime"
 run = "vite build --mode production"
 
-[tasks."check:managed"]
-description = "Download the pinned Pateat release from GitHub and verify its files."
+[tasks."check:worker"]
+description = "Build the Worker without the browser image and validate its upload without credentials."
+# Only keeps the build from making an image.
+env = { BROWSER_IMAGE = "registry.cloudflare.com/none/none@sha256:0000000000000000000000000000000000000000000000000000000000000000" }
 run = """
-directory="$(mktemp -d)"
-trap 'rm -r "${directory}"' EXIT
-node managed/fetch.mjs "${directory}/release"
-"""
-
-[tasks."check:mcp"]
-description = "Build the public Worker and validate its upload without credentials."
-dir = "mcp"
-run = """
-tsc -p page
-rm -rf release
-node desk-files.mjs release
-vite build --mode production
-cf workers versions create --prebuilt --mode production --worker lustret-mcp --dry-run
+tsc -p mcp/page
+mise run build
+cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 """
 
 [tasks."check:image"]
@@ -112,20 +100,18 @@ description = "Build the browser image without a cache and test it on a hosted r
 run = "bash .github/scripts/check-image.sh"
 
 [tasks."check:runtime"]
-description = "Build the private Worker and its image, and run a whole task locally."
-depends = ["check:mcp"]
+description = "Build the Worker and its image, and run a whole task locally."
+# Leaves the files of Pateat and Selkies for the build here.
+depends = ["check:worker"]
 # Reuses the layers of the clean build.
 wait_for = ["check:image"]
-dir = "runtime"
 run = """
-rm -rf release
-node ../managed/fetch.mjs release
 unset GITHUB_TOKEN
 # A second network for built.mjs.
 NETWORKS="second=20000000-0000-4000-8000-000000000002" vite build --mode production
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 # A failed test can leave a container of its task, which would hold up the end.
-node --test --test-force-exit built.mjs
+node --test --test-force-exit runtime/built.mjs
 """
 
 [tasks.test-guest]
