@@ -3,6 +3,8 @@
 # equals the digest of the last release, only tools, tests or prose have changed.
 set -euo pipefail
 
+inputs="$(bash .github/scripts/image-inputs.sh)"
+mapfile -t inputs <<<"${inputs}"
 # The image takes minutes to build, so its inputs stand for it, the same ones as
 # in kept-image.sh. This reference only keeps the build from making one.
 BROWSER_IMAGE="registry.cloudflare.com/none/none@sha256:$(printf '0%.0s' {1..64})"
@@ -25,6 +27,5 @@ done
 	find "${runtime}/containers" "${runtime}/workers" "${mcp}/workers" -type f ! -path '*/bundle/*.map' -print0 |
 		LC_ALL=C sort --zero-terminated | xargs --null tail --verbose --lines=+1 |
 		LC_ALL=C sed '/^\/\/ .*\/node_modules\/\.bun\//d'
-	git ls-files --stage -- guest \
-		':(exclude)*.test.mjs' ':(exclude)guest/test_*.py' ':(exclude)guest/README.md'
+	git ls-files --stage -- "${inputs[@]}"
 } | sha256sum | cut --delimiter=' ' --fields=1
