@@ -727,7 +727,11 @@ return JSON.stringify([own, pages]);`,
   const calls = await asked();
   const [[session, body], written, end] = calls;
   const { launchId, ...account } = session;
-  assert.deepEqual(account, { userId: "synthetic user", keyGeneration: "synthetic generation" });
+  // As in vault.fixture.ts.
+  assert.deepEqual(account, {
+    userId: "11111111-1111-4111-8111-111111111111",
+    keyGeneration: "22222222-2222-4222-8222-222222222222",
+  });
   assert.deepEqual(body, {
     op: "scan",
     previous: null,
@@ -739,15 +743,31 @@ return JSON.stringify([own, pages]);`,
   assert.equal(calls.length, 3);
 });
 
-test("the pinned Pateat starts in Chrome and asks for its settings", limit, async (t) => {
+test("the pinned Pateat signs in to a site in Chrome", limit, async (t) => {
   const { use, asked } = await connected(t, { pateat: await pinned() });
   const { task, next: operation } = await use("open_session", {});
-  await use("execute", { task, operation, script: "1" });
+  const opened = await use("execute", {
+    task,
+    operation,
+    script: `await page.goto("http://login.example.com/");`,
+  });
+  // Pateat reports how each login ended.
+  const report = "http://pateat.invalid/v1/recipes/synthetic/logins";
+  const until = Date.now() + 45_000;
   let calls = [];
-  // The time limit of the test ends this.
-  while (!calls.some(([, url]) => String(url).startsWith("http://pateat.invalid/v1/"))) {
+  while (!calls.some(([, url]) => url === report) && Date.now() < until) {
     // oxlint-disable-next-line no-await-in-loop -- Ask again until it is there.
     calls = await sleep(200).then(asked);
   }
+  const [, , , ended] = calls.find(([, url]) => url === report) ?? [];
+  // The calls tell how far Pateat came.
+  assert(ended, JSON.stringify(calls));
+  assert.equal(JSON.parse(ended).outcome, "authenticated", ended);
+  const { result } = await use("execute", {
+    task,
+    operation: opened.next,
+    script: `return page.textContent("#signed-in");`,
+  });
+  assert.match(result.text, /account=login\.username password=login\.password/u);
   await use("close_session", { task });
 });

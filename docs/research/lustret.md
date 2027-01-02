@@ -342,8 +342,8 @@ starts from that copy. Another task keeps a download in its
 synthetic site through the [site relay](lustret-files.md#the-site-relay). One
 installs a synthetic extension, which alone reaches a
 [synthetic vault and service](lustret-pateat.md#startup-and-subsequent-reads).
-Another installs the pinned Pateat, which asks the same service for its
-settings.
+Another installs the pinned Pateat, which signs in to a synthetic page over
+plain HTTP with the password from the same vault.
 
 This check has limits. Docker's default filter forbids the user namespaces that
 Chrome's sandbox needs, so the test
