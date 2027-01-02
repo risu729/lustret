@@ -189,12 +189,12 @@ test("the signed manifest is bounded, unique and valid UTF-8 JSON", () => {
   const atLimit = pack(archive(Buffer.from(text.padEnd(65536))));
   assert.equal(verifyManaged(release(atLimit)).id, id);
   for (const bytes of [
-    Buffer.from(text.replace("{", '{"name":"Pateat",')),
-    Buffer.from(text.replace("{", '{"na\\u006de":"Pateat",')),
+    Buffer.from(`{"name":"Pateat",${text.slice(1)}`),
+    Buffer.from(`{"na\\u006de":"Pateat",${text.slice(1)}`),
     Buffer.from(text.replace('"js":', '"js":["background.js"],"js":')),
     Buffer.from(text.replace(":3,", ":3.0,")),
     Buffer.from(`\uFEFF${text}`),
-    Buffer.from(text.replace("{", "{/**/")),
+    Buffer.from(`{/**/${text.slice(1)}`),
     Buffer.concat([
       Buffer.from(text.slice(0, -1) + ',"description":"'),
       Buffer.from([255]),
