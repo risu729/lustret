@@ -74,9 +74,9 @@ description = "Build the Worker without the browser image and validate its uploa
 # Only keeps the build from making an image.
 env = { BROWSER_IMAGE = "registry.cloudflare.com/none/none@sha256:0000000000000000000000000000000000000000000000000000000000000000" }
 run = """
-tsc -b
-tsc -p mcp/page
-tsc -p mcp/page/tsconfig.test.json
+tsrs -b
+tsrs -p mcp/page
+tsrs -p mcp/page/tsconfig.test.json
 mise run build
 cf workers versions create --prebuilt --mode production --worker lustret-runtime --dry-run
 """

@@ -72,7 +72,9 @@ impl Frame {
     /// answers a command that waits there.
     fn ends(&self, session: &str) -> bool {
         match self.method.as_deref() {
-            Some("Target.detachedFromTarget") => self.params["sessionId"] == session,
+            Some("Target.detachedFromTarget") => {
+                self.params.get("sessionId").is_some_and(|id| id == session)
+            }
             Some("Inspector.targetCrashed") => self.session.as_deref() == Some(session),
             _ => false,
         }
@@ -332,7 +334,8 @@ impl Browser {
         let params =
             json!({ "expression": expression, "awaitPromise": true, "returnByValue": true });
         let result = self.exchange("Runtime.evaluate", Some(params), end).await?;
-        Ok(result.is_some_and(|result| result["result"]["value"] == true))
+        let value = result.as_ref().and_then(|it| it.pointer("/result/value"));
+        Ok(value == Some(&Value::Bool(true)))
     }
 }
 
