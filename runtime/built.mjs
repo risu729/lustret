@@ -15,7 +15,7 @@ import { Miniflare } from "miniflare";
 import { build, id, pack, release } from "../managed/release.fixture.mjs";
 import { verifyManaged } from "../managed/verify.mjs";
 import { docker, engine } from "./engine.mjs";
-import { ids, signer, signingKeys, tokens } from "./signer.fixture.mjs";
+import { ids, OBJECTS_KEY, runtimeId, signer, signingKeys, tokens } from "./signer.fixture.mjs";
 
 const settings = {
   MCP_HOST: "mcp.example.test",
@@ -24,6 +24,7 @@ const settings = {
   OWNER_SUBJECT: "test-user",
   FILES_HOST: "files.example.test",
   ...ids,
+  OBJECTS_KEY,
 };
 
 async function built(directory, handler = assert.fail) {
@@ -40,7 +41,7 @@ async function built(directory, handler = assert.fail) {
     secret: (name) => ({ type: "text", value: settings[name] }),
     "vpc-network": (_, { networkId }) => ({ type: "worker", worker: networkId }),
     "oidc-token": (_, { audience }) =>
-      tokens(audience, directory === "mcp" ? ids.MCP_WORKER_ID : ids.RUNTIME_WORKER_ID),
+      tokens(audience, directory === "mcp" ? ids.MCP_WORKER_ID : runtimeId),
   };
   const env = Object.entries(config.env ?? {}).map(([name, binding]) => [
     name,

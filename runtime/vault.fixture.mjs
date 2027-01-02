@@ -4,12 +4,13 @@ import { RpcTarget, WorkerEntrypoint } from "cloudflare:workers";
 
 const calls = [];
 
-// Both check the token of each call. Here it only has to name the caller and them.
+// Both check the token of each call. Here it only has to name them and the caller,
+// which is runtimeId in signer.fixture.mjs.
 function check(token, audience) {
   const { aud, sub } = JSON.parse(
     atob(token.split(".")[1].replace(/[-_]/gu, (c) => "+/"["-_".indexOf(c)])),
   );
-  if (aud !== audience || sub !== `worker:${"c".repeat(32)}`) throw new Error("Unknown caller");
+  if (aud !== audience || sub !== `worker:${"d".repeat(32)}`) throw new Error("Unknown caller");
 }
 
 class Operations extends RpcTarget {

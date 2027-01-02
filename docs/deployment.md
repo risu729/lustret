@@ -13,7 +13,9 @@ vault. Begin with an account of little value.
 With each call `lustret-mcp` sends an
 [OIDC token](https://developers.cloudflare.com/workers/configuration/federated-credentials/oidc-tokens/)
 that Cloudflare signed for it. `lustret-runtime` [checks](../runtime/caller.mjs)
-the Worker ID in it. Its Durable Objects answer only itself, by the same check.
+the Worker ID in it. Another Worker of the account could bind to its Durable
+Objects, so they answer only calls with a key that only `lustret-runtime` has.
+Each release makes a new one, and no other place keeps it.
 The entry points for a Container ask for a random key, which only the
 Container's own task knows.
 
@@ -67,7 +69,8 @@ After a change of a host, change the setting and run the workflow by hand.
 A new version of the private Worker resets its Durable Objects at once
 (`--durable-objects-code-update-mode immediate`). By default an active object
 would keep the old code for up to five minutes, while the others have the new
-one.
+one. Two versions have different keys for the objects, so they refuse each
+other. Never split the traffic between two versions.
 
 [Logs](logs.md) tells where to look when a task failed.
 
@@ -86,9 +89,10 @@ settings again.
 | `OWNER_SUBJECT` | The only user | public |
 | `NETWORKS` | More networks for `open_session`, such as `first=<ID> second=<ID>`. Can be empty | private, at build time |
 
-The release also sends the account ID to the private Worker, with the IDs of
-both Workers, which it reads from Cloudflare. A Worker that is deleted and
-created again gets a new ID, so run the workflow by hand after that.
+The release also sends the private Worker the account ID, the ID of the public
+Worker, which it reads from Cloudflare, and the new key for its objects. A
+Worker that is deleted and created again gets a new ID, so run the workflow by
+hand after that.
 
 The token can edit these two Workers, write Containers in the account, bind
 Workers to any network of the account and change routes in the zone of the two

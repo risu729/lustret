@@ -46,12 +46,12 @@ export default defineConfig({
       FILES: bindings.r2({ name: "lustret-files" }),
       // The public host of the links to files, as in the public Worker.
       FILES_HOST: bindings.secret(),
-      // The Workers that may call this one and its objects, and the account that
-      // their tokens name. A release reads the IDs from Cloudflare.
+      // The Worker that may call this one, and the account that its token names. A
+      // release reads the ID from Cloudflare.
       CLOUDFLARE_ACCOUNT_ID: bindings.secret(),
       MCP_WORKER_ID: bindings.secret(),
-      RUNTIME_WORKER_ID: bindings.secret(),
-      OBJECTS_TOKEN: bindings.oidcToken({ audience: "lustret-runtime/objects-v1" }),
+      // Only this Worker may call its objects. Each release makes a new key.
+      OBJECTS_KEY: bindings.secret(),
       // Managed Pateat: the release that each Container gets, the owner's vault in
       // Recludat, and Pateat's service for settings, recipes and codes. Both check
       // that the token names this Worker.
