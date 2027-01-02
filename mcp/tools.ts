@@ -56,6 +56,7 @@ const scriptGuide = [
   "Answer an alert, confirm or prompt of the page: await browse.dialog({ action: 'accept' }) or 'dismiss', with promptText for a prompt.",
   "Ask for a person, for example at a CAPTCHA: await handoff('what to do'). It ends the script there and sets personNeeded. Console output and results are lost then, so put what you need into the message.",
   "Sites see a desktop window of 1920 by 1080. To see the phone version of a site, open the page, call await browse.emulate({ viewport: { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true }, touch: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36' }) with the Chrome version of navigator.userAgent, then reload the page. The tab keeps that shape, also for the user, until browse.emulate({ viewport: 'reset', touch: false, userAgent: 'reset' }). A tab that the site opens starts as a desktop.",
+  "If a site says that this browser or its passkeys are not supported, try the phone version once: close that tab, and in a new one call browse.emulate before goto, without a reload. Reset it once signed in. If that fails too, tell the user.",
 ].join("\n\n");
 
 const task = about(uuid, "The task ID from open_session.");
