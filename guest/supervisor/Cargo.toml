@@ -24,7 +24,13 @@ tokio-util = "=0.7.20"
 tower-service = "=0.3.3"
 
 [lints.clippy]
+# A panic can end the browser and lose its profile. clippy.toml excepts the
+# tests.
+expect_used = "warn"
+indexing_slicing = "warn"
+panic = "warn"
 pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
 # A mode with its mask reads better than a count of zeros.
 verbose_bit_mask = "allow"
 

@@ -1,8 +1,8 @@
 amends
-  "package://github.com/risu729/repo-checks/releases/download/v12.2.0/repo-checks@12.2.0#/presets.pkl"
+  "package://github.com/risu729/repo-checks/releases/download/v13.0.0/repo-checks@13.0.0#/presets.pkl"
 
 import
-  "package://github.com/risu729/repo-checks/releases/download/v12.2.0/repo-checks@12.2.0#/helpers.pkl"
+  "package://github.com/risu729/repo-checks/releases/download/v13.0.0/repo-checks@13.0.0#/helpers.pkl"
 
 local picked =
   helpers.withNativeOxfmt(
@@ -28,7 +28,13 @@ local picked =
 
 steps = (picked) {
   ["cargo-clippy"] = (helpers.builtins().cargo_clippy) {
-    glob = List("guest/supervisor/**/*.rs", "guest/supervisor/Cargo.*", "guest/chrome.lock")
+    glob =
+      List(
+        "guest/supervisor/**/*.rs",
+        "guest/supervisor/*.toml",
+        "guest/supervisor/Cargo.lock",
+        "guest/chrome.lock",
+      )
     check =
       "cargo clippy --locked --manifest-path guest/supervisor/Cargo.toml --all-targets -- --deny warnings"
   }
