@@ -1,13 +1,13 @@
 # A whole task with real Chrome
 
-Run the [task session](../../../../runtime/session.mjs), the
-[script client](../../../../runtime/script.mjs), the
-[browser controller](../../../../runtime/browser-run.mjs), the
-[container adapter](../../../../runtime/container.mjs) and the
+Run the [task session](../../../../runtime/session.ts), the
+[script client](../../../../runtime/script.ts), the
+[browser controller](../../../../runtime/browser-run.ts), the
+[container adapter](../../../../runtime/container.ts) and the
 [guest supervisor](../../../../guest/supervisor/) with real Chrome and browse.
 The clock and the Container API are [simulated](stand-in.mjs), including the
-mount of the task's files. The mount is an empty file system that is always
-there, so the trial checks only the order of the calls.
+program that carries the task's files. The stand-in only lists and empties the
+folders, so the trial checks the order of its calls.
 
 Follow the [input setup](../delivery/README.md#prepare-the-inputs), but with the
 browse release that [browse.lock](../../../../guest/browse.lock) names. The lock

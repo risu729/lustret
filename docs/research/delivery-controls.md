@@ -156,7 +156,7 @@ verification and Chrome activation before comparing startup times.
 
 ### Local asset and cancellation checks
 
-On 2026-12-21 UTC we ran the [transfer](../../runtime/managed-package.mjs)
+On 2026-12-21 UTC we ran the [transfer](../../runtime/managed-package.ts)
 on Linux with Node 26.15.1, Miniflare 5.20261216.0 and two versions of
 workerd. Serve a synthetic binary at `/pateat-managed.crx` through an
 `ASSETS` binding with the Worker first. Reject direct requests there.
@@ -177,7 +177,7 @@ All 15 direct requests returned 404. There were no external requests.
 This used a real local binding and a simulated exec channel. It does
 not measure a production upload limit, guest transfer speed or placement.
 
-The initial [Node test](../../runtime/managed-package.test.mjs) for
+The initial [Node test](../../runtime/managed-package.test.ts) for
 lease loss during the final write exposed a race. After cancellation,
 resolving the write could still close stdin normally. The sender now
 checks for cancellation before each write and immediately before close.
@@ -186,7 +186,7 @@ EOF and released the locks. A guest might already have received bytes
 or even completed an install when authorization ends. Discard it.
 
 The [asset fixture](fixtures/assets/README.md) repeats these checks with
-the [guest launcher](../../runtime/guest.mjs). It also verifies both
+the [guest launcher](../../runtime/guest.ts). It also verifies both
 argument lists, the requested identities, pipe options and signal,
 and simulated failures before the installer starts. The two local
 runtimes produced 41 observations in total, including refusals for

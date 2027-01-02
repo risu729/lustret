@@ -199,8 +199,8 @@ pacing stays off until a separate change turns it on again.
 
 On 2026-12-23 UTC the [session trial](fixtures/session/) drove Chrome Stable
 159.0.8154.112 and browse 0.5.1 through the
-[task session](../../runtime/session.mjs), the
-[script client](../../runtime/script.mjs) and the
+[task session](../../runtime/session.ts), the
+[script client](../../runtime/script.ts) and the
 [supervisor](../../guest/supervisor/). All six complete runs passed. The times
 below are from one of them.
 
@@ -213,7 +213,7 @@ below are from one of them.
 | First script after the restore | 0.9 s, the page's localStorage marker survived |
 
 A later version of the trial also passed a named profile to a second task
-through the [container adapter](../../runtime/container.mjs). Three of three
+through the [container adapter](../../runtime/container.ts). Three of three
 runs passed. Every run used loopback pages and one machine. It replaced
 Container exec with child processes, so it did not check the role, the real
 limits of a Container or its snapshots.
@@ -237,6 +237,9 @@ On 2026-12-24 the trial no longer started, because the runtime had since gained
 the mount of the task's files and the supervisor a Go module. CI does not run
 it. After the repair four of four runs passed with the same Chrome and browse.
 The mount is simulated, so only the order of its calls is checked.
+Since 2027-01-02 the task's files are
+[plain folders](lustret-files.md#the-files-in-the-guest). The trial was adapted
+to that but has not been run again.
 
 Browse 0.5.1 answered some functions inside `execute` with "This tool runs only
 inside the browse relay": `handoff()`, `page.close()` and `context.pages()`. It
@@ -329,7 +332,7 @@ The first three trials admit `navigate`, `fill` and `click` once each by
 tool name in memory. In the fourth, the adapter delegates click admission to
 [a separate process](fixtures/browser-controls/http-controller.mjs). It
 retains the operation ID across two distinct HTTP request IDs. The
-[operation record](../../runtime/operations.mjs) lives in a SQLite file
+[operation record](../../runtime/operations.ts) lives in a SQLite file
 under the temporary mount. The first process commits dispatch. After the
 page receives the click the adapter sends `SIGKILL` and verifies process
 exit. A second process reopens the file, marks the dispatched operation

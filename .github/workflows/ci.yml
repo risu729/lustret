@@ -34,7 +34,11 @@ jobs:
         id: image
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # A pull request's merge has the base as its first parent. A run by
+          # hand releases whatever is new, so it has nothing to compare with.
+          BASE: >-
+            ${{ github.event_name == 'pull_request' && 'HEAD^'
+            || github.event.before }}
         run: |-
           bash .github/scripts/image-scope.sh "${BASE}" >> "${GITHUB_OUTPUT}"
       # The image takes minutes to build, so the other checks run beside it.
@@ -60,7 +64,7 @@ jobs:
       security-events: write  # Publish CodeQL results.
     uses: $/.github/workflows/codeql.yml
   deploy:
-    name: Deploy Workers
+    name: Deploy Worker
     needs:
       - checks
       - security
@@ -99,44 +103,54 @@ jobs:
           NETWORKS: ${{ secrets.NETWORKS }}
         shell: bash
         run: |-
+          set -f
           for part in ${NETWORKS//=/ }; do
             echo "::add-mask::${part}"
           done
-      - name: Build the production Workers to compare them
-        id: build
-        env:
-          NETWORKS: ${{ secrets.NETWORKS }}
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |-
-          contents="$(bash .github/scripts/contents.sh)"
-          echo "contents=${contents}" >> "${GITHUB_OUTPUT}"
       # Each release ends the open tasks. Compare with the last complete one,
       # because the one before may have failed.
-      - name: Look for a change since the last release
-        id: change
+      - name: Look for the last release
+        id: last
         env:
-          CONTENTS: ${{ steps.build.outputs.contents }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |-
           last="$(mise exec -- node .github/scripts/deploy.mjs released)"
           read -r released contents <<< "${last}"
-          required=true
+          newer=false
           if [[ -n ${released} && ${released} != "${GITHUB_SHA}" ]] &&
             git merge-base --is-ancestor HEAD "${released}"; then
             echo "A newer commit is out already: ${released}"
-            required=false
-          elif [[ ${GITHUB_EVENT_NAME} != workflow_dispatch ]] &&
-            [[ ${contents} == "${CONTENTS}" ]]; then
-            echo "Nothing to release: the same contents as ${released}"
+            newer=true
+          fi
+          {
+            echo "newer=${newer}"
+            echo "contents=${contents}"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Build the production Worker and compare it
+        id: build
+        if: ${{ steps.last.outputs.newer == 'false' }}
+        env:
+          LAST: ${{ steps.last.outputs.contents }}
+          NETWORKS: ${{ secrets.NETWORKS }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |-
+          contents="$(bash .github/scripts/contents.sh)"
+          required=true
+          if [[ ${GITHUB_EVENT_NAME} != workflow_dispatch ]] &&
+            [[ ${contents} == "${LAST}" ]]; then
+            echo "Nothing to release: the same contents as the last release"
             required=false
           fi
-          echo "required=${required}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "contents=${contents}"
+            echo "required=${required}"
+          } >> "${GITHUB_OUTPUT}"
       - name: Look for a browser image to keep
         id: image
-        if: ${{ steps.change.outputs.required != 'false' && !inputs.image }}
+        if: ${{ steps.build.outputs.required == 'true' && !inputs.image }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -144,26 +158,24 @@ jobs:
         run: |-
           kept="$(bash .github/scripts/kept-image.sh)"
           echo "kept=${kept}" >> "${GITHUB_OUTPUT}"
-      - name: Build the production Workers and a new image if needed
-        if: ${{ steps.change.outputs.required != 'false' }}
+      # The rest of the build stays as it was compared.
+      - name: Put the kept image into the Worker, or build a new one
+        if: ${{ steps.build.outputs.required == 'true' }}
         env:
           BROWSER_IMAGE: ${{ steps.image.outputs.kept }}
           NETWORKS: ${{ secrets.NETWORKS }}
-          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: mise run build
-      # The public Worker calls the private one. Release the private one first.
-      - name: Deploy the private Worker and its image
-        if: ${{ steps.change.outputs.required != 'false' }}
-        env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CONTENTS: ${{ steps.build.outputs.contents }}
-          FILES_HOST: ${{ secrets.FILES_HOST }}
+        run: mise run build:image
+      # Debian can have changed since the checks, which may have built none.
+      # Only they run a whole task in an image.
+      - name: Test the new image
+        if: >-
+          ${{ steps.build.outputs.required == 'true'
+          && !steps.image.outputs.kept }}
         shell: bash
-        run: mise exec -- node .github/scripts/deploy.mjs runtime
-      - name: Deploy the public Worker
-        if: ${{ steps.change.outputs.required != 'false' }}
+        run: bash .github/scripts/check-image.sh --built
+      - name: Deploy the Worker and its image
+        if: ${{ steps.build.outputs.required == 'true' }}
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -174,4 +186,4 @@ jobs:
           ACCESS_AUDIENCE: ${{ secrets.ACCESS_AUDIENCE }}
           OWNER_SUBJECT: ${{ secrets.OWNER_SUBJECT }}
         shell: bash
-        run: mise exec -- node .github/scripts/deploy.mjs mcp
+        run: mise exec -- node .github/scripts/deploy.mjs

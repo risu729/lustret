@@ -147,8 +147,8 @@ export function open(
   function draw() {
     frame();
     let shown = what();
-    let hands = null;
-    let since = null;
+    let hands: State["hands"] | null = null;
+    let since: number | null = null;
     if ("status" in shown) {
       if (shown.finish) hands = last?.hands ?? null;
       if (shown.timed) since = last?.since ?? null;

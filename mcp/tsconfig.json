@@ -1,0 +1,14 @@
+{
+  // The public side runs in workerd. Nothing here knows a browser's or Node's globals.
+  "extends": "@risu729/tsconfigs/bundler",
+  "compilerOptions": {
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "outDir": "../.build/types/mcp",
+    "rootDir": "..",
+    "types": ["@cloudflare/workers-types"]
+  },
+  "include": ["*.ts"],
+  "exclude": ["*.test.ts", "desk-files.ts"]
+}

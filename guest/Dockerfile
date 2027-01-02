@@ -39,9 +39,11 @@ COPY --chmod=0444 selkies.lock selkies.sh ./
 USER 10001
 RUN bash selkies.sh
 
-FROM scratch AS tigrisfs-input
-COPY --chmod=0444 tigrisfs.lock /
-COPY --chmod=0555 tigrisfs/apply.sh tigrisfs/build.sh tigrisfs/wire_test.go /tigrisfs/
+FROM download AS cargo-about
+WORKDIR /home/guest
+COPY --chmod=0444 cargo-about.lock cargo-about.sh ./
+USER 10001
+RUN bash cargo-about.sh
 
 FROM rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS supervisor
 ENV HOME=/tmp/build CARGO_HOME=/tmp/build/cargo CARGO_TARGET_DIR=/tmp/build/target
@@ -51,24 +53,14 @@ WORKDIR /tmp/build/supervisor
 COPY --chmod=0444 chrome.lock /tmp/build/
 # Directories need the mode to be traversed.
 COPY --chmod=0555 supervisor ./
-RUN cargo fetch --locked --target x86_64-unknown-linux-gnu
+# cargo-about also reads the crates of other targets before it leaves them out.
+RUN cargo fetch --locked
 RUN --network=none cargo test --frozen --release \
-    && cargo build --frozen --release \
-    && for notice in /tmp/build/cargo/registry/src/*/*/LICEN[CS]E*; do \
-    printf '%s\n\n' "${notice#/tmp/build/cargo/registry/src/*/}" && cat "$notice" && echo; \
-    done >/tmp/build/licenses
-
-FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS compiler
-ENV HOME=/tmp/build GOPATH=/tmp/build/go
-USER nobody
-RUN mkdir -m 0700 "$HOME"
-WORKDIR /tmp/build
-
-FROM compiler AS tigrisfs
-RUN --mount=type=bind,from=tigrisfs-input,target=/recipe \
-    bash /recipe/tigrisfs/build.sh fetch
-RUN --network=none --mount=type=bind,from=tigrisfs-input,target=/recipe \
-    bash /recipe/tigrisfs/build.sh build
+    && cargo build --frozen --release
+COPY --from=cargo-about --chmod=0555 /home/guest/cargo-about /tmp/build/
+# A crate without a license file would get the general text, without its authors.
+RUN --network=none /tmp/build/cargo-about generate --frozen --fail --output-file /tmp/build/licenses about.hbs \
+    && ! grep -F '<copyright holders>' /tmp/build/licenses
 
 FROM base AS chrome
 RUN --mount=type=bind,from=chrome-package,source=/deb,target=/deb \
@@ -87,7 +79,6 @@ RUN --network=none --mount=type=tmpfs,target=/tmp \
     --mount=type=bind,from=supervisor,source=/tmp/build/target/release/role,target=/role \
     --mount=type=bind,from=supervisor,source=/tmp/build/target/release/files,target=/report \
     --mount=type=bind,from=supervisor,source=/tmp/build/licenses,target=/licenses \
-    --mount=type=bind,from=tigrisfs,source=/tmp/build/output,target=/filesystem \
     bash /scripts/install.sh
 # Selkies, while the owner acts. The local Workers runtime connects only to a
 # port that is named here.

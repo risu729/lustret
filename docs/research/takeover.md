@@ -34,7 +34,7 @@ and connect to
 On 2026-12-24 UTC the
 [takeover trial](https://github.com/risu729/lustret/blob/cbb3922e9587ec4256a2f977a5750d80e906bd73/docs/research/fixtures/session/takeover.mjs)
 ran Chrome Stable 159.0.8154.112 and browse 0.5.2 behind the
-[task session](../../runtime/session.mjs). It played the owner through a
+[task session](../../runtime/session.ts). It played the owner through a
 debugging port on loopback, which only the trial's build of the supervisor
 opens. The Container is simulated by local processes. Three of three runs
 passed. The page was 780 × 493 pixels at JPEG quality 60, on one local machine.
@@ -57,7 +57,7 @@ so a moving page could need all of it. Limit the frames per second there.
 - **Return.** The agent's next script used the same tab handle and the same
   document. The site received one order, the owner's.
 - **Repeating.** Another script with the ID of a cancelled one was refused as
-  `stale_operation`. By the [ledger](../../runtime/operations.mjs) the same
+  `stale_operation`. By the [ledger](../../runtime/operations.ts) the same
   script gets the recorded outcome. Neither runs twice.
 - **New tabs.** The owner clicked a link that opens a tab. The owner's
   connection showed nothing of it, and the agent's next reply listed it.
@@ -140,8 +140,8 @@ MiB instead of 390. These are single local runs.
 
 ## How a takeover works
 
-The [runtime](../../runtime/takeover.mjs) owns the change of control. The
-[tests of the session](../../runtime/session.test.mjs) cover these steps.
+The [runtime](../../runtime/takeover.ts) owns the change of control. The
+[tests of the session](../../runtime/session.test.ts) cover these steps.
 
 The owner can open the page of a task at any time and
 [watch](#watching-the-browser). The owner acts only after pressing "Take over".
@@ -236,7 +236,7 @@ nothing while a script, the owner or a login of Pateat uses it, because nobody
 knows the time then.
 
 The owner sees the whole window, but browse opens tabs in the background. So the
-[script client](../../runtime/script.mjs) puts the tab of a script in front
+[script client](../../runtime/script.ts) puts the tab of a script in front
 before it runs and looks once a second which tab it uses. A tab that the script
 opens comes to the front as well. When the script goes back to its first tab,
 the other one stays in front until the script ends, because browse runs nothing
@@ -247,7 +247,7 @@ The page of a named profile, `/profile/` and its ID, stays open across tasks. It
 shows the task that runs with this profile, the last one that asked for a
 person, or the last one that has stopped and can go on. The page of one task
 goes on to the next task of its profile once its own has ended. The
-[object of all browsers](../../runtime/browsers.mjs) keeps the
+[object of all browsers](../../runtime/browsers.ts) keeps the
 [list](#the-list-of-profiles) of all tasks. Each task tells it only its profile,
 whether its browser runs, since when a script, the owner or nobody acts or a
 person is needed, and when that ends by itself. Every open page gets each change
@@ -302,7 +302,7 @@ which was removed once Selkies had worked on Cloudflare.
   keeps its 1920 × 1080 pixels.
 - **Connection.** The page has Selkies' own page in a frame, below
   `/task/<id>/look/` to watch and `/task/<id>/act/<page ID>/` to act. Both
-  Workers pass its WebSocket on to [port 8082](../../runtime/desk.mjs) of the
+  Workers pass its WebSocket on to [port 8082](../../runtime/desk.ts) of the
   Container, for the same login and with the same end as the page's own
   connection.
 - **Password.** Sites run in the same Container and could connect to the port.
@@ -312,7 +312,7 @@ which was removed once Selkies had worked on Cloudflare.
 - **Files of the page.** Selkies' scripts act in the owner's browser on the host
   of the MCP endpoint, with the owner's login. Lustret does not trust the guest,
   so they do not come from there. The build takes them
-  [out of the pinned program](../../mcp/desk-files.mjs), and the public Worker
+  [out of the pinned program](../../mcp/desk-files.ts), and the Worker
   serves them as static assets, after its check of the login. Their path has the
   version of Selkies and not the task. So a browser loads their 2 MB once and
   keeps them. Until 2026-12-25 every opened task and every takeover loaded them
@@ -344,8 +344,8 @@ which was removed once Selkies had worked on Cloudflare.
   The panel "Files" of Selkies shows `/files/out`, where
   the downloads of the task are. The owner can take them from there or add
   files.
-- **Requests for files.** The public Worker passes on
-  [seven kinds of requests](../../mcp/desk.mjs) of a page that acts, with parts
+- **Requests for files.** The Worker passes on
+  [seven kinds of requests](../../mcp/desk.ts) of a page that acts, with parts
   of up to 64 MiB, and sending needs the page's own origin. The guest could
   answer with a page that runs with the owner's login. So a file always arrives
   as a download in a sandbox and everything else as JSON.
@@ -355,9 +355,9 @@ which was removed once Selkies had worked on Cloudflare.
   [slows an upload down](https://github.com/selkies-project/selkies/blob/2.3.1/crates/selkies/src/files/upload.rs)
   when the round trip to the page grows, to protect the picture, and through
   Cloudflare it always varies. It leaves an upload alone that comes through a
-  proxy without a length, so the [runtime](../../runtime/desk.mjs) passes on
+  proxy without a length, so the [runtime](../../runtime/desk.ts) passes on
   every file like that. A broken upload without a length ends like a complete
-  one. So the [public Worker](../../mcp/desk.mjs) sends a small file as the only
+  one. So the [Worker](../../mcp/desk.ts) sends a small file as the only
   part of a larger one, with its size in a header, and Selkies refuses less.
 - **Closing Chrome.** The owner can now close the last tab, and Chrome then
   ends. That counts as a lost browser: the task ends, and a named profile keeps
@@ -381,7 +381,7 @@ the emulated screen of a phone the picture is small, and Selkies shows a button
 for the keyboard in the bottom right corner. Choosing a file for a page and
 downloading one worked in Chromium. Date pickers, a real phone and Safari were
 not tried.
-[The image's test](../../runtime/built.mjs) goes through both Workers to Selkies
+[The image's test](../../runtime/built.ts) goes through the Worker to Selkies
 in the image, compares its files with the record, types into a page, chooses a
 file for one and reads it after the takeover.
 

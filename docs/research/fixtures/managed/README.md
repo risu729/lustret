@@ -46,11 +46,11 @@ are unavailable. Never relax the checks to complete a trial.
 
 ## Checks
 
-The [controller](controller.py) compares each packaged ID with the ID
-derived by the [shared fixture](../delivery/trial.py), reads the version
-from the manifest and computes the byte length and SHA-256 of the CRX.
-The trusted inputs are synthetic. Release provenance and approval still
-belong to the caller.
+The [controller](controller.py) compares each packaged ID with the ID derived by
+the [shared fixture](../../../../guest/trial/trial.py), reads the version from
+the manifest and computes the byte length and SHA-256 of the CRX. The trusted
+inputs are synthetic. Release provenance and approval still belong to the
+caller.
 
 Both programs use the
 [shared receipt parser](../../../../guest/supervisor/src/receipt.rs).

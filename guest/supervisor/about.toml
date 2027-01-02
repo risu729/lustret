@@ -1,0 +1,8 @@
+# The licenses that the supervisor's crates may have, the preferred one first.
+# The image build fails on any other.
+accepted = ["MIT", "Apache-2.0", "Unicode-3.0"]
+targets = ["x86_64-unknown-linux-gnu"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# The supervisor itself.
+private = { ignore = true }

@@ -1,0 +1,14 @@
+{
+  // As in tsconfig.test.json of the repository. These tests run in Node, with what a
+  // page needs of a browser.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"],
+    "noImplicitAny": false,
+    "exactOptionalPropertyTypes": false,
+    "noUncheckedIndexedAccess": false,
+    "noPropertyAccessFromIndexSignature": false
+  },
+  "include": ["*.test.ts"],
+  "exclude": []
+}
