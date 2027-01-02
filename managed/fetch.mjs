@@ -1,24 +1,26 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { limit } from "./receipt.mjs";
 import { verifyManaged } from "./verify.mjs";
 
 const lock = new URL("./pateat.lock", import.meta.url);
 const repository = "risu729/pateat";
-// The ordinary ZIP is about 5 MB. Nothing in a release should come near this.
-const largest = 64 * 1024 * 1024;
+const MiB = 1024 * 1024;
+// The ordinary ZIP is about 5 MB. Nothing in a release should come near its limit.
+const largest = { release: MiB, checksums: 1024, zip: 64 * MiB, crx: limit };
 
 function requireValid(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-async function download(request, url, headers = {}) {
+async function download(request, url, most, headers = {}) {
   const response = await request(url, { headers, signal: AbortSignal.timeout(60_000) });
   requireValid(response.status === 200, `GitHub answered ${response.status} for ${url}`);
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.length;
-    requireValid(size <= largest, `Too many bytes from ${url}`);
+    requireValid(size <= most, `Too many bytes from ${url}`);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -35,6 +37,7 @@ export async function fetchManaged({ pin, token, request = fetch }) {
     await download(
       request,
       `https://api.github.com/repos/${repository}/releases/tags/v${version}`,
+      largest.release,
       {
         Accept: "application/vnd.github+json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -55,8 +58,12 @@ export async function fetchManaged({ pin, token, request = fetch }) {
   );
   // Public files, so no credential goes to the storage that GitHub redirects to.
   const [checksums, zip, crx] = await Promise.all(
-    names.map((name) =>
-      download(request, `https://github.com/${repository}/releases/download/v${version}/${name}`),
+    [largest.checksums, largest.zip, largest.crx].map((most, index) =>
+      download(
+        request,
+        `https://github.com/${repository}/releases/download/v${version}/${names[index]}`,
+        most,
+      ),
     ),
   );
   return { crx, receipt: verifyManaged({ pin, checksums: checksums.toString(), zip, crx }) };
