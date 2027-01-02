@@ -4,19 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
 import { build } from "esbuild";
-import { generateKeyPair } from "jose";
 import { Miniflare } from "miniflare";
 import { parseReply } from "../mcp/tools.ts";
-import {
-  ids,
-  issue,
-  type Local,
-  OBJECTS_KEY,
-  runtimeId,
-  signer,
-  signingKeys,
-  tokens,
-} from "./signer.fixture.ts";
+import { type Local, OBJECTS_KEY } from "./signer.fixture.ts";
 
 const { outputFiles } = await build({
   entryPoints: [new URL("worker.fixture.ts", import.meta.url).pathname],
@@ -27,16 +17,6 @@ const { outputFiles } = await build({
   external: ["cloudflare:workers", "node:*"],
 });
 const script = outputFiles[0].text;
-
-const audience = "lustret-runtime/owner-v1";
-const otherAudience = "lustret-runtime/other-v1";
-const props = { consumer: "lustret-mcp", scope: "owner-v1" };
-const binding = (given) => ({
-  type: "worker",
-  worker: "runtime",
-  exportName: "Runtime",
-  props: given,
-});
 
 // log gets every line that the Worker writes. second is whether there is another
 // network than the default one.
@@ -58,33 +38,20 @@ function serve(directory: string, log: (line: string) => void = () => {}, second
           exports: {
             Files: { type: "worker" },
             Network: { type: "worker" },
-            Runtime: { type: "worker" },
             Task: { type: "durable-object", storage: "sqlite" },
             Browsers: { type: "durable-object", storage: "sqlite" },
             Transfers: { type: "durable-object", storage: "sqlite" },
           },
           env: {
-            ...Object.fromEntries(
-              Object.entries(ids).map(([name, value]) => [name, { type: "text", value }]),
-            ),
             OBJECTS_KEY: { type: "text", value: OBJECTS_KEY },
-            TOKEN: tokens(audience, ids.MCP_WORKER_ID),
-            OWNER: binding(props),
-            OTHER: binding({ ...props, consumer: "other" }),
-            WIDER: binding({ ...props, scope: "other" }),
-            UNKNOWN: binding({}),
             // Nothing connects through it here.
             ...(second && { NETWORK_second: { type: "text", value: "synthetic" } }),
           },
         },
         dev: {
-          outboundService: {
-            type: "fetcher",
-            handler: (request) => signingKeys(request) ?? assert.fail(request.url),
-          },
+          outboundService: { type: "fetcher", handler: ({ url }) => assert.fail(url) },
         },
       } as unknown as Local,
-      signer,
     ],
   });
 }
@@ -95,13 +62,12 @@ async function storage(t) {
   return directory;
 }
 
-const sendAs = (server, headers, ...message) =>
-  server.dispatchFetch("http://local/", { method: "POST", headers, body: JSON.stringify(message) });
-const send = (server, ...message) => sendAs(server, {}, ...message);
+const send = (server, ...message) =>
+  server.dispatchFetch("http://local/", { method: "POST", body: JSON.stringify(message) });
 type Tool = Parameters<typeof parseReply>[0];
 // Every reply must fit the contract with the public side.
 async function call(server: Miniflare, name: Tool, args: object = {}): Promise<any> {
-  const response = await send(server, "OWNER", name, args);
+  const response = await send(server, name, args);
   return parseReply(name, await response.json());
 }
 
@@ -242,7 +208,7 @@ test("a reset of the shared object strands no profile", { timeout: 60_000 }, asy
   const { task, next } = await create(server);
   await call(server, "execute", { task, operation: next, script: "1" });
   await send(server, "reset");
-  await send(server, "OWNER", "close_session", { task });
+  await send(server, "close_session", { task });
   await send(server, "alarm", task);
   const [{ busy }] = (await call(server, "list_profiles")).profiles;
   assert.equal(busy, false);
@@ -252,7 +218,7 @@ test("a reset of the shared object strands no profile", { timeout: 60_000 }, asy
 // connects it.
 async function visit(server, task, until, path = "/live") {
   const { webSocket } = await server.dispatchFetch(
-    `http://local/OWNER${task && `/task/${task}`}${path}?until=${until}`,
+    `http://local${task && `/task/${task}`}${path}?until=${until}`,
     { headers: { Upgrade: "websocket" } },
   );
   const got = [];
@@ -324,7 +290,7 @@ test("the owner looks at any time and acts in a takeover only", { timeout: 60_00
   t.onTestFinished(() => server.dispose());
   const { task, next } = await call(server, "open_session");
   const look = (path, headers = {}) =>
-    server.dispatchFetch(`http://local/OWNER/task/${task}${path}?until=${Date.now() + 60_000}`, {
+    server.dispatchFetch(`http://local/task/${task}${path}?until=${Date.now() + 60_000}`, {
       headers,
     });
   assert.equal((await look("/look/")).status, 404);
@@ -353,7 +319,7 @@ test("the owner looks at any time and acts in a takeover only", { timeout: 60_00
   while (!(await page.next()).hands?.typed);
   const query = `path=${encodeURIComponent("a b&c")}&until=${Date.now() + 60_000}`;
   const moved = await server.dispatchFetch(
-    `http://local/OWNER/task/${task}/act/${hand}/api/upload?${query}`,
+    `http://local/task/${task}/act/${hand}/api/upload?${query}`,
     { method: "POST", headers: { "X-Upload-Path": "d%20e" }, body: "synthetic" },
   );
   assert.equal(await moved.text(), "POST /api/upload?path=a+b%26c d%20e synthetic");
@@ -394,7 +360,7 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   page.say({ statistics: -540 });
   const { statistics } = await page.next();
   assert.deepEqual([statistics.tasks, statistics.asked, statistics.uses[0][0]], [1, 1, profile]);
-  const once = await server.dispatchFetch(`http://local/OWNER/live?until=${Date.now() + 60_000}`);
+  const once = await server.dispatchFetch(`http://local/live?until=${Date.now() + 60_000}`);
   assert.deepEqual(await once.json(), states.at(-1));
   // The first login ends alone.
   const short = await list(Date.now() + 300);
@@ -416,62 +382,6 @@ test("a page hears of every task until its login ends", { timeout: 60_000 }, asy
   while (all.tasks.length > 0);
 });
 
-test("only the earlier public Worker's binding is served", { timeout: 60_000 }, async (t) => {
-  const server = serve(await storage(t));
-  t.onTestFinished(() => server.dispose());
-  const replies = ["OTHER", "WIDER", "UNKNOWN"].map(async (name) =>
-    (await send(server, name, "list_profiles", {})).text(),
-  );
-  assert.deepEqual(await Promise.all(replies), [
-    "Unknown consumer",
-    "Unknown consumer",
-    "Unknown consumer",
-  ]);
-  const path = `task/${crypto.randomUUID()}?until=0`;
-  const { webSocket } = await server.dispatchFetch(`http://local/OTHER/${path}`, {
-    headers: { Upgrade: "websocket" },
-  });
-  assert.equal(webSocket, null);
-});
-
-// Each with the reason in the answer.
-const refused: Record<string, [string, () => string | Promise<string>]> = {
-  "another Worker": ["sub", () => issue(audience, "e".repeat(32))],
-  "this Worker itself": ["sub", () => issue(audience, runtimeId)],
-  "another audience": ["aud", () => issue(otherAudience, ids.MCP_WORKER_ID)],
-  "a further audience": ["aud", () => issue([audience, otherAudience], ids.MCP_WORKER_ID)],
-  "a preview": ["execution", () => issue(audience, ids.MCP_WORKER_ID, { execution: "preview" })],
-  "an ended token": ["exp", () => issue(audience, ids.MCP_WORKER_ID, { exp: 1 })],
-  "another key": [
-    "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
-    async () =>
-      issue(audience, ids.MCP_WORKER_ID, { key: (await generateKeyPair("ES256")).privateKey }),
-  ],
-  "no JWT": ["ERR_JWS_INVALID", () => "synthetic"],
-};
-test("a token must name the earlier public Worker", { timeout: 60_000 }, async (t) => {
-  const server = serve(await storage(t));
-  t.onTestFinished(() => server.dispose());
-  const as = async (token) => {
-    const headers = { "lustret-caller-token": token };
-    const reply = await (await sendAs(server, headers, "OWNER", "list_profiles", {})).text();
-    const file = await server
-      .dispatchFetch(`http://local/OWNER/${"a".repeat(64)}`, { headers })
-      .catch(() => ({ status: 500 }));
-    return [reply, file.status];
-  };
-  const listed = JSON.stringify({ networks: ["default", "second"], profiles: [] });
-  assert.deepEqual(await as(await issue(audience, ids.MCP_WORKER_ID)), [listed, 404]);
-  const answers = await Promise.all(
-    Object.entries(refused).map(
-      async ([name, [, make]]) => [name, await as(await make())] as const,
-    ),
-  );
-  for (const [name, answer] of answers)
-    assert.deepEqual(answer, [`Unknown caller (${refused[name][0]})`, 500], name);
-  assert.deepEqual(await as("none"), ["Unknown caller (no token)", 500]);
-});
-
 test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) => {
   const server = serve(await storage(t));
   t.onTestFinished(() => server.dispose());
@@ -481,14 +391,15 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
   };
   const list = ["Browsers", "owner", "list"];
   assert.deepEqual(await ask("own", ...list), [200, '{"profiles":[]}']);
+  // The Worker passes its key on, so the object answers that it has no such link.
+  const link = await server.dispatchFetch(`http://local/${"a".repeat(64)}`);
+  assert.equal(link.status, 404);
   const called = [
     list,
     ["Task", "synthetic", "open", null],
     ["Transfers", "owner", "find", "a".repeat(64)],
   ];
-  // A token of the earlier public Worker does not open them either.
   const keys = [undefined, "", "d".repeat(64), `${OBJECTS_KEY}0`, OBJECTS_KEY.toUpperCase()];
-  keys.push(await issue(audience, ids.MCP_WORKER_ID));
   const answers = called.flatMap((one) => keys.map((key) => ask(key, ...one)));
   for (const answer of await Promise.all(answers))
     assert.deepEqual(answer, [500, "Unknown caller (key)"]);

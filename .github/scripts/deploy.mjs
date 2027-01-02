@@ -18,8 +18,6 @@ const settings = [
   "ACCESS_ISSUER",
   "ACCESS_AUDIENCE",
   "OWNER_SUBJECT",
-  "CLOUDFLARE_ACCOUNT_ID",
-  "MCP_WORKER_ID",
   "OBJECTS_KEY",
 ];
 
@@ -37,7 +35,7 @@ function check(env, names) {
   if (!isId(env.CLOUDFLARE_ACCOUNT_ID)) throw new Error("CLOUDFLARE_ACCOUNT_ID is not an ID");
 }
 
-// What Cloudflare knows about Workers, or null.
+// What Cloudflare knows about the Worker, or null.
 async function read(env, path, subject, request) {
   check(env, []);
   const root = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
@@ -54,23 +52,15 @@ async function read(env, path, subject, request) {
   return result;
 }
 
-// The IDs that Cloudflare gave this Worker and the earlier public one.
-export async function workerIds(env, request = fetch) {
-  const id = async (name) => {
-    const found = (await read(env, `workers/${name}`, `the ID of ${name}`, request))?.id;
-    if (!isId(found)) throw new Error(`No ID for ${name}`);
-    return found;
-  };
-  const [mcp, runtime] = await Promise.all(["lustret-mcp", worker].map(id));
-  return { mcp, runtime };
+// The ID that Cloudflare gave the Worker. Its tokens name it.
+export async function workerId(env, request = fetch) {
+  const id = (await read(env, `workers/${worker}`, "the ID of the Worker", request))?.id;
+  if (!isId(id)) throw new Error("No ID for the Worker");
+  return id;
 }
 
-// What the Worker needs besides the settings: the ID of the earlier public one, whose
-// token names it, and a new key for the calls to its own objects.
-export const ownValues = ({ mcp }) => ({
-  MCP_WORKER_ID: mcp,
-  OBJECTS_KEY: randomBytes(32).toString("hex"),
-});
+// A new key for the calls of the Worker to its own objects.
+export const newKey = () => randomBytes(32).toString("hex");
 
 // The version that runs, or null. A release puts one version in place of the other.
 // If somebody has split the requests between two, neither counts.
@@ -130,11 +120,10 @@ if (import.meta.main) {
   if (question === "released") console.log((await released(process.env)) ?? "");
   else if (question === "image") console.log((await currentImage(process.env)) ?? "");
   else {
-    const ids = await workerIds(process.env);
-    const own = ownValues(ids);
+    const OBJECTS_KEY = newKey();
     // cf prints the ID of a Worker that has a token binding.
-    for (const value of [...Object.values(ids), own.OBJECTS_KEY])
+    for (const value of [await workerId(process.env), OBJECTS_KEY])
       console.log(`::add-mask::${value}`);
-    deploy({ ...process.env, ...own });
+    deploy({ ...process.env, OBJECTS_KEY });
   }
 }
