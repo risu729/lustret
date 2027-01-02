@@ -1,6 +1,7 @@
-// A host with the root's dot is the same one, but Chrome keeps its data apart.
+// A host with the root's dot is the same one, but Chrome keeps its data apart. It
+// also lists extensions, which have no host.
 function plain(host) {
-  return host.replace(/\.$/u, "");
+  return host?.replace(/\.$/u, "");
 }
 
 // Delete one site's data with the same calls as the delete button on
