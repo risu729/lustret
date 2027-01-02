@@ -231,6 +231,7 @@ test("Only the owner's Access assertion reaches the transport", async () => {
     [request(jwt, "http://mcp.example.test/mcp"), 404],
     [request(jwt, endpoint, { headers: { origin: "null" } }), 403],
     [request(jwt, endpoint, { headers: { origin: "https://other.example.test" } }), 403],
+    [request(jwt, endpoint, { headers: { origin: endpoint.origin } }), 403],
     [request(jwt, endpoint, { method: "GET" }), 405],
     [request(jwt, new URL(`/task/${task}`, endpoint)), 405],
     [request(jwt, new URL("/task/other", endpoint), { method: "GET" }), 404],
