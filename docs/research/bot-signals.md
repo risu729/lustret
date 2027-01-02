@@ -79,6 +79,7 @@ The policy also removes a bar that only Chrome for Testing has, so the last row
 is higher. The property and its getter stay those of Chrome, and no other value
 of the probe changed. So the guest has that flag and that policy, and the test
 of the built image reads the value.
+The scripts of the second and the last row are not kept here.
 
 Of the 22 tests of the [public check](#what-public-checks-say) only the two for
 this value were true. What real sites make of the change is not measured yet.
@@ -207,7 +208,7 @@ Proposals, none of them built:
 2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
    boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
    change a fingerprint, but no check named them.
-3. Leave the other flags, `LANG` and the driver as they are.
+3. Leave the flags, `LANG` and the driver as they are.
 
 These cannot be solved in a Container:
 

@@ -96,7 +96,7 @@ pipe ([why](../docs/research/bot-signals.md#navigatorwebdriver)). The
 switch off printing, the translation, the saving of passwords and passkeys, the
 question before a site over plain HTTP and the bar that warns of that flag.
 `print()` never returns without the first one, and a script cannot answer the
-last one. A third flag, meant for benchmarks, keeps Chrome from
+question. A third flag, meant for benchmarks, keeps Chrome from
 [downloading models](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/optimization_guide/core/delivery/prediction_model_download_manager.cc)
 for features of its own. Chrome puts every download where the supervisor told it
 to, so a model of 33 MB appeared among the files of a task. A fourth flag
