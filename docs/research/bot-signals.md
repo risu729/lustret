@@ -43,14 +43,14 @@ Since then the image also has Debian's `fonts-noto-color-emoji`. Before, 😀, �
 flags, ✔ and ❤ were empty boxes. The package is version 2.051, 10.1 MB to
 download and 11 MB unpacked.
 
-A local Chrome 159 compared the image's fonts from Debian trixie with and
-without it, through Debian's own fontconfig files:
+A local Chrome for Testing 159.0.8154.112 compared the image's fonts from Debian
+trixie with and without it, through Debian's own fontconfig files:
 
 - `queryLocalFonts()` lists 19 families instead of 18. The new one is
   `Noto Color Emoji`.
 - The widths of digits, Latin and Japanese text, ©, ® and ™ stay the same in
-  the generic families and in Arial, Times New Roman and Courier New. Only
-  text with emoji changes.
+  the usual generic families and in Arial, Times New Roman and Courier New.
+  Only text with emoji changes, and text in the CSS family `emoji`.
 - The list fits an ordinary Linux desktop. Debian's packages of KDE Plasma and
   Budgie, and of GNOME Characters, recommend the same font. A desktop
   usually has more families, such as DejaVu, so the list is still short.
