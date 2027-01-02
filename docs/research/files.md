@@ -3,7 +3,9 @@
 A successful rename can leave an empty object under the final name. Require
 evidence from the browser **and** the destination before handing a file to
 another task. The following experiments tested different parts of this path.
-They never constituted a single production download.
+They never constituted a single production download. Lustret used one of these
+mounts until it changed to
+[plain folders](lustret-files.md#the-files-in-the-guest).
 
 ## File lifecycle
 

@@ -3,9 +3,9 @@ import { newTab } from "../mcp/tools.mjs";
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
 import { joinDesk, movesFiles, passes, unhurried, watches } from "./desk.mjs";
+import { valid } from "./files.mjs";
 import { admitIf, Refusal } from "./refusal.mjs";
 import { siteOf } from "./site.mjs";
-import { mountable } from "./storage.mjs";
 import { takeover } from "./takeover.mjs";
 import { temporaryTask } from "./temporary-task.mjs";
 
@@ -21,6 +21,8 @@ const startLimit = 2 * minute;
 const restoreLimit = 7 * minute;
 const operationLimit = 10 * minute;
 const saveLimit = 5 * minute;
+// What browser.keep needs at most.
+const keepLimit = 2.5 * minute;
 // How long a script may take to stop when asked.
 const stopLimit = minute / 2;
 // Ending the owner's screen and the captures of scripts takes seconds.
@@ -79,7 +81,8 @@ async function limited(call, limit = callLimit) {
 // that as cleared. It cannot be stopped. Every one of them lists the open tabs.
 // used of an outcome names the tabs where a script without a choice goes on.
 // guest.stop resolves only after a confirmed shutdown, also if no guest was
-// running. browser.report looks for files that were completed after a script.
+// running. browser.report looks for files that were completed after a script, and
+// browser.keep does so for the last time.
 // browsers.usage asks another task how it uses its profile, browsers.giveWay asks
 // it to stop a browser that it has not used yet, and browsers.tell gets what the
 // owner can see of this one.
@@ -538,7 +541,8 @@ export function session({
         const waits = await postpone(owned, scope, admitted).catch(() => false);
         if (waits) throw error;
       }
-      await abandon(owned);
+      // close_session stops this browser once it has kept the files.
+      if (!owned.leaving) await abandon(owned);
       throw new Refusal("no_task");
     }
   }
@@ -716,6 +720,20 @@ export function session({
     await owned.save;
   }
 
+  // A browser without a named profile has nothing else to save. A large download can
+  // still be on its way to the bucket.
+  async function keepFiles(owned) {
+    owned.leaving = true;
+    const { operation } = owned;
+    if (operation) {
+      requestStop(operation);
+      // It can still complete a file.
+      await limited(() => operation.work, operation.stopLimit).catch(ignore);
+    }
+    await limited(() => owned.browser.keep(), keepLimit).catch(ignore);
+    owned.lease.abort();
+  }
+
   const tools = {
     execute: ({ script, tab, accounts, ...args }) =>
       admit({
@@ -780,7 +798,7 @@ export function session({
     },
     async create_upload({ name, bytes }) {
       current();
-      admitIf(mountable(name), "bad_name");
+      admitIf(valid(name), "bad_name");
       // The file must not arrive after the others are deleted. This is NULL while
       // a browser may run, and stays so.
       sql.exec("UPDATE session SET clean = MAX(clean, ?)", clock() + hour);
@@ -807,11 +825,19 @@ export function session({
       run = null;
       kept = null;
       announce();
-      closed?.lease.abort();
+      const keeps = closed?.browser && closed.savingAt === null;
+      if (!keeps) closed?.lease.abort();
+      const left = keeps ? keepFiles(closed) : null;
       sql.exec("UPDATE session SET clean = NULL");
       if (early) await drop("early browser not used");
-      // This fails if the browser might still run.
-      await exclusive(stopGuest);
+      // This fails if the browser might still run. The alarm cannot stop it before its
+      // files are kept.
+      const ended = exclusive(async () => {
+        await left;
+        await stopGuest();
+      });
+      waitUntil(ended.catch(ignore));
+      await ended;
       return { closed: true };
     },
   };

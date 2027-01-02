@@ -76,15 +76,18 @@ await new Promise((resolve) => {
 const origin = `http://shop.localhost:${site.address().port}`;
 
 let files = [];
-const record = async (reported) => {
-  files = reported;
+const bucket = {
+  wanted: () => [],
+  record: async (reported) => {
+    files = reported;
+  },
 };
 const guest = containerGuest({
   container,
   image,
   connect: async () => {},
   install: async () => {},
-  record,
+  files: bucket,
 });
 let lease;
 async function start(snapshot) {

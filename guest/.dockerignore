@@ -11,10 +11,6 @@
 !install.sh
 !bus.conf
 !policies.json
-!tigrisfs.lock
-!tigrisfs/apply.sh
-!tigrisfs/build.sh
-!tigrisfs/wire_test.go
 !supervisor/Cargo.toml
 !supervisor/Cargo.lock
 !supervisor/src
