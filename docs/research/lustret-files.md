@@ -146,10 +146,12 @@ the guest holds no storage key.
   Chrome starts. Its first script waits up to a minute for them. A file that
   failed or came too late stays on the list of the task, and is tried again
   before the next script if it failed.
-- Names do not stay apart. With `Browser.setDownloadBehavior` and `allow`,
-  Chrome replaces a file when a new download has the same name. The code for the
-  mount set the same behavior. The newer file then replaces the older one in the
-  bucket, also if the older one was still on its way back to the disk.
+- A download with the name of an earlier one becomes `name (1).pdf`, as in an
+  ordinary Chrome. [Until this change](#downloads-with-the-same-name) it
+  replaced the earlier file. That can still happen after a restart of the
+  browser, if the earlier file is not back on the disk yet. What a script saves,
+  such as a screenshot, and what the owner sends on the screen page still
+  replaces a file of the same name.
 - Once Chrome has ended, the program deletes everything in both folders. There
   is no save without that, so that no copy of the disk has files of a task.
 - A task may write 20 GiB in total. A rename counts again, and so does a part
@@ -171,6 +173,37 @@ and an upload to a page, does that again in the next browser of the task and
 looks for files in the copy between the two. The checks do not cover a real
 Cloudflare Container, where neither the speed nor the longest possible request
 has been measured.
+
+#### Downloads with the same name
+
+On 2027-01-02 UTC a page in the deployed Lustret offered two Blobs as
+`report.txt` in one script. Only the later one was left, and the reply did not
+tell. After another one in the next script, the ID of the earlier file was
+unknown and its link gave 404. The cause was `Browser.setDownloadBehavior` with
+`allow` and a path, which makes Chrome replace the file. Two tasks never mixed.
+
+The owner chose to let Chrome pick the names. A
+[policy](../../guest/policies.json) now sets the folder, and the command says
+`default`. Local trials on the same day with Chrome Stable 159.0.8154.112 in
+Xvfb, fresh profiles and loopback sites showed what this needs:
+
+| Setting | Observation |
+| --- | --- |
+| Policy `DownloadDirectory` only | Files stay apart. Without a click the page can save one file, because `--deny-permission-prompts` refuses the others |
+| And `Browser.setDownloadBehavior` with `default` | All files arrive. Over plain HTTP each one stays an `Unconfirmed *.crdownload` until somebody confirms it in Chrome |
+| And policy `InsecureContentAllowedForUrls` for `http://*` | Those from a page over plain HTTP arrive. One over plain HTTP from an HTTPS page does not |
+| And `--disable-features=TreatUnsafeDownloadsAsActive` | All arrive. A script over plain HTTP still does not run in an HTTPS page |
+
+The policy for every site, `*`, would also let such scripts run. The feature has
+no public documentation, so an update of Chrome can drop it. The
+[local run](lustret.md#building-the-worker) covers downloads from a page over
+plain HTTP, but has no HTTPS site.
+
+Chrome can also hold back a file that Safe Browsing calls dangerous. With
+`allow` it did not ask. A `.exe`, `.jar`, `.deb` and `.sh` from loopback
+arrived, but the trials do not show whether Chrome could ask Safe Browsing
+there. A file that is held back is not in `files`, and the owner can confirm it
+on the screen page.
 
 #### The earlier mount
 

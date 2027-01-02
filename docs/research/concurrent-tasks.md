@@ -92,5 +92,5 @@ ask for a permission in either task. That permissions are common follows from
 the one profile.
 
 The same trial showed that a second download with the same name replaces the
-first. This also happens within one task, where ordinary Chrome would choose
-another name.
+first. This also happened within one task, until
+[Chrome chose the names](lustret-files.md#downloads-with-the-same-name).

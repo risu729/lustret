@@ -1,5 +1,7 @@
 {
+  "DownloadDirectory": "/files/out",
   "HttpsOnlyMode": "disallowed",
+  "InsecureContentAllowedForUrls": ["http://*"],
   "PasswordManagerEnabled": false,
   "PrintingEnabled": false,
   "TranslateEnabled": false

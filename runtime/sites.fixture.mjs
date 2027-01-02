@@ -1,6 +1,6 @@
 // A stand-in for a virtual network. It answers every connection as one small
 // site. A page and a WebSocket return the name of the network and the address that
-// was asked for. An upload comes back as it was.
+// was asked for. An upload comes back as it was. Below /save/ it offers a file.
 const lines = (...text) => `${text.join("\r\n")}\r\n\r\n`;
 const bytes = (text) => new TextEncoder().encode(text);
 
@@ -9,7 +9,10 @@ async function reply(head, body, address) {
   if (!key) {
     const content = body || `<h1>${address}</h1>`;
     const shared = "Access-Control-Allow-Origin: *";
-    return bytes(lines("HTTP/1.1 200 OK", shared, `Content-Length: ${content.length}`) + content);
+    const name = /^GET \/save\/(\S+)/u.exec(head)?.[1];
+    const offer = name ? [`Content-Disposition: attachment; filename="${name}"`] : [];
+    const length = `Content-Length: ${content.length}`;
+    return bytes(lines("HTTP/1.1 200 OK", shared, ...offer, length) + content);
   }
   const accept = await crypto.subtle.digest(
     "SHA-1",

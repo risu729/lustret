@@ -205,7 +205,7 @@ mod tests {
             }
             _ => reply(version),
         }
-        let params = r#"{"behavior":"allow","downloadPath":"/files/out"}"#;
+        let params = r#"{"behavior":"default"}"#;
         let method = "Browser.setDownloadBehavior";
         expect(
             &mut input,
