@@ -65,10 +65,6 @@ export default defineConfig({
         namespace: "729001",
         simple: { limit: 60, period: 60 },
       }),
-      // The earlier public Worker may call this one until both hosts have moved here.
-      // Its token names the account and its ID, which a release reads from Cloudflare.
-      CLOUDFLARE_ACCOUNT_ID: bindings.secret(),
-      MCP_WORKER_ID: bindings.secret(),
       // Only this Worker may call its objects. Each release makes a new key.
       OBJECTS_KEY: bindings.secret(),
       // Managed Pateat: the release that each Container gets, the owner's vault in
@@ -93,7 +89,6 @@ export default defineConfig({
       Files: exports.worker(),
       Network: exports.worker(),
       Pateat: exports.worker(),
-      Runtime: exports.worker(),
       Browsers: exports.durableObject({ storage: "sqlite" }),
       Transfers: exports.durableObject({ storage: "sqlite" }),
       Task: exports.durableObject({ storage: "sqlite", container: guest }),

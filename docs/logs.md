@@ -63,8 +63,7 @@ not named either.
 Cloudflare's lines have the address and headers of a request. It
 [hides](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#fetch-request-data)
 the login and every header with `token` in its name, so the header with the
-key of the objects, or with the token of the
-[earlier public Worker](deployment.md#the-earlier-public-worker), has that word.
+key of the objects has that word.
 `redactQueryString` removes the query, which names the site of each connection.
 The path of a request stays, and with it the names of files that the
 [mount](research/files.md) or the owner's page moves. So do the header with the

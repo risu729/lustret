@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { currentImage, deploy, ownValues, released, workerIds } from "./deploy.mjs";
+import { currentImage, deploy, newKey, released, workerId } from "./deploy.mjs";
 
 const env = {
   CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
@@ -24,7 +24,6 @@ const env = {
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
-  MCP_WORKER_ID: "b".repeat(32),
   OBJECTS_KEY: "c".repeat(64),
 };
 
@@ -179,30 +178,26 @@ test("the image to keep is the browser of the version that runs", async () => {
   assert.equal(await currentImage(env, cloudflare()), null);
 });
 
-test("the release reads the IDs of both Workers", async () => {
-  const ids = { mcp: env.MCP_WORKER_ID, runtime: "d".repeat(32) };
-  const answers =
-    (known) =>
+test("the release reads the ID of the Worker", async () => {
+  const own = "d".repeat(32);
+  const answer =
+    (id) =>
     (url, { headers }) => {
       assert.equal(headers.Authorization, `Bearer ${env.CLOUDFLARE_API_TOKEN}`);
-      const id = known[new URL(url).pathname.split("/workers/workers/lustret-")[1]];
+      assert.match(url, /\/workers\/workers\/lustret-runtime$/u);
       return Response.json({ success: true, result: { id } });
     };
-  assert.deepEqual(await workerIds(env, answers(ids)), ids);
-  for (const mcp of [undefined, "", "synthetic", `${ids.mcp}0`])
+  assert.equal(await workerId(env, answer(own)), own);
+  for (const id of [undefined, "", "synthetic", `${own}0`])
     // oxlint-disable-next-line no-await-in-loop -- One answer after another.
-    await assert.rejects(
-      workerIds(env, answers({ ...ids, mcp })),
-      /^Error: No ID for lustret-mcp$/u,
-    );
-  await assert.rejects(workerIds(env, refuse), /^Error: Cloudflare answered 403 about the ID of/u);
+    await assert.rejects(workerId(env, answer(id)), /^Error: No ID for the Worker$/u);
+  await assert.rejects(workerId(env, refuse), /^Error: Cloudflare answered 403 about the ID of/u);
 });
 
 test("each release makes another key for the objects", () => {
-  const [one, two] = [1, 2].map(() => ownValues({ mcp: env.MCP_WORKER_ID }));
-  assert.equal(one.MCP_WORKER_ID, env.MCP_WORKER_ID);
-  assert.match(one.OBJECTS_KEY, /^[0-9a-f]{64}$/u);
-  assert.notEqual(one.OBJECTS_KEY, two.OBJECTS_KEY);
+  const [one, two] = [newKey(), newKey()];
+  assert.match(one, /^[0-9a-f]{64}$/u);
+  assert.notEqual(one, two);
 });
 
 const failed = () => Response.json({ success: false, errors: ["synthetic-account"] });

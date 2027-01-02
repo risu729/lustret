@@ -2,16 +2,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { logger } from "../mcp/log.mjs";
 import { createApp } from "../mcp/server.mjs";
 import { ownerBrowsers } from "./browsers.mjs";
-import {
-  ask,
-  checkCaller,
-  header,
-  makeGuest,
-  operations,
-  OwnObject,
-  pass,
-  respond,
-} from "./caller.mjs";
+import { ask, makeGuest, operations, OwnObject, pass, respond } from "./caller.mjs";
 import { containerGuest, lendProfile, stopContainer } from "./container.mjs";
 import { taskFiles } from "./files.mjs";
 import { prepareManaged } from "./managed-package.mjs";
@@ -44,8 +35,6 @@ const home = "apac-ne";
 // The one object of a class that all tasks share. The hint counts only when an
 // object is first used, so a move takes a new name and leaves the data behind.
 const sharedOf = (objects) => objects.getByName(home, { locationHint: home });
-// The connection of each page of the owner to the list of tasks.
-const listPath = "/live";
 
 // The page can have gone already.
 function send(socket, text) {
@@ -454,7 +443,7 @@ export class Network extends ContainerEntrypoint {
 
 // What the owner asks of the tasks. Whoever calls it has checked the login, or that a
 // link to a file has the form of one.
-const runtimeOf = (env, { exports }) => {
+export const runtimeOf = (env, { exports }) => {
   async function answer(name, args) {
     const { Browsers: shared, Task: tasks } = exports;
     if (name === "open_session") {
@@ -515,30 +504,5 @@ const runtimeOf = (env, { exports }) => {
     task: (task, request) => pass(env, exports.Task.getByName(task), request),
   };
 };
-
-// The RUNTIME binding of the earlier public Worker, which has checked the owner. Both
-// hosts lead to that one until the infrastructure repository moves them. Its token
-// says who it is, and its binding carries these values.
-const consumer = "lustret-mcp";
-export class Runtime extends WorkerEntrypoint {
-  async #check(token) {
-    const { props } = this.ctx;
-    if (props.consumer !== consumer || props.scope !== authorization)
-      throw new Error("Unknown consumer");
-    await checkCaller(this.env, token);
-  }
-  async call(name, args, token) {
-    await this.#check(token);
-    return await runtimeOf(this.env, this.ctx).call(name, args);
-  }
-  async fetch(request) {
-    await this.#check(request.headers.get(header));
-    const runtime = runtimeOf(this.env, this.ctx);
-    const { pathname } = new URL(request.url);
-    if (pathname === listPath) return await runtime.tasks(request);
-    const [, task] = takeoverPath.exec(pathname) ?? [];
-    return await (task ? runtime.task(task, request) : runtime.file(request));
-  }
-}
 
 export default createApp(({ env, executionCtx }) => runtimeOf(env, executionCtx));
