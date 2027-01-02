@@ -23,6 +23,7 @@ const settings = [
   "OBJECTS_KEY",
 ];
 
+const isId = (text) => /^[0-9a-f]{32}$/u.test(text);
 const isCommit = (text) => /^[0-9a-f]{40}$/u.test(text);
 const isDigest = (text) => /^[0-9a-f]{64}$/u.test(text);
 const imageReference = /^registry\.cloudflare\.com\/[0-9a-f]{32}\/[\w./-]+@sha256:[0-9a-f]{64}$/u;
@@ -32,6 +33,8 @@ function check(env, names) {
     (name) => !env[name] || env[name] !== env[name].trim(),
   );
   if (missing.length > 0) throw new Error(`Missing or padded: ${missing.join(", ")}`);
+  // It becomes a part of the addresses below.
+  if (!isId(env.CLOUDFLARE_ACCOUNT_ID)) throw new Error("CLOUDFLARE_ACCOUNT_ID is not an ID");
 }
 
 // What Cloudflare knows about Workers, or null.
@@ -46,14 +49,16 @@ async function read(env, path, subject, request) {
   if (answer.status === 404) return null;
   // The body can name the account. Keep it out of the log.
   if (!answer.ok) throw new Error(`Cloudflare answered ${answer.status} about ${subject}`);
-  return (await answer.json()).result;
+  const { success, result } = await answer.json();
+  if (success !== true) throw new Error(`Cloudflare gave no result about ${subject}`);
+  return result;
 }
 
 // The IDs that Cloudflare gave this Worker and the earlier public one.
 export async function workerIds(env, request = fetch) {
   const id = async (name) => {
     const found = (await read(env, `workers/${name}`, `the ID of ${name}`, request))?.id;
-    if (!/^[0-9a-f]{32}$/u.test(found)) throw new Error(`No ID for ${name}`);
+    if (!isId(found)) throw new Error(`No ID for ${name}`);
     return found;
   };
   const [mcp, runtime] = await Promise.all(["lustret-mcp", worker].map(id));
@@ -67,11 +72,12 @@ export const ownValues = ({ mcp }) => ({
   OBJECTS_KEY: randomBytes(32).toString("hex"),
 });
 
-// The version that runs, or null.
+// The version that runs, or null. A release puts one version in place of the other.
+// If somebody has split the requests between two, neither counts.
 async function running(env, request) {
   const ask = (path) => read(env, `scripts/${worker}/${path}`, "the last release", request);
-  const active = (await ask("deployments"))?.deployments[0];
-  return active ? ask(`versions/${active.versions[0].version_id}`) : null;
+  const [active, ...others] = (await ask("deployments"))?.deployments?.[0]?.versions ?? [];
+  return active && others.length === 0 ? ask(`versions/${active.version_id}`) : null;
 }
 
 // The commit and the digest that the last release left behind. null asks for a new one.
@@ -111,11 +117,12 @@ function cf(file, commit, digest) {
   // Objects of two versions cannot talk to each other. By default an active one keeps
   // the old code for up to five minutes.
   args.push("--durable-objects-code-update-mode", "immediate");
-  const { status } = spawnSync("cf", args, {
+  const { status, signal, error } = spawnSync("cf", args, {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
     stdio: ["ignore", "inherit", "inherit"],
   });
-  if (status !== 0) throw new Error("The release failed");
+  const reason = error?.code ?? signal ?? `exit ${status}`;
+  if (status !== 0) throw new Error(`The release failed (${reason})`);
 }
 
 if (import.meta.main) {

@@ -15,7 +15,7 @@ import { test } from "node:test";
 import { currentImage, deploy, ownValues, released, workerIds } from "./deploy.mjs";
 
 const env = {
-  CLOUDFLARE_ACCOUNT_ID: "synthetic-account",
+  CLOUDFLARE_ACCOUNT_ID: "a".repeat(32),
   CLOUDFLARE_API_TOKEN: "synthetic-token",
   GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
   CONTENTS: "a".repeat(64),
@@ -52,22 +52,42 @@ test("a missing or padded setting stops the release before cf runs", () => {
       () => deploy({ ...env, FILES_HOST: value }, assert.fail),
       /^Error: Missing or padded: FILES_HOST$/u,
     );
+  const account = { ...env, CLOUDFLARE_ACCOUNT_ID: "synthetic/../account" };
+  assert.throws(() => deploy(account, assert.fail), /^Error: CLOUDFLARE_ACCOUNT_ID is not an ID$/u);
 });
 
-test("cf leaves the commit and the digest on the version", (t) => {
+// A program that the release starts in place of cf. Without one it finds none.
+function standIn(t, script) {
   const directory = mkdtempSync(join(tmpdir(), "lustret-cf-"));
   const { PATH } = process.env;
   t.after(() => {
     process.env.PATH = PATH;
     rmSync(directory, { recursive: true });
   });
-  const log = join(directory, "arguments");
-  writeFileSync(join(directory, "cf"), `#!/bin/sh\necho "$@" >'${log}'\n`, { mode: 0o700 });
-  process.env.PATH = `${directory}:${PATH}`;
+  if (script) writeFileSync(join(directory, "cf"), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  process.env.PATH = script ? `${directory}:${PATH}` : directory;
+  return directory;
+}
+
+test("cf leaves the commit and the digest on the version", (t) => {
+  const directory = standIn(t, `echo "$@" >"$(dirname "$0")/arguments"`);
   deploy(env);
-  const sentArguments = readFileSync(log, "utf8");
+  const sentArguments = readFileSync(join(directory, "arguments"), "utf8");
   assert.ok(sentArguments.includes(` --message ${env.GITHUB_SHA} --tag ${env.CONTENTS} `));
 });
+
+for (const [reason, script] of [
+  ["exit 3", "exit 3"],
+  ["SIGKILL", "kill -KILL $$"],
+  ["ENOENT", null],
+])
+  test(`a failed release tells how cf ended: ${reason}`, (t) => {
+    standIn(t, script);
+    assert.throws(
+      () => deploy(env),
+      new RegExp(`^Error: The release failed \\(${reason}\\)$`, "u"),
+    );
+  });
 
 test("the settings are removed after a failed release", () => {
   let path;
@@ -97,11 +117,12 @@ function cloudflare(message, containers, tag = digest) {
     if (!message) return new Response("synthetic-account", { status: 404 });
     const newest = { versions: [{ version_id: "newest", percentage: 100 }] };
     const older = { versions: [{ version_id: "older", percentage: 100 }] };
-    if (kind === "deployments") return Response.json({ result: { deployments: [newest, older] } });
+    if (kind === "deployments")
+      return Response.json({ success: true, result: { deployments: [newest, older] } });
     assert.equal(id, "newest");
     const annotations = { "workers/message": message, "workers/tag": tag };
     const resources = { script_runtime: { containers } };
-    return Response.json({ result: { id, annotations, resources } });
+    return Response.json({ success: true, result: { id, annotations, resources } });
   };
 }
 
@@ -118,9 +139,29 @@ test("the last release is known by its commit and its digest", async () => {
 });
 
 const task = (browser) => [{ class_name: "Other" }, { class_name: "Task", images: { browser } }];
+const reference = `registry.cloudflare.com/${"d".repeat(32)}/lustret-guest-browser@sha256:${"e".repeat(64)}`;
+
+test("no version counts while none or several of a Worker run", async () => {
+  const complete = {
+    annotations: { "workers/message": commit, "workers/tag": digest },
+    resources: { script_runtime: { containers: task(reference) } },
+  };
+  const one = { version_id: "newest", percentage: 50 };
+  for (const deployments of [undefined, [], [{ versions: [] }], [{ versions: [one, one] }]]) {
+    const answers = (url) =>
+      Response.json({
+        success: true,
+        result: url.endsWith("/deployments") ? { deployments } : complete,
+      });
+    // oxlint-disable-next-line no-await-in-loop -- One answer after another.
+    assert.equal(await released(env, answers), null);
+    // oxlint-disable-next-line no-await-in-loop -- One answer after another.
+    assert.equal(await currentImage(env, answers), null);
+  }
+});
 
 test("the image to keep is the browser of the version that runs", async () => {
-  const image = `registry.cloudflare.com/${"d".repeat(32)}/lustret-guest-browser@sha256:${"e".repeat(64)}`;
+  const image = reference;
   const kept = (containers) => currentImage(env, cloudflare(commit, containers));
   assert.equal(await kept(task(image)), `${commit} ${image}`);
   assert.equal(await currentImage(env, cloudflare("by hand", task(image))), null);
@@ -145,7 +186,7 @@ test("the release reads the IDs of both Workers", async () => {
     (url, { headers }) => {
       assert.equal(headers.Authorization, `Bearer ${env.CLOUDFLARE_API_TOKEN}`);
       const id = known[new URL(url).pathname.split("/workers/workers/lustret-")[1]];
-      return Response.json({ result: { id } });
+      return Response.json({ success: true, result: { id } });
     };
   assert.deepEqual(await workerIds(env, answers(ids)), ids);
   for (const mcp of [undefined, "", "synthetic", `${ids.mcp}0`])
@@ -164,11 +205,16 @@ test("each release makes another key for the objects", () => {
   assert.notEqual(one.OBJECTS_KEY, two.OBJECTS_KEY);
 });
 
+const failed = () => Response.json({ success: false, errors: ["synthetic-account"] });
 const refuse = () => new Response("synthetic-account", { status: 403 });
 
 test("a refused question about the last release stops it without the answer's text", async () => {
   await assert.rejects(
     released(env, refuse),
     /^Error: Cloudflare answered 403 about the last release$/u,
+  );
+  await assert.rejects(
+    released(env, failed),
+    /^Error: Cloudflare gave no result about the last release$/u,
   );
 });

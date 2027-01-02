@@ -82,6 +82,10 @@ node mcp/desk-files.mjs release
 vite build --mode production
 """
 
+[tasks."build:image"]
+description = "Repeat the last part of `build` for another BROWSER_IMAGE, or without one for a new image."
+run = "vite build --mode production"
+
 [tasks."check:worker"]
 description = "Build the Worker without the browser image and validate its upload without credentials."
 # Only keeps the build from making an image.
