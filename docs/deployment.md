@@ -24,7 +24,8 @@ what runs. The workflow builds both Workers and takes a
 [digest](../.github/scripts/contents.sh) of the result, `NETWORKS` and the
 inputs of the browser image. Each release leaves its digest and its commit on
 both Workers, as the version's tag and message. A push with the digest of the
-last complete release stops there. An update of a linter, for example, or of a
+last complete release stops there, and so does one behind a newer release. An
+update of a linter, for example, or of a
 build tool that writes the same files, deploys nothing. A release is complete
 when both Workers name the same commit and digest.
 
@@ -34,12 +35,20 @@ commit is already out. Otherwise they wait for the next release. Do not repeat
 the run of a commit that was reverted: it can deploy that commit.
 
 A release [keeps the browser image](../.github/scripts/kept-image.sh) of the
-last one unless `guest/` has changed or Debian has updates for its packages. A
-new image has to reach each location before a browser starts quickly there, and
-every saved profile has to [move into it](research/profile-updates.md). If the
-script cannot tell, the release builds a new image and the log says why. A run
-by hand builds one if "Build a new browser image" is ticked. Each new one stays
-in the account's registry. Delete old images by hand before they fill the
+last one unless [what it is made of](../.github/scripts/image-inputs.sh) has
+changed or Debian has updates for its packages. The tests in `guest/` are not
+part of it, because [`.dockerignore`](../guest/.dockerignore) keeps them out. A
+new image has to reach each location before a browser
+starts quickly there, and every saved profile has to
+[move into it](research/profile-updates.md). If the script cannot tell, the
+release builds a new image and the log says why. It
+[tests](../.github/scripts/check-image.sh) that image before it uploads it,
+because Debian can have changed since the checks built theirs. They build none
+at all if nothing that the test uses has changed. This test runs the image's
+Chrome and relay with the libraries of the runner. Only the checks run a whole
+task inside an image. A run by hand builds one if
+"Build a new browser image" is ticked. Each new one stays in the account's
+registry. Delete old images by hand before they fill the
 [storage limit](https://developers.cloudflare.com/containers/platform/limits/),
 but not until 30 days after a later release replaced them: a saved profile still
 [needs its image](research/profile-updates.md).
@@ -136,7 +145,7 @@ address, so the asset has none either.
 
 | Binding | Reaches | Purpose |
 | --- | --- | --- |
-| `VAULT` | `Browser` of `recludat-vault` | The logins of the owner's vault |
+| `VAULT` | `Browser` of `recludat` | The logins of the owner's vault |
 | `SERVICE` | `ManagedBrowser` of `pateat-api` | Settings, recipes and codes |
 
 With each call the Worker sends a token of its own (`VAULT_TOKEN`,
@@ -150,6 +159,7 @@ how a request from Chrome gets there.
 To go back to a browser without Pateat, revert the commit that added these
 bindings. An older release of Pateat needs only its line in `pateat.lock`, but
 never one before 0.11.3: it refuses a catalog page of more than 64 items, which
-`recludat-vault` sends since
+Recludat sends since
 [recludat#144](https://github.com/risu729/recludat/pull/144), so Pateat finds no
-account on any site.
+account on any site. One before 0.17.0 refuses the name of Bitwarden's cloud
+that Recludat sends now, and fills nothing either.

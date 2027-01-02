@@ -6,12 +6,13 @@ page can read in the deployed browser, which setting causes it, and what public
 checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
 browse 0.5.4. Nothing was changed for the measurement. An
 [emoji font](#the-emoji-font) came later. The [files](fixtures/bot-signals/)
-have the probe and the trials of the flags and the input.
+have the probe and the trials of the flags, the input and a form.
 
 The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
 the owner's decision of 2026-12-25. Apart from that, one check also flagged how
-the browser behaves in a form. The pacing of the input could change that, which
-is not tested.
+the browser behaves in a form.
+[Moving the pointer like a person](#what-the-pacing-changes) clears that, but
+the check still calls Lustret a bot.
 
 ## What a page sees
 
@@ -120,6 +121,46 @@ once. Medians:
 
 Sign-in by Pateat does not use browse, so this setting does not reach it.
 
+### What the pacing changes
+
+The deployed guest has the pacing off, so
+[a script](fixtures/bot-signals/form.js) imitated it on the
+[form of the public check](https://deviceandbrowserinfo.com/are_you_a_bot_interactions),
+which invites repeated tests. It filled in a synthetic address of 26 letters
+and a password of 12, and pressed the button.
+
+| How the form was filled in | Flagged for its behavior | Time |
+| --- | ---: | ---: |
+| `fill` and `click`, as today | 3 of 3 | 0.4 s |
+| Keys 95 ms apart, clicks as today | 3 of 3 | 4.6 s |
+| Pointer on a curve to a point off the center, `fill` as today | 0 of 3 | 1.5 s |
+| Both | 0 of 3 | 5.3, 6.4 and 6.6 s |
+
+So `suspiciousClientSideBehavior` followed the pointer, by its path, by the
+point of the click or by both, and not the pace of the keys. Waiting 1.5 s
+between the steps did not clear it either, in one run. One run that typed with
+keys at full speed also set `superHumanSpeed`, which `fill` does not. In all
+runs the verdict stayed "You are a bot", and the two tests for
+`navigator.webdriver` stayed true.
+
+The script has no pauses between the fields. Two of the three runs with both had
+some, which explains the 6.4 and 6.6 s.
+
+The imitation held the button and each key for a few milliseconds only, so
+browse's own pacing is closer to a person. A local trial timed that on a page
+with the same fields, with medians of 12 runs without and 6 with it:
+
+| | Off | On |
+| --- | ---: | ---: |
+| The form | 0.7 s | 7.7 s |
+| One more click | 0.5 s | 1.1 s |
+| `fill` with 132 letters. browse types up to 64 and inserts longer texts | 0.2 s | 1.1 s |
+
+One of 5 earlier runs with the pacing failed, and the cause was not recorded.
+They had more clicks, and a limit of 20 s where the others took about 17 s. All
+6 runs of the shorter script, with a limit of 40 s, completed. The script of
+this timing is not kept here.
+
 ## What public checks say
 
 | Check | Exit | Result |
@@ -149,9 +190,12 @@ Sign-in by Pateat does not use browse, so this setting does not reach it.
 
 Proposals:
 
-1. Turn the pacing on, unless the two seconds per form hurt more. Measure a real
-   task first, and repeat the check with the form, because nobody has tested
-   whether that helps.
+1. Leave the pacing off. An imitation of it cleared one signal of one check,
+   whose verdict stayed the same, and every form in every task would take
+   seconds longer. browse has one switch for the pointer and the keys, though
+   with `fill` the pointer alone was enough. If a site that the owner needs
+   turns out to judge the pointer, a script can move it with `page.mouse.move`
+   and click that same point with `page.mouse.click`, as the trial did.
 2. Add no fonts for Verdana or Georgia. They change a fingerprint, but no check
    named them. The [emoji font](#the-emoji-font) is there because pages showed
    empty boxes.
