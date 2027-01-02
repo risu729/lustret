@@ -123,11 +123,11 @@ const examples: Record<string, [any, any]> = {
   close_session: [{ task }, { closed: true }],
   create_upload: [
     { task, name: "photo.jpg", bytes: 10 },
-    { path: "/files/photo.jpg", url: "https://files.example.test/a", expires: at },
+    { path: "/files/photo.jpg", url: "https://mcp.example.test/files/a", expires: at },
   ],
   create_download: [
     { task, file },
-    { name: "請求書.pdf", bytes: 3, url: "https://files.example.test/b", expires: at },
+    { name: "請求書.pdf", bytes: 3, url: "https://mcp.example.test/files/b", expires: at },
   ],
   clear_site_data: [
     { task, operation, site: "www.例え.test" },
@@ -165,7 +165,7 @@ async function connected(t, call) {
   return { calls, client, use };
 }
 
-test("The host for files only passes on links", async () => {
+test("The path for files needs no login and only passes on links", async () => {
   const seen = [];
   const counted = [];
   const env = {
@@ -182,21 +182,30 @@ test("The host for files only passes on links", async () => {
       return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
     }),
   };
-  const link = `/${"a".repeat(64)}`;
+  const secret = "a".repeat(64);
+  const link = `/files/${secret}`;
   const get = (
     host: string,
-    { path = link, address = "192.0.2.1", ...extra }: Partial<Env> & Record<string, any> = {},
+    {
+      path = link,
+      address = "192.0.2.1",
+      login = null,
+      ...extra
+    }: Partial<Env> & Record<string, any> = {},
   ) =>
     ask(
       new Request(`https://${host}${path}`, {
-        headers: { "cf-connecting-ip": address },
+        headers: {
+          "cf-connecting-ip": address,
+          ...(login && { "cf-access-jwt-assertion": login }),
+        },
       }),
       {
         ...env,
         ...extra,
       },
     );
-  const { headers } = await get(env.FILES_HOST);
+  const { headers } = await get(env.MCP_HOST);
   assert.deepEqual(
     ["content-disposition", "cache-control", "x-content-type-options"].map((name) =>
       headers.get(name),
@@ -204,15 +213,45 @@ test("The host for files only passes on links", async () => {
     ["attachment", "no-store", "nosniff"],
   );
   assert.match(headers.get("content-security-policy"), /sandbox/u);
-  // The host of the tools asks for the login first.
-  assert.equal((await get(env.MCP_HOST)).status, 401);
-  // One shared host would put the links beside the tools.
-  assert.equal((await get(env.MCP_HOST, { FILES_HOST: env.MCP_HOST })).status, 401);
-  assert.equal((await get("undefined", { FILES_HOST: undefined })).status, 404);
-  // Nothing else reaches the runtime, not even to be counted.
-  for (const path of ["/", "/mcp", `${link}b`, `${link}/`, link.toUpperCase()])
+  assert.equal(headers.get("cross-origin-resource-policy"), "same-origin");
+  assert.equal((await get("undefined", { MCP_HOST: undefined })).status, 404);
+  // Nothing else below the path is there, with or without a login. It reaches neither
+  // the runtime nor the count. Access also lets other spellings of the path through.
+  const jwt = await token();
+  const wrong = ["", "mcp", "live", `task/${task}`, "..%2fmcp", "%2e%2e%2fmcp", "..%5cmcp", "/mcp"];
+  const close = [
+    `${secret}b`,
+    `${secret}/`,
+    secret.slice(1),
+    secret.toUpperCase(),
+    `a/${secret}`,
+    `/${secret}`,
+    `%61${secret.slice(1)}`,
+  ];
+  for (const rest of [...wrong, ...close, `${secret}%2f..%2f..%2fmcp`]) {
+    const path = `/files/${rest}`;
+    for (const login of [null, jwt]) {
+      // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
+      const answer = await get(env.MCP_HOST, { path, login });
+      assert.equal(answer.status, 404, path);
+      assert.match(answer.headers.get("content-security-policy"), /sandbox/u);
+    }
+  }
+  // Every other path asks for the login, also one that only looks like this one.
+  for (const path of [
+    `/${secret}`,
+    "/files",
+    `/FILES/${secret}`,
+    `/Files/${secret}`,
+    `/%66iles/${secret}`,
+    `//files/${secret}`,
+    `/files%2f${secret}`,
+    "/files/../mcp",
+    "/files/%2e%2e/mcp",
+    `/x/../live`,
+  ])
     // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
-    assert.equal((await get(env.FILES_HOST, { path })).status, 404, path);
+    assert.equal((await get(env.MCP_HOST, { path })).status, 401, path);
   assert.deepEqual(counted, ["192.0.2.1"]);
   // One client can use every address of an IPv6 /64.
   for (const address of [
@@ -222,7 +261,7 @@ test("The host for files only passes on links", async () => {
     "2001:db8::2:3:4:5",
   ])
     // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
-    assert.equal((await get(env.FILES_HOST, { address })).status, 200);
+    assert.equal((await get(env.MCP_HOST, { address })).status, 200);
   assert.deepEqual(counted.slice(1), [
     "2001:db8:1:2",
     "2001:db8:1:2",
@@ -231,12 +270,21 @@ test("The host for files only passes on links", async () => {
   ]);
   const passed = ["GET", link];
   assert.deepEqual(seen, [passed, passed, passed, passed, passed]);
-  const refused = await get(env.FILES_HOST);
+  const refused = await get(env.MCP_HOST);
   assert.equal(refused.status, 429);
   assert.equal(refused.headers.get("retry-after"), "60");
-  // Without the limit the host stays closed.
-  assert.equal((await get(env.FILES_HOST, { FILES_LIMIT: undefined })).status, 500);
+  // Without the limit the path stays closed.
+  assert.equal((await get(env.MCP_HOST, { FILES_LIMIT: undefined })).status, 500);
   assert.equal(seen.length, 5);
+  // The links of the version before this one.
+  counted.length = 0;
+  assert.equal((await get(env.FILES_HOST, { path: `/${secret}` })).status, 200);
+  assert.deepEqual(seen[5], ["GET", `/${secret}`]);
+  for (const path of ["/", "/mcp", `/${secret}b`, `/task/${task}`])
+    // oxlint-disable-next-line no-await-in-loop -- The order of the requests matters.
+    assert.equal((await get(env.FILES_HOST, { path })).status, 404, path);
+  assert.equal((await get("undefined", { FILES_HOST: undefined })).status, 404);
+  assert.equal(seen.length, 6);
 });
 
 test("Only the owner's Access assertion reaches the transport", async () => {

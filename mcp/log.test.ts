@@ -32,7 +32,6 @@ test("the text of an error ends where a value can begin", () => {
     "Network connection lost.",
     "Durable Object reset because its code was updated.",
     "exec() cannot be called on a container that is not running.",
-    "FILES_HOST is not set",
     "Unknown caller (ERR_JWS_SIGNATURE_VERIFICATION_FAILED)",
     "Unknown caller (no token)",
   ];

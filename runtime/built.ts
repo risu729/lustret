@@ -413,12 +413,17 @@ return JSON.stringify(attached);`,
   assert.equal(sum(Buffer.from(await download.arrayBuffer())), sum(Buffer.from(numbers.buffer)));
   assert.equal((await send(`${url}x`)).status, 404);
   assert.equal((await send(url, { method: "PUT", body: "" })).status, 405);
-  // The host serves no tool, and the host of the tools asks for a login first.
-  assert.equal((await send(`https://${settings.FILES_HOST}/mcp`)).status, 404);
-  assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 401);
+  // A link needs no login, and everything else on its host does.
+  const root = `https://${settings.MCP_HOST}/files/`;
+  assert(url.startsWith(root));
+  assert.equal((await send(`${root}..%2fmcp`)).status, 404);
+  assert.equal((await send(new URL("/mcp", root).href)).status, 401);
+  // The host that the version before this one named in its links.
+  const earlier = url.replace(root, `https://${settings.FILES_HOST}/`);
+  assert.equal((await send(earlier, { method: "PUT", body: "" })).status, 405);
   // Many guesses from one address stop before the list of links. The limit
   // counts whole minutes, and these are too many for two of them.
-  const guess = `https://${settings.FILES_HOST}/${"0".repeat(64)}`;
+  const guess = root + "0".repeat(64);
   const guesses = await Promise.all(Array.from({ length: 130 }, () => send(guess)));
   const answers = new Set(guesses.map(({ status }) => status));
   assert.deepEqual(answers, new Set([404, 429]));

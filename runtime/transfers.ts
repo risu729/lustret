@@ -68,7 +68,7 @@ interface Transferring {
 // Send or take exactly the file of the link. The name reaches the client in the
 // tool's reply already, so no header repeats what a page has chosen.
 export async function transfer(request: Request, { bucket, find }: Transferring) {
-  const link = new URL(request.url).pathname.slice(1);
+  const link = new URL(request.url).pathname.split("/").at(-1) ?? "";
   const grant = token.test(link) ? await find(link) : null;
   if (!grant) return status(404);
   const { key, bytes, etag } = grant;
