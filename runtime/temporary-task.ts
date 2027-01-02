@@ -126,9 +126,6 @@ export function temporaryTask(storage: DurableObjectStorage, clock: () => number
         return null;
       });
     },
-    reconcile(scope: Scope, id: string) {
-      return run(scope, (state) => report(state, ledger.reconcile(scope, id)));
-    },
     beginIdleStop(scope: Scope, revision: number) {
       return run(scope, () => {
         requireTask(ledger.status(scope).next !== null);

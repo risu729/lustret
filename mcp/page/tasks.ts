@@ -25,8 +25,6 @@ export interface Task {
   // stopped one can start again.
   until: number | null;
 }
-// What the runtime tells of a task whose browser the owner can start again.
-export type Stopped = Pick<Task, "task" | "profile" | "until">;
 export interface Profile {
   id: string;
   // What the AI has called it. Several can have the same name.
