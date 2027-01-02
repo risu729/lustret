@@ -1,71 +1,14 @@
 import { Buffer } from "node:buffer";
 import { timingSafeEqual } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
-import { createRemoteJWKSet, errors, type JWTPayload, type JWTVerifyGetKey, jwtVerify } from "jose";
-import type { CallerEnv, Env, KeyEnv } from "./env.ts";
+import type { Env, KeyEnv } from "./env.ts";
 
-// Cloudflare signs a token that names the Worker it was issued to. Only that
-// Worker's own binding can ask for one, so the token identifies the calling
-// Worker. Never log, store or return a token, or the key of the objects below.
 // Workers Logs keep the headers of a request, but hide the value of one with token
 // in its name.
 export const header = "lustret-caller-token";
-const audience = "lustret-runtime/owner-v1";
-const hex = /^[0-9a-f]{32}$/u;
-
-class Unavailable extends Error {}
-let cached: { issuer: string; keys: JWTVerifyGetKey } | undefined;
-function signingKeys(issuer: string) {
-  if (cached?.issuer !== issuer) {
-    const remote = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`), {
-      timeoutDuration: 5000,
-      // Bridges a failure of the address within this hour. A key that is not known
-      // yet is fetched, at most every 30 seconds.
-      cacheMaxAge: 60 * 60_000,
-    });
-    const keys: JWTVerifyGetKey = async (...args) => {
-      try {
-        return await remote(...args);
-      } catch (error) {
-        if (error instanceof errors.JWKSNoMatchingKey) throw error;
-        throw new Unavailable("Unavailable signing keys");
-      }
-    };
-    cached = { issuer, keys };
-  }
-  return cached.keys;
-}
-
-const refuse = (reason: string) => new Error(`Unknown caller (${reason})`);
-// Throws unless the token names the earlier public Worker. The reason in the
-// message helps to find a wrong setting after a release.
-export async function checkCaller(env: CallerEnv, token: string | null) {
-  const { CLOUDFLARE_ACCOUNT_ID: account, MCP_WORKER_ID: worker } = env;
-  if (!hex.test(account) || !hex.test(worker)) throw new Error("Invalid caller settings");
-  if (typeof token !== "string" || token.length > 8192) throw refuse("no token");
-  const issuer = `https://oidc.cloudflare.com/accounts/${account}`;
-  let claims: JWTPayload;
-  try {
-    ({ payload: claims } = await jwtVerify(token, signingKeys(issuer), {
-      issuer,
-      audience,
-      algorithms: ["ES256"],
-      requiredClaims: ["exp", "iat", "sub"],
-      // A token is valid from the second in which it is issued.
-      clockTolerance: 10,
-    }));
-  } catch (error) {
-    if (error instanceof Unavailable) throw error;
-    const { claim, code } = error as { claim?: string; code?: string };
-    throw refuse(claim ?? code ?? "unknown");
-  }
-  if ([claims.aud].flat().length !== 1) throw refuse("aud");
-  if (claims["execution"] !== "deployed") throw refuse("execution");
-  if (claims.sub !== `worker:${worker}`) throw refuse("sub");
-}
-
 // Another Worker of the account can bind to the objects of this one, but cannot read
-// its secrets. Each release makes a new key, so nothing else has to keep it.
+// its secrets. Each release makes a new key, so nothing else has to keep it. Never
+// log, store or return it.
 const objectsKey = /^[0-9a-f]{64}$/u;
 function ownKey({ OBJECTS_KEY: key }: KeyEnv) {
   if (!objectsKey.test(key)) throw new Error("Invalid key of the objects");
@@ -73,8 +16,9 @@ function ownKey({ OBJECTS_KEY: key }: KeyEnv) {
 }
 function checkKey(env: KeyEnv, given: string | null) {
   const own = ownKey(env);
-  if (typeof given !== "string" || !objectsKey.test(given)) throw refuse("key");
-  if (!timingSafeEqual(Buffer.from(given), Buffer.from(own))) throw refuse("key");
+  if (typeof given !== "string" || !objectsKey.test(given)) throw new Error("Unknown caller (key)");
+  if (!timingSafeEqual(Buffer.from(given), Buffer.from(own)))
+    throw new Error("Unknown caller (key)");
 }
 
 /** What an object does for this Worker, by name. */

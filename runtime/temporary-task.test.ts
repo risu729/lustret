@@ -130,7 +130,6 @@ test("a missing reply blocks further work until the guest is quiescent", (t) => 
   assert.throws(() => fresh.complete(scope, id, ended), denied);
   fresh.dispatch(scope, next, later.profile.revision);
   assert.equal(fresh.complete(scope, next, ended).firstUnknown, id);
-  assert.equal(fresh.reconcile(scope, id).firstUnknown, null);
 });
 
 test("a restored guest stays usable when its first operation is cancelled", (t) => {

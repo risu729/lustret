@@ -8,11 +8,6 @@ import type { Account, Vault } from "./vault.ts";
 export interface KeyEnv {
   OBJECTS_KEY: string;
 }
-/** The earlier public Worker, which its token names. */
-export interface CallerEnv {
-  CLOUDFLARE_ACCOUNT_ID: string;
-  MCP_WORKER_ID: string;
-}
 /** Cloudflare signs a token that names this Worker. */
 interface Tokens {
   getToken(): Promise<string>;
@@ -24,7 +19,7 @@ export interface OpenVault extends Vault, Disposable, PromiseLike<unknown> {
 }
 
 /** The settings and bindings of the Worker (cloudflare.config.ts). */
-export interface Env extends PublicEnv, KeyEnv, CallerEnv, Networks<Route> {
+export interface Env extends PublicEnv, KeyEnv, Networks<Route> {
   ASSETS: PublicEnv["ASSETS"] & { fetch(request: Request): Promise<Response> };
   FILES: R2Bucket;
   /** The pinned release. Only tests leave it out. */

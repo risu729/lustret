@@ -1,4 +1,5 @@
 {
+  "CommandLineFlagSecurityWarningsEnabled": false,
   "HttpsOnlyMode": "disallowed",
   "PasswordManagerEnabled": false,
   "PrintingEnabled": false,

@@ -1,70 +1,30 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { logger } from "../mcp/log.ts";
-import { createApp, type Runtime as PublicRuntime } from "../mcp/server.ts";
-import type { Arguments, Tool } from "../mcp/tools.ts";
+import { createApp } from "../mcp/server.ts";
 import { ownerBrowsers, type Released, type Seen } from "./browsers.ts";
-import {
-  ask,
-  checkCaller,
-  type Handle,
-  header,
-  makeGuest,
-  operations,
-  OwnObject,
-  pass,
-  respond,
-} from "./caller.ts";
+import { ask, makeGuest, operations, OwnObject, respond } from "./caller.ts";
 import { containerGuest, type Guest, lendProfile, stopContainer } from "./container.ts";
 import type { Env } from "./env.ts";
 import { taskFiles } from "./files.ts";
 import type { Part } from "./guest.ts";
 import { guestFiles } from "./guest-files.ts";
 import { prepareManaged } from "./managed-package.ts";
-import { type Lender, loanLimit } from "./move.ts";
+import { loanLimit } from "./move.ts";
 import { connectSite } from "./network.ts";
-import { networksOf, routeOf, standard } from "./networks.ts";
+import { routeOf, standard } from "./networks.ts";
+import {
+  type ContainerProps,
+  exportsOf,
+  type NetworkProps,
+  type PateatProps,
+  sharedOf,
+  type TaskOperations,
+} from "./objects.ts";
+import { runtimeOf } from "./public.ts";
 import { answerService, isService, type Service } from "./service.ts";
-import { session, type Usage } from "./session.ts";
-import { type Granted, transfer, transferLinks } from "./transfers.ts";
+import { session } from "./session.ts";
+import { type Granted, transferLinks } from "./transfers.ts";
 import { answerVault, type Vault, vaultLaunches } from "./vault.ts";
-
-// What a task answers to other objects, and to the entry points below.
-interface TaskOperations extends Lender {
-  open(profile: string | null, network: string): { task: string; next: string | null };
-  call(name: OwnTool, args: Omit<Arguments, "task">): Promise<unknown>;
-  usage(): Usage;
-  giveWay(): Promise<void>;
-  stop(): void;
-  runs(key: string): boolean;
-  allow(bytes: number): boolean;
-  fits(bytes: number): boolean;
-  askVault(launch: string, body: unknown): Promise<unknown>;
-  isCurrent(launch: string): boolean;
-}
-type OwnTool = Exclude<Tool, "open_session" | "list_profiles">;
-// The entry points that only a running Container gets, with what names it.
-interface ContainerProps {
-  task: string;
-  key: string;
-}
-interface NetworkProps extends ContainerProps {
-  network: string;
-}
-interface PateatProps {
-  task: string;
-  launch: string;
-}
-type Entry<Props> = (options: { props: Props }) => Fetcher;
-interface Exports {
-  Browsers: Objects<Browsers[typeof operations]>;
-  Transfers: Objects<Transfers[typeof operations]>;
-  Task: Objects<TaskOperations>;
-  Files: Entry<ContainerProps>;
-  Network: Entry<NetworkProps>;
-  Pateat: Entry<PateatProps>;
-}
-// Cloudflare makes these from the exports of this file.
-const exportsOf = (ctx: object) => (ctx as { exports: Exports }).exports;
 
 const authorization = "owner-v1";
 const owner = "owner";
@@ -81,16 +41,6 @@ const lending = "lend/";
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const takeoverPath = new RegExp(`^/task/(${uuid})/(live|look|act)(?:/(${uuid}))?(/.*)?$`, "u");
 const lookLimit = 10 * 60_000;
-// Near the owner and most of the owner's sites.
-const home = "apac-ne";
-interface Objects<Own> {
-  getByName(name: string, options?: { locationHint: DurableObjectLocationHint }): Handle<Own>;
-}
-// The one object of a class that all tasks share. The hint counts only when an
-// object is first used, so a move takes a new name and leaves the data behind.
-const sharedOf = <Own>(objects: Objects<Own>) => objects.getByName(home, { locationHint: home });
-// The connection of each page of the owner to the list of tasks.
-const listPath = "/live";
 
 // The page can have gone already.
 function send(socket: WebSocket, text: string) {
@@ -525,99 +475,6 @@ export class Network extends ContainerEntrypoint<NetworkProps> {
       waitUntil: (work) => this.ctx.waitUntil(work),
       log: logger({ task }),
     });
-  }
-}
-
-// What the owner asks of the tasks. Whoever calls it has checked the login, or that a
-// link to a file has the form of one.
-const runtimeOf = (env: Env, ctx: object): PublicRuntime => {
-  const exports = exportsOf(ctx);
-  const { Browsers: shared, Task: tasks } = exports;
-  async function open(args: Arguments<"open_session">) {
-    const known = sharedOf(shared);
-    const networks = networksOf(env);
-    const { newProfile, network: chosen = null } = args;
-    let { profile = null } = args;
-    let network = chosen ?? standard;
-    if (!networks.includes(network)) return { refused: "unknown_network" };
-    if (newProfile !== undefined) {
-      if (profile !== null) return { refused: "two_profiles" };
-      profile = crypto.randomUUID();
-      await ask(env, known, "create", profile, newProfile, network);
-    } else if (profile !== null) {
-      const last = await ask(env, known, "open", profile, chosen);
-      if (last === null) return { refused: "unknown_profile" };
-      network = last;
-      // Another exit than the usual one could cost the logins, so never replace it.
-      if (!networks.includes(network)) return { refused: "unknown_network" };
-    }
-    // The first use of a task decides where it runs, and its browser starts nearby
-    // if it can. Without a hint that is where the agent's own servers are, far from
-    // the sites.
-    const task = tasks.getByName(crypto.randomUUID(), { locationHint: home });
-    const opened = await ask(env, task, "open", profile, network);
-    return { ...opened, network, ...(profile !== null && { profile }) };
-  }
-  async function answer(name: Tool, args: Arguments) {
-    if (name === "open_session") return await open(args as Arguments<"open_session">);
-    if (name === "list_profiles") {
-      const listed = await ask(env, sharedOf(shared), "list");
-      return { networks: networksOf(env), ...listed };
-    }
-    // Every other tool is about one task.
-    const { task, ...rest } = args as Arguments<OwnTool>;
-    return await ask(env, tasks.getByName(task), "call", name, rest);
-  }
-  return {
-    async call(name, args) {
-      const startedAt = Date.now();
-      const log = logger({ tool: name, ...("task" in args && { task: args.task }) });
-      try {
-        const reply = await answer(name, args);
-        const { refused, task } = reply as { refused?: string; task?: string };
-        log("tool called", {
-          ms: Date.now() - startedAt,
-          ...(refused && { refused }),
-          ...(name === "open_session" && !refused && { task }),
-        });
-        return reply;
-      } catch (error) {
-        log("tool failed", { ms: Date.now() - startedAt, error });
-        throw error;
-      }
-    },
-    file: (request) =>
-      transfer(request, {
-        bucket: env.FILES,
-        find: (link) => ask(env, sharedOf(exports.Transfers), "find", link),
-      }),
-    tasks: (request) => pass(env, sharedOf(exports.Browsers), request),
-    task: (task, request) => pass(env, exports.Task.getByName(task), request),
-  };
-};
-
-// The RUNTIME binding of the earlier public Worker, which has checked the owner. Both
-// hosts lead to that one until the infrastructure repository moves them. Its token
-// says who it is, and its binding carries these values.
-const consumer = "lustret-mcp";
-export class Runtime extends WorkerEntrypoint<Env, { consumer?: string; scope?: string }> {
-  async #check(token: string | null) {
-    const { props } = this.ctx;
-    if (props.consumer !== consumer || props.scope !== authorization)
-      throw new Error("Unknown consumer");
-    await checkCaller(this.env, token);
-  }
-  async call(name: Tool, args: Arguments, token: string) {
-    await this.#check(token);
-    return await runtimeOf(this.env, this.ctx).call(name, args);
-  }
-  override async fetch(request: Request) {
-    await this.#check(request.headers.get(header));
-    const runtime = runtimeOf(this.env, this.ctx);
-    const { pathname } = new URL(request.url);
-    if (pathname === listPath) return await runtime.tasks(request);
-    const [, task] = takeoverPath.exec(pathname) ?? [];
-    return await (task ? runtime.task(task, request) : runtime.file(request));
   }
 }
 

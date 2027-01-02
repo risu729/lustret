@@ -4,14 +4,15 @@ On 2027-01-02 UTC, for
 [issue 292](https://github.com/risu729/lustret/issues/292), we measured what a
 page can read in the deployed browser, which setting causes it, and what public
 checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
-browse 0.5.4. Nothing was changed. The [files](fixtures/bot-signals/) have the
-probe and the trials of the flags, the input and a form.
+browse 0.5.4. Nothing was changed for the measurement. An
+[emoji font](#the-emoji-font) came later. The [files](fixtures/bot-signals/)
+have the probe and the trials of the flags, the input and a form.
 
-The strongest signal is `navigator.webdriver`, which is `true`. It stays so by
-the owner's decision of 2026-12-25. Apart from that, one check also flagged how
-the browser behaves in a form.
+The strongest signal was `navigator.webdriver`, which was `true`. It is `false`
+[since a later change](#navigatorwebdriver). Apart from that, one check also
+flagged how the browser behaves in a form.
 [Moving the pointer like a person](#what-the-pacing-changes) clears that, but
-the check still calls Lustret a bot.
+the check still called Lustret a bot because of `navigator.webdriver`.
 
 ## What a page sees
 
@@ -19,7 +20,7 @@ The probe ran in new tasks on `https://example.com`, in the page's own world.
 
 | Area | In Lustret | Noticeable |
 | --- | --- | --- |
-| Automation | `navigator.webdriver` is `true`. No global variable of a driver | Yes, decided |
+| Automation | `navigator.webdriver` is `true`. No global variable of a driver | Yes, [changed since](#navigatorwebdriver) |
 | DevTools protocol | No trace, except while a script [captures the console](#the-devtools-protocol) | No |
 | Input | One pointer event, exactly in the center, pressed for 3 ms. `fill` sends no key events | [Yes](#input) |
 | Graphics | No WebGL, no WebGL 2 and no WebGPU adapter | Yes |
@@ -37,6 +38,24 @@ takes a part of the screen. Its WebGL is drawn in software too.
 `navigator.credentials` is not native there either, because of its password
 managers.
 
+## The emoji font
+
+Since then the image also has Debian's `fonts-noto-color-emoji`. Before, 😀, 🎉,
+flags, ✔ and ❤ were empty boxes. The package is version 2.051, 10.1 MB to
+download and 11 MB unpacked.
+
+A local Chrome for Testing 159.0.8154.112 compared the image's fonts from Debian
+trixie with and without it, through Debian's own fontconfig files:
+
+- `queryLocalFonts()` lists 19 families instead of 18. The new one is
+  `Noto Color Emoji`.
+- The widths of digits, Latin and Japanese text, ©, ® and ™ stay the same in
+  the usual generic families and in Arial, Times New Roman and Courier New.
+  Only text with emoji changes, and text in the CSS family `emoji`.
+- The list fits an ordinary Linux desktop. Debian's packages of KDE Plasma and
+  Budgie, and of GNOME Characters, recommend the same font. A desktop
+  usually has more families, such as DejaVu, so the list is still short.
+
 ## Which setting causes it
 
 A local Chrome for Testing of the same version started once per flag and
@@ -49,6 +68,7 @@ of the probe changed.
 | `--accept-lang` | The languages, as intended |
 | `--deny-permission-prompts` | A request for notifications is denied at once instead of waiting for a person. Before a request, every state reads `prompt` as in any Chrome |
 | `--disable-back-forward-cache` | A page that the tab returns to loads again |
+| `--disable-blink-features=AutomationControlled`, [added later](#navigatorwebdriver) | Alone only a bar that takes 57 pixels of height. Beside the pipe `navigator.webdriver` stays `false` |
 | `--silent-debugger-extension-api` | Nothing alone. Without it Chrome shows a bar while an extension debugs a tab. In a separate trial the page then lost 57 pixels of height and got a `resize` |
 | `--disable-optimization-guide-model-downloads-for-benchmarking` | Nothing |
 | `LANG=C.UTF-8` instead of `en_US.UTF-8` | Nothing |
@@ -56,6 +76,33 @@ of the probe changed.
 So these flags can stay. Removing one would gain little or nothing, and without
 `--silent-debugger-extension-api` Lustret would be easier to notice. The
 supervisor needs the pipe.
+
+### `navigator.webdriver`
+
+An earlier version of this page said that the owner had decided on 2026-12-25 to
+keep the value `true`, and that a Container could not change it. Neither was
+right: no such decision was found, and one flag is enough. The owner decided on
+2027-01-02 that it becomes `false` in every task.
+
+A local Chrome for Testing 159 started with the flags of the guest and the pipe,
+once per row:
+
+| Added | `navigator.webdriver` | Height of the page |
+| --- | --- | ---: |
+| Nothing | `true` | 917 px |
+| `--disable-features=AutomationControlled` | `true` | 917 px |
+| `--disable-blink-features=AutomationControlled` | `false` | 860 px, because Chrome shows a bar that warns of the flag |
+| The same and the policy `CommandLineFlagSecurityWarningsEnabled: false` | `false` | 973 px, as without the flag under this policy |
+
+The policy also removes a bar that only Chrome for Testing has, so the last row
+is higher. The property and its getter stay those of Chrome, and no other value
+of the probe changed. So the guest has that flag and that policy, and the test
+of the built image reads the value.
+The scripts of the second and the last row are not kept here.
+
+Of the 22 tests of the [public check](#what-public-checks-say) only the two for
+this value were true. What real sites make of the change is not measured yet.
+Other traces of automation stay, such as the [input](#input).
 
 ## The DevTools protocol
 
@@ -169,7 +216,7 @@ this timing is not kept here.
 
 ## What follows
 
-Proposals, none of them built:
+Proposals:
 
 1. Leave the pacing off. An imitation of it cleared one signal of one check,
    whose verdict stayed the same, and every form in every task would take
@@ -177,15 +224,13 @@ Proposals, none of them built:
    with `fill` the pointer alone was enough. If a site that the owner needs
    turns out to judge the pointer, a script can move it with `page.mouse.move`
    and click that same point with `page.mouse.click`, as the trial did.
-2. Install a color emoji font. A screenshot showed 😀, 🎉 and flags as empty
-   boxes, so it helps regardless of bots. Further fonts for Verdana or Georgia
-   change a fingerprint, but no check named them.
+2. Add no fonts for Verdana or Georgia. They change a fingerprint, but no check
+   named them. The [emoji font](#the-emoji-font) is there because pages showed
+   empty boxes.
 3. Leave the flags, `LANG` and the driver as they are.
 
 These cannot be solved in a Container:
 
-- `navigator.webdriver`, as long as the supervisor uses the pipe and the owner
-  keeps the decision.
 - WebGL from a real graphics card. Today there is none at all, so a site that
   needs it does not work, bot or not. With `--use-angle=swiftshader` and
   `--enable-unsafe-swiftshader` a local Chrome offered WebGL in software. That

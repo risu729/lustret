@@ -367,20 +367,16 @@ export function ownerBrowsers(
     // a site or a script has written.
     overview() {
       forget();
+      const now = clock();
+      // One without a state can only start again, until the end of its time.
       const tasks = sql
         .exec<Omit<Seen, "running"> & { task: string; running: number }>(
-          `SELECT task, profile, state, running, since, until
+          `SELECT task, profile, coalesce(state, 'stopped') AS state, running, since, until
            FROM shown_tasks LEFT JOIN shown_times USING (task, version)
-           WHERE state IS NOT NULL AND at >= ? ORDER BY at DESC, task LIMIT ?`,
-          clock() - told,
-          listed,
-        )
-        .toArray();
-      const stopped = sql
-        .exec<{ task: string; profile: string | null; until: number }>(
-          `SELECT task, profile, until FROM shown_tasks JOIN shown_times USING (task, version)
-           WHERE state IS NULL AND until > ? ORDER BY at DESC, task LIMIT ?`,
-          clock(),
+           WHERE (state IS NOT NULL AND at >= ?) OR (state IS NULL AND until > ?)
+           ORDER BY shown_tasks.state IS NULL, at DESC, task LIMIT ?`,
+          now - told,
+          now,
           listed,
         )
         .toArray();
@@ -395,9 +391,6 @@ export function ownerBrowsers(
           keptUntil: snapshot === null || at === null ? null : at + kept,
         })),
         tasks: tasks.map(({ running, ...task }) => Object.assign(task, { running: running === 1 })),
-        // On their own, because a page from before this version stops at a state that
-        // it does not know.
-        stopped: stopped.map(({ task, profile, until }) => ({ task, profile, until })),
       };
     },
     // Also for the owner's page, in milliseconds. offset is how many minutes
