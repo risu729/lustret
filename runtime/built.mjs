@@ -394,9 +394,9 @@ return JSON.stringify(attached);`,
   assert((await download.text()) === "synthetic ".repeat(1_000_000));
   assert.equal((await send(`${url}x`)).status, 404);
   assert.equal((await send(url, { method: "PUT", body: "" })).status, 405);
-  // The host serves no tool, and the host of the tools serves no file.
+  // The host serves no tool, and the host of the tools asks for a login first.
   assert.equal((await send(`https://${settings.FILES_HOST}/mcp`)).status, 404);
-  assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 404);
+  assert.equal((await send(url.replace(settings.FILES_HOST, settings.MCP_HOST))).status, 401);
   // Many guesses from one address stop before the list of links. The limit
   // counts whole minutes, and these are too many for two of them.
   const guess = `https://${settings.FILES_HOST}/${"0".repeat(64)}`;

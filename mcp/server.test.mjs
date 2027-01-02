@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { generateKeyPair, SignJWT } from "jose";
-import { serve } from "./server.mjs";
+import { createApp } from "./server.mjs";
 import { inputs, refusals } from "./tools.mjs";
 
 const conf = {
@@ -16,7 +16,13 @@ const endpoint = new URL(`https://${conf.MCP_HOST}/mcp`);
 const { privateKey, publicKey } = await generateKeyPair("RS256");
 const keys = () => async () => publicKey;
 // runtime is what would run the tasks.
-const ask = (asked, { runtime, ...env }) => serve(asked, env, runtime, { resolveKeys: keys });
+const ask = (asked, { runtime, ...env }) => createApp(() => runtime, keys).fetch(asked, env);
+// A runtime that answers every request the same way.
+const answering = (answer) => ({
+  file: answer,
+  tasks: answer,
+  task: (_, asked) => answer(asked),
+});
 const now = Math.floor(Date.now() / 1000);
 
 function token(extra = {}, key = privateKey) {
@@ -154,12 +160,10 @@ test("The host for files only passes on links", async () => {
         return { success: counted.length < 6 };
       },
     },
-    runtime: {
-      async fetch(got) {
-        seen.push([got.method, new URL(got.url).pathname]);
-        return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
-      },
-    },
+    runtime: answering(async (got) => {
+      seen.push([got.method, new URL(got.url).pathname]);
+      return new Response("synthetic", { headers: { "content-disposition": "attachment" } });
+    }),
   };
   const link = `/${"a".repeat(64)}`;
   const get = (host, { path = link, address = "192.0.2.1", ...extra } = {}) =>
@@ -180,9 +184,10 @@ test("The host for files only passes on links", async () => {
     ["attachment", "no-store", "nosniff"],
   );
   assert.match(headers.get("content-security-policy"), /sandbox/u);
-  assert.equal((await get(env.MCP_HOST)).status, 404);
+  // The host of the tools asks for the login first.
+  assert.equal((await get(env.MCP_HOST)).status, 401);
   // One shared host would put the links beside the tools.
-  assert.equal((await get(env.MCP_HOST, { FILES_HOST: env.MCP_HOST })).status, 404);
+  assert.equal((await get(env.MCP_HOST, { FILES_HOST: env.MCP_HOST })).status, 401);
   assert.equal((await get("undefined", { FILES_HOST: undefined })).status, 404);
   // Nothing else reaches the runtime, not even to be counted.
   for (const path of ["/", "/mcp", `${link}b`, `${link}/`, link.toUpperCase()])
@@ -219,6 +224,8 @@ test("Only the owner's Access assertion reaches the transport", async () => {
   const foreign = await generateKeyPair("RS256");
   const rejected = [
     [request(jwt, new URL("/other", endpoint)), 404],
+    [request(jwt, new URL(`/${"a".repeat(64)}`, endpoint), { method: "GET" }), 404],
+    [request(null, new URL("/other", endpoint)), 401],
     [request(jwt, new URL("/mcp?source=other", endpoint)), 404],
     [request(jwt, "https://different.example.test/mcp"), 404],
     [request(jwt, "http://mcp.example.test/mcp"), 404],
@@ -275,7 +282,7 @@ test("The owner's page is served without anything about the task", async () => {
   const known = new Set(["/mcp/page/index.html", "/assets/index-a_1.js"]);
   const env = {
     ...conf,
-    runtime: { fetch: () => assert.fail("The runtime was called") },
+    runtime: answering(() => assert.fail("The runtime was called")),
     ASSETS: {
       async fetch(url) {
         const { pathname } = new URL(url);
@@ -320,12 +327,10 @@ test("Only the owner's page can open a connection to a task", async () => {
   const switched = { status: 101 };
   const env = {
     ...conf,
-    runtime: {
-      async fetch({ url, headers }) {
-        seen.push([url, Object.fromEntries(headers)]);
-        return switched;
-      },
-    },
+    runtime: answering(async ({ url, headers }) => {
+      seen.push([url, Object.fromEntries(headers)]);
+      return switched;
+    }),
   };
   const base = new URL(`/task/${task}/`, endpoint);
   const open = async (headers, path = "live") =>
@@ -364,9 +369,7 @@ test("Only the owner's page can open a connection to a task", async () => {
 test("The page gets the list once without a WebSocket", async () => {
   const env = {
     ...conf,
-    runtime: {
-      fetch: async ({ url }) => Response.json([new URL(url).pathname]),
-    },
+    runtime: answering(async ({ url }) => Response.json([new URL(url).pathname])),
   };
   const get = async (jwt) => ask(request(jwt, new URL("/live", endpoint), { method: "GET" }), env);
   const list = await get(await token());
@@ -378,7 +381,7 @@ test("The page gets the list once without a WebSocket", async () => {
 test("The screen's files never come from the guest", async () => {
   const env = {
     ...conf,
-    runtime: { fetch: async () => new Response("alert(1)") },
+    runtime: answering(async () => new Response("alert(1)")),
     DESK: { version: "1.2.3", inline: [] },
     ASSETS: {
       async fetch(url) {
@@ -413,6 +416,35 @@ test("The screen's files never come from the guest", async () => {
   for (const path of [...files, "look", "live/", "other/", "act/", `act/${hand}`, `look/${hand}/`])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
     assert.equal((await get(path)).status, 404, path);
+});
+
+test("A page's request reaches the task as it was sent, and nothing else of it", async () => {
+  const seen = [];
+  const env = {
+    ...conf,
+    runtime: answering(async ({ url, headers }) => {
+      seen.push([url, Object.fromEntries(headers)]);
+      return new Response("synthetic");
+    }),
+  };
+  const hand = crypto.randomUUID();
+  const get = async (to, method = "GET") =>
+    ask(request(await token(), new URL(to, endpoint), { method }), env);
+  const path = `/task/${task}/act/${hand}/api/files/a%20b%2Fc%252F.txt`;
+  const saved = await get(`${path}?until=1&path=x`);
+  assert.equal(await saved.text(), "synthetic");
+  assert.match(saved.headers.get("content-security-policy"), /sandbox/u);
+  assert.equal(saved.headers.get("referrer-policy"), "no-referrer");
+  const until = (now + 600) * 1000;
+  assert.deepEqual(seen, [[`https://runtime.internal${path}?until=${until}&path=x`, {}]]);
+  // An encoded ID is not the one of a task.
+  const encoded = task.replaceAll("1", "%31");
+  for (const other of [`/task/${encoded}`, `/task/${encoded}/live`, path.replace(task, encoded)])
+    // oxlint-disable-next-line no-await-in-loop -- A few local requests.
+    assert.equal((await get(other)).status, 404, other);
+  assert.equal((await get(path, "POST")).status, 405);
+  assert.equal((await get(`/task/${task}/act/${hand}/`, "POST")).status, 405);
+  assert.equal(seen.length, 1);
 });
 
 test("A task that needs a person comes with the link to its page", async (t) => {

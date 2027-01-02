@@ -1,5 +1,7 @@
+// oxlint-disable oxc/no-async-endpoint-handlers -- Hono awaits them. Express does not.
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { toStandardJsonSchema } from "@valibot/to-json-schema";
+import { Hono } from "hono";
 import * as v from "valibot";
 import { authorize } from "./access.mjs";
 import { assetFile, deskPage, deskTransfer, socket } from "./desk.mjs";
@@ -176,19 +178,38 @@ function makeServer(runtime, host) {
   return server;
 }
 
-function respond(status, base, allow = "POST") {
-  const response = new Response(base?.body ?? null, { status, headers: base?.headers });
-  response.headers.set("Cache-Control", "no-store");
-  response.headers.set("X-Content-Type-Options", "nosniff");
-  response.headers.set("Referrer-Policy", "no-referrer");
-  if (status === 405 && !base) response.headers.set("Allow", allow);
-  return response;
-}
+const status = (code) => (c) => c.body(null, code);
+// What every answer says, also one of the error handler. An answer of a Durable Object
+// does not let its headers change, and a WebSocket has none to add.
+const secured = (headers) => async (c, next) => {
+  await next();
+  const given = c.res;
+  if (given.status === 101) return;
+  const own = new Response(given.body, given);
+  for (const [name, value] of Object.entries(headers)) own.headers.set(name, value);
+  own.headers.set("Cache-Control", c.get("cache") ?? "no-store");
+  // Otherwise Hono puts the earlier headers back.
+  c.res = undefined;
+  c.res = own;
+};
+const everywhere = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
 
-function failed(error) {
-  log("request failed", { error });
-  return respond(500);
+// The path as it was sent. Hono's own reading would decode it first.
+const pathOf = (request) => new URL(request.url).pathname;
+function router(headers = {}) {
+  const app = new Hono({ getPath: pathOf });
+  app.notFound(status(404));
+  app.onError((error, c) => {
+    log("request failed", { error });
+    return c.body(null, 500);
+  });
+  app.use(secured({ ...everywhere, ...headers }));
+  return app;
 }
+const only = (method) => async (c, next) => {
+  if (c.req.method === method) return await next();
+  return c.body(null, 405, { Allow: method });
+};
 
 // One IPv6 client owns the last four groups of its address.
 function client(address) {
@@ -197,48 +218,51 @@ function client(address) {
   const zeros = Array(Math.max(0, 8 - head.length - tail.length)).fill("0");
   return [...head, ...zeros, ...tail].slice(0, 4).join(":");
 }
-
-const fileLink = /^\/[0-9a-f]{64}$/u;
+// One private object finds and issues every link. Keep a flood of guesses away.
+async function limited(c, next) {
+  const key = client(c.req.header("cf-connecting-ip") ?? "");
+  const { success } = await c.env.FILES_LIMIT.limit({ key });
+  return success ? await next() : c.body(null, 429, { "Retry-After": "60" });
+}
 
 // The links of create_upload and create_download. A client's shell has no
 // login, so this host has no Access application. It serves nothing else.
-async function serveFile(request, env, runtime) {
-  if (!fileLink.test(new URL(request.url).pathname)) return respond(404);
-  try {
-    // One private object finds and issues every link. Keep a flood of guesses away.
-    const key = client(request.headers.get("cf-connecting-ip") ?? "");
-    const { success } = await env.FILES_LIMIT.limit({ key });
-    if (!success) return respond(429, new Response(null, { headers: { "Retry-After": "60" } }));
-    const result = await runtime.fetch(request);
-    const response = respond(result.status, result);
-    response.headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
-    return response;
-  } catch (error) {
-    return failed(error);
-  }
+function filesHost(runtimeOf) {
+  const app = router({ "Content-Security-Policy": "default-src 'none'; sandbox" });
+  app.all("/:link{[0-9a-f]{64}}", limited, (c) => runtimeOf(c).file(c.req.raw));
+  return app;
 }
 
-const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
-const takeoverPath = new RegExp(`^/task/(${uuid})(?:/(live|look|act)(?:/(${uuid}))?(/.*)?)?$`, "u");
+// A browser names the origin. Other clients do not have one.
+async function noOtherOrigin(c, next) {
+  const origin = c.req.header("origin");
+  if (origin !== undefined && origin !== new URL(c.req.url).origin) return c.body(null, 403);
+  return await next();
+}
+const signedIn = (resolveKeys) => async (c, next) => {
+  const { status: code, until } = await authorize(c.req.raw, c.env, resolveKeys, log);
+  if (code !== 200) return c.body(null, code);
+  // When the login ends.
+  c.set("until", until);
+  return await next();
+};
 
-// The list of all tasks, and the page of one profile.
-const listPath = "/live";
-const profilePath = new RegExp(`^/profile/${uuid}$`, "u");
-// Selkies' page itself is only there for a task, where it has its policy.
-const deskPath = /^\/desk\/[\w./-]+(?<!\.html)$/u;
-// What the build made for the owner's pages, with a digest in each name but that of
-// the licenses.
-const builtPath = /^\/assets\/[\w-]+\.\w+$/u;
-const isFile = (path) => deskPath.test(path) || builtPath.test(path);
-const isPage = (path) =>
-  path === "/" ||
-  path === listPath ||
-  path.startsWith("/task/") ||
-  profilePath.test(path) ||
-  isFile(path);
+const agent = (runtimeOf) => async (c) => {
+  const handler = createMcpHandler(() => makeServer(runtimeOf(c), c.env.MCP_HOST), {
+    logger: {},
+    legacy: "reject",
+    responseMode: "json",
+    maxRequestBodySize: 512 * 1024,
+  });
+  try {
+    return await handler.fetch(c.req.raw);
+  } finally {
+    await handler.close();
+  }
+};
 
 // One page for every address. Its script asks the runtime what to show.
-async function ownerPage(env) {
+async function ownerPage({ env }) {
   const page = await assetFile("/mcp/page/index.html", env);
   const policy = [
     "default-src 'none'",
@@ -255,113 +279,99 @@ async function ownerPage(env) {
   page.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   return page;
 }
-
-// The page where the owner acts in the browser of a task, and its connection to
-// the runtime. The caller has checked the login, which ends at until.
-async function serveTakeover(request, env, runtime, until) {
-  const { pathname, origin } = new URL(request.url);
-  if (isFile(pathname)) {
-    if (request.method !== "GET") return respond(405, null, "GET");
-    try {
-      const file = await assetFile(pathname, env);
-      const response = respond(file.status, file);
-      if (file.ok) response.headers.set("Cache-Control", "private, max-age=31536000, immutable");
-      return response;
-    } catch (error) {
-      return failed(error);
-    }
-  }
-  const [, task, kind, hand, path] = takeoverPath.exec(pathname) ?? [];
-  if (request.method !== "GET" && kind !== "act") return respond(405, null, "GET");
-  // Selkies' page is there twice, to look and to act. Only a page that acts, or
-  // comes back to that, has a hand.
-  if (kind && (kind === "live") === Boolean(path)) return respond(404);
-  if ((kind === "look" && hand) || (kind === "act" && !hand)) return respond(404);
-  const live = kind === "live" || path === socket || pathname === listPath;
-  const ask = ({ query = null, init } = {}) => {
-    const search = new URLSearchParams({ until, ...(query !== null && { path: query }) });
-    return runtime.fetch(new Request(`https://runtime.internal${pathname}?${search}`, init));
-  };
-  if (kind === "act") {
-    try {
-      const file = await deskTransfer(path, request, ask);
-      if (file) return respond(file.status, file);
-    } catch (error) {
-      return failed(error);
-    }
-  }
-  if (request.method !== "GET") return respond(405, null, "GET");
-  if (path && !live) {
-    try {
-      const file = await deskPage(path, () => ask(), env);
-      return respond(file.status, file);
-    } catch (error) {
-      return failed(error);
-    }
-  }
-  if (pathname === listPath && !request.headers.has("upgrade")) {
-    try {
-      const list = await ask();
-      return respond(list.status, list);
-    } catch (error) {
-      return failed(error);
-    }
-  }
-  if (live) {
-    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return respond(426);
-    // A browser sends the login with a WebSocket of any site.
-    if (request.headers.get("origin") !== origin) return respond(403);
-    try {
-      return await ask({ init: { headers: { Upgrade: "websocket" } } });
-    } catch (error) {
-      return failed(error);
-    }
-  }
-  if (pathname.startsWith("/task/") && !task) return respond(404);
-  try {
-    const page = await ownerPage(env);
-    return respond(page.status, page);
-  } catch (error) {
-    return failed(error);
-  }
+// The name of each of these files changes with it.
+async function builtFile(c) {
+  const file = await assetFile(pathOf(c.req.raw), c.env);
+  if (file.ok) c.set("cache", "private, max-age=31536000, immutable");
+  return file;
 }
 
-// runtime runs the tasks. Its call does what a tool asks, and its fetch answers a link
-// to a file and the owner's pages. It relies on the checks here.
-export async function serve(request, env, runtime, { resolveKeys } = {}) {
-  const url = new URL(request.url);
-  if (
-    env.FILES_HOST &&
-    env.FILES_HOST !== env.MCP_HOST &&
-    url.origin === "https://" + env.FILES_HOST
-  )
-    return serveFile(request, env, runtime);
-  if (
-    !env.MCP_HOST ||
-    url.origin !== "https://" + env.MCP_HOST ||
-    (url.pathname !== "/mcp" && !isPage(url.pathname)) ||
-    // A chat client can add something to the link that the owner opens.
-    (url.pathname === "/mcp" && url.search)
-  )
-    return respond(404);
-  const origin = request.headers.get("origin");
-  if (origin !== null && origin !== url.origin) return respond(403);
-  const { status, until } = await authorize(request, env, resolveKeys, log);
-  if (status !== 200) return respond(status);
-  if (url.pathname !== "/mcp") return serveTakeover(request, env, runtime, until);
-  if (request.method !== "POST") return respond(405);
-  const handler = createMcpHandler(() => makeServer(runtime, env.MCP_HOST), {
-    logger: {},
-    legacy: "reject",
-    responseMode: "json",
-    maxRequestBodySize: 512 * 1024,
+// The same request to the runtime, with the end of the login and nothing else that the
+// page sent. query is the file that it asks for.
+function inner(c, { query = null, init } = {}) {
+  const search = new URLSearchParams({
+    until: c.get("until"),
+    ...(query !== null && { path: query }),
   });
-  try {
-    const result = await handler.fetch(request);
-    return respond(result.status, result);
-  } catch (error) {
-    return failed(error);
-  } finally {
-    await handler.close();
-  }
+  return new Request(`https://runtime.internal${pathOf(c.req.raw)}?${search}`, init);
+}
+const upgraded = { init: { headers: { Upgrade: "websocket" } } };
+// A browser sends the login with a WebSocket of any site, so that needs the origin.
+async function fromPage(c, next) {
+  if (c.req.header("upgrade")?.toLowerCase() !== "websocket") return c.body(null, 426);
+  if (c.req.header("origin") !== new URL(c.req.url).origin) return c.body(null, 403);
+  return await next();
+}
+
+// The path below the one of a page of a task, as it was sent.
+function below(c, ...page) {
+  const { length } = ["/task", c.req.param("task"), ...page].join("/");
+  return pathOf(c.req.raw).slice(length);
+}
+
+// Everything behind the owner's login: the tools, and the pages where the owner looks
+// at the browser of a task and acts in it.
+function ownerHost(runtimeOf, resolveKeys) {
+  const app = router();
+  const get = only("GET");
+  const uuid = "{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}}";
+  const task = `/task/:task${uuid}`;
+  const ofTask = (c, options) => runtimeOf(c).task(c.req.param("task"), inner(c, options));
+
+  app.use(noOtherOrigin, signedIn(resolveKeys));
+  app.all(
+    "/mcp",
+    (c, next) => (new URL(c.req.url).search ? c.body(null, 404) : next()),
+    only("POST"),
+    agent(runtimeOf),
+  );
+
+  // A chat client can add something to the link that the owner opens.
+  for (const path of ["/", `/profile/:profile${uuid}`, task]) app.all(path, get, ownerPage);
+  app.all("/assets/:file{[\\w-]+\\.\\w+}", get, builtFile);
+  // Selkies' page itself is only there for a task, where it has its policy.
+  app.all("/desk/:file{[\\w./-]+(?<!\\.html)}", get, builtFile);
+
+  // The list of all tasks, once or as it changes.
+  const list = (c, options) => runtimeOf(c).tasks(inner(c, options));
+  const once = (c, next) => (c.req.header("upgrade") === undefined ? list(c) : next());
+  app.all("/live", get, once, fromPage, (c) => list(c, upgraded));
+
+  const live = (c) => ofTask(c, upgraded);
+  app.all(`${task}/live`, get, fromPage, live);
+  app.all(`${task}/live/:hand${uuid}`, get, fromPage, live);
+
+  // Selkies' page is there twice, to look and to act. Only a page that acts, or comes
+  // back to that, has a hand.
+  const look = `${task}/look`;
+  const act = `${task}/act/:hand${uuid}`;
+  const screen = (c, path) => deskPage(path, () => ofTask(c), c.env);
+  app.all(look + socket, get, fromPage, live);
+  app.all(`${look}/*`, get, (c) => screen(c, below(c, "look")));
+  app.all(act + socket, get, fromPage, live);
+  app.all(`${act}/*`, async (c, next) => {
+    const path = below(c, "act", c.req.param("hand"));
+    return (await deskTransfer(path, c.req.raw, (options) => ofTask(c, options))) ?? (await next());
+  });
+  app.all(`${act}/*`, get, (c) => screen(c, below(c, "act", c.req.param("hand"))));
+  return app;
+}
+
+// The public side. runtimeOf gives what runs the tasks: call does what a tool asks,
+// file answers a link to a file, tasks the list and task the pages of one. All of them
+// rely on the checks here. Tests replace it and the keys of Access.
+export function createApp(runtimeOf, resolveKeys) {
+  const files = filesHost(runtimeOf);
+  const owner = ownerHost(runtimeOf, resolveKeys);
+  const nothing = router();
+  return {
+    fetch(request, env, ctx) {
+      const { origin } = new URL(request.url);
+      const { MCP_HOST: main, FILES_HOST: links } = env;
+      let host = nothing;
+      if (links && links !== main && origin === `https://${links}`) host = files;
+      else if (main && origin === `https://${main}`) host = owner;
+      return host.fetch(request, env, ctx);
+    },
+  };
 }
