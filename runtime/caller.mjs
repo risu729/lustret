@@ -1,18 +1,16 @@
+import { Buffer } from "node:buffer";
+import { timingSafeEqual } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 
 // Cloudflare signs a token that names the Worker it was issued to. Only that
 // Worker's own binding can ask for one, so the token identifies the calling
-// Worker. Never log, store or return a token. Workers Logs keep the headers of a
-// request, but hide the value of one with token in its name.
+// Worker. Never log, store or return a token, or the key of the objects below.
+// Workers Logs keep the headers of a request, but hide the value of one with token
+// in its name.
 export const header = "lustret-caller-token";
-const audiences = {
-  MCP_WORKER_ID: "lustret-runtime/owner-v1",
-  RUNTIME_WORKER_ID: "lustret-runtime/objects-v1",
-};
+const audience = "lustret-runtime/owner-v1";
 const hex = /^[0-9a-f]{32}$/u;
-// A token is valid for five minutes.
-const lifetime = 2 * 60_000;
 
 class Unavailable extends Error {}
 let cached;
@@ -38,10 +36,10 @@ function signingKeys(issuer) {
 }
 
 const refuse = (reason) => new Error(`Unknown caller (${reason})`);
-// Throws unless the token names the deployed Worker whose ID is in this setting.
-// The reason in the message helps to find a wrong setting after a release.
-export async function checkCaller(env, setting, token) {
-  const { CLOUDFLARE_ACCOUNT_ID: account, [setting]: worker } = env;
+// Throws unless the token names the deployed public Worker. The reason in the
+// message helps to find a wrong setting after a release.
+export async function checkCaller(env, token) {
+  const { CLOUDFLARE_ACCOUNT_ID: account, MCP_WORKER_ID: worker } = env;
   if (!hex.test(account) || !hex.test(worker)) throw new Error("Invalid caller settings");
   if (typeof token !== "string" || token.length > 8192) throw refuse("no token");
   const issuer = `https://oidc.cloudflare.com/accounts/${account}`;
@@ -49,7 +47,7 @@ export async function checkCaller(env, setting, token) {
   try {
     ({ payload: claims } = await jwtVerify(token, signingKeys(issuer), {
       issuer,
-      audience: audiences[setting],
+      audience,
       algorithms: ["ES256"],
       requiredClaims: ["exp", "iat", "sub"],
       // A token is valid from the second in which it is issued.
@@ -64,22 +62,26 @@ export async function checkCaller(env, setting, token) {
   if (claims.sub !== `worker:${worker}`) throw refuse("sub");
 }
 
-let own;
-async function ownToken({ OBJECTS_TOKEN: binding }) {
-  if (!(own?.until > Date.now())) {
-    const until = Date.now() + lifetime;
-    own = { token: await binding.getToken(), until };
-  }
-  return own.token;
+// Another Worker of the account can bind to the objects of this one, but cannot read
+// its secrets. Each release makes a new key, so nothing else has to keep it.
+const objectsKey = /^[0-9a-f]{64}$/u;
+function ownKey({ OBJECTS_KEY: key }) {
+  if (!objectsKey.test(key)) throw new Error("Invalid key of the objects");
+  return key;
+}
+function checkKey(env, given) {
+  const own = ownKey(env);
+  const known = typeof given === "string" && objectsKey.test(given);
+  if (!known || !timingSafeEqual(Buffer.from(given), Buffer.from(own))) throw refuse("key");
 }
 
 // Call an operation of one of this Worker's objects, or pass on a request to it.
 export async function ask(env, object, name, ...args) {
-  return await object.ask(await ownToken(env), name, ...args);
+  return await object.ask(ownKey(env), name, ...args);
 }
 export async function pass(env, object, request) {
   const passed = new Request(request);
-  passed.headers.set(header, await ownToken(env));
+  passed.headers.set(header, ownKey(env));
   return await object.fetch(passed);
 }
 
@@ -90,13 +92,13 @@ export const respond = Symbol("respond");
 // Makes the guest of a task. Tests replace it.
 export const makeGuest = Symbol("guest");
 export class OwnObject extends DurableObject {
-  async ask(token, name, ...args) {
-    await checkCaller(this.env, "RUNTIME_WORKER_ID", token);
+  async ask(key, name, ...args) {
+    checkKey(this.env, key);
     if (!Object.hasOwn(this[operations], name)) throw new Error("Unknown operation");
     return await this[operations][name](...args);
   }
   async fetch(request) {
-    await checkCaller(this.env, "RUNTIME_WORKER_ID", request.headers.get(header));
+    checkKey(this.env, request.headers.get(header));
     const passed = new Request(request);
     passed.headers.delete(header);
     return await this[respond](passed);
