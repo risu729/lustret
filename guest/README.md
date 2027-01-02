@@ -85,21 +85,24 @@ The supervisor first starts Xvfb with one [screen](supervisor/src/helper.rs) of
 1920 by 1080 and a D-Bus [session bus](bus.conf). The screen is always `:0`,
 because Selkies looks for it there. If another server has that number, the start
 fails. The supervisor then writes `screen` on a line and waits for the line
-`open`. Chrome starts after that with a window of
-the size of the screen. A headless Chrome calls itself HeadlessChrome to every
-site. Pages see the time zone Asia/Tokyo and the languages `en-US,en,ja-JP,ja`.
-A flag denies
-permission prompts, as a headless Chrome does. Another one keeps
+`open`. Chrome starts after that. Its
+window leaves 40 pixels at the bottom of the screen free, and the supervisor
+tells Chrome so as a window manager with a taskbar does. Pages then see
+[what an ordinary desktop shows](../docs/research/bot-signals.md#language-window-and-devices).
+A headless Chrome calls itself HeadlessChrome to every site. Pages see the time
+zone Asia/Tokyo and the languages `en-US,en,ja`. A flag denies permission
+prompts, as a headless Chrome does. Another one lists a fake camera, microphone
+and speaker, which no page can use without such a permission. A third one keeps
 `navigator.webdriver` `false` although the supervisor controls Chrome through a
 pipe ([why](../docs/research/bot-signals.md#navigatorwebdriver)). The
 [policies](policies.json)
 switch off printing, the translation, the saving of passwords and passkeys, the
 question before a site over plain HTTP and the bar that warns of that flag.
 `print()` never returns without the first one, and a script cannot answer the
-question. A third flag, meant for benchmarks, keeps Chrome from
+question. A fourth flag, meant for benchmarks, keeps Chrome from
 [downloading models](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/optimization_guide/core/delivery/prediction_model_download_manager.cc)
 for features of its own. Chrome puts every download where the supervisor told it
-to, so a model of 33 MB appeared among the files of a task. A fourth flag
+to, so a model of 33 MB appeared among the files of a task. A fifth flag
 switches off the [back/forward cache](https://web.dev/articles/bfcache), so
 going back loads the page again. With it, a tab kept the pages that it had left
 [in memory](../docs/research/lustret.md#load-and-cost-checks).

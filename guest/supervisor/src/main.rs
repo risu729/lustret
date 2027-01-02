@@ -59,18 +59,21 @@ fn program(path: &str) -> Command {
 /// answers the file dialogs. Models that Chrome downloads for itself would arrive
 /// among the files of the task. For its back button Chrome would keep pages
 /// that a tab has left in memory for up to ten minutes. The debugging pipe would
-/// set `navigator.webdriver`, by which a site can refuse the browser.
+/// set `navigator.webdriver`, by which a site can refuse the browser. Almost every
+/// desktop has a camera, a microphone and a speaker. Chrome lists fake ones here,
+/// and a page cannot use them, because that needs a permission.
 fn chrome() -> Command {
     let mut command = program(CHROME);
     command.args([
         "--no-first-run",
         "--no-default-browser-check",
-        "--accept-lang=en-US,en,ja-JP,ja",
+        "--accept-lang=en-US,en,ja",
         "--deny-permission-prompts",
         "--silent-debugger-extension-api",
         "--disable-optimization-guide-model-downloads-for-benchmarking",
         "--disable-back-forward-cache",
         "--disable-blink-features=AutomationControlled",
+        "--use-fake-device-for-media-stream",
         "--remote-debugging-pipe",
     ]);
     command.arg(format!("--user-data-dir={PROFILE}"));
@@ -167,6 +170,7 @@ async fn run(interrupt: &CancellationToken) -> Option<bool> {
     let product = product()?;
     let limit = Duration::from_secs(15);
     let screen = helper::open(helper::xvfb(), interrupt, limit, helper::is_screen).await?;
+    helper::reserve(limit).await;
     let bus = helper::open(helper::session_bus(), interrupt, limit, helper::is_bus).await;
     let Some(bus) = bus else {
         screen.stop().await;
@@ -249,12 +253,13 @@ mod tests {
         let want = [
             "--no-first-run",
             "--no-default-browser-check",
-            "--accept-lang=en-US,en,ja-JP,ja",
+            "--accept-lang=en-US,en,ja",
             "--deny-permission-prompts",
             "--silent-debugger-extension-api",
             "--disable-optimization-guide-model-downloads-for-benchmarking",
             "--disable-back-forward-cache",
             "--disable-blink-features=AutomationControlled",
+            "--use-fake-device-for-media-stream",
             "--remote-debugging-pipe",
             "--user-data-dir=/home/guest/profile",
             "--proxy-server=http://127.0.0.1:19989",

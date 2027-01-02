@@ -5,8 +5,10 @@ On 2027-01-02 UTC, for
 page can read in the deployed browser, which setting causes it, and what public
 checks make of it. The release had Google Chrome Stable 159.0.8154.112 and
 browse 0.5.4. Nothing was changed for the measurement. An
-[emoji font](#the-emoji-font) came later. The [files](fixtures/bot-signals/)
-have the probe and the trials of the flags, the input and a form.
+[emoji font](#the-emoji-font) and
+[other languages, window and devices](#language-window-and-devices) came later.
+The [files](fixtures/bot-signals/) have the probe and the trials of the flags,
+the input and a form.
 
 The strongest signal was `navigator.webdriver`, which was `true`. It is `false`
 [since a later change](#navigatorwebdriver). Apart from that, one check also
@@ -25,10 +27,10 @@ The probe ran in new tasks on `https://example.com`, in the page's own world.
 | Input | One pointer event, exactly in the center, pressed for 3 ms. `fill` sends no key events | [Yes](#input) |
 | Graphics | No WebGL, no WebGL 2 and no WebGPU adapter | Yes |
 | Fonts | Liberation for Arial, Times New Roman and Courier New, and Noto CJK. No color emoji, no Verdana, no Georgia | Yes |
-| Devices | No camera, microphone or speaker in the list. 19 voices | Yes |
-| Window | 1919 × 1079 on a screen of 1920 × 1080 whose free area is the whole screen, so there is no taskbar | A little |
+| Devices | No camera, microphone or speaker in the list. 19 voices | Yes, [changed since](#language-window-and-devices) |
+| Window | 1919 × 1079 on a screen of 1920 × 1080 whose free area is the whole screen, so there is no taskbar | A little, [changed since](#language-window-and-devices) |
 | System | Linux x86_64, 2 cores, 4 GB. User agent and client hints agree | Linux is rare, but consistent |
-| Language | `en-US, en, ja-JP, ja`, format `en-US`, time zone Asia/Tokyo | Consistent with a traveler or an expatriate |
+| Language | `en-US, en, ja-JP, ja`, format `en-US`, time zone Asia/Tokyo | Consistent with a traveler or an expatriate. The list [changed since](#language-window-and-devices) |
 | Extensions | `navigator.credentials.get` and `create` and two functions of `PublicKeyCredential` are not native code, because Pateat answers passkey requests there | Yes, as with other password managers that offer passkeys |
 
 The same probe in the owner's everyday Chrome on Windows differs in these
@@ -55,6 +57,47 @@ trixie with and without it, through Debian's own fontconfig files:
 - The list fits an ordinary Linux desktop. Debian's packages of KDE Plasma and
   Budgie, and of GNOME Characters, recommend the same font. A desktop
   usually has more families, such as DejaVu, so the list is still short.
+
+## Language, window and devices
+
+The owner asked on 2027-01-02 to change what is easy to change in the table. A
+local Chrome for Testing 159 on an Xvfb without a window manager tried these:
+
+| Area | Before | Now | How |
+| --- | --- | --- | --- |
+| Language | `en-US, en, ja-JP, ja` | `en-US, en, ja`. The header is `en-US,en;q=0.9,ja;q=0.8` | `--accept-lang` |
+| Window | 1919 × 1079, free area 1920 × 1080 | 1920 × 1040 at the top left, free area 1920 × 1040, as a maximized window above a taskbar | Two properties of the X server's root window, and the size that the supervisor gives the window |
+| Devices | None | One camera, one microphone and one speaker, without names, as on any desktop before a permission | `--use-fake-device-for-media-stream` |
+
+- Chrome made the window one pixel smaller than asked when it would have filled
+  the whole screen. It does not with the new size.
+- Without a window manager, `--start-maximized` did nothing. Chrome reads the
+  free area from `_NET_WORKAREA` and `_NET_CURRENT_DESKTOP` when it starts, so
+  the supervisor sets both before. The owner sees the free strip at the bottom
+  of the screen in black.
+- A page that asks for the camera or the microphone gets `NotAllowedError`, as
+  when a person refuses. Before, it got `NotFoundError`. The fake picture and
+  the names of the fake devices stay hidden, because the guest denies the
+  permission. An `AudioContext` still runs.
+- The test of the built image reads the languages and the window. A list of
+  devices needs a page over HTTPS, which that test does not have. The scripts of
+  the local trials are not kept here.
+
+The other rows are not as easy, or wait for a decision:
+
+- **Graphics.** WebGL in software waits for the owner's decision. On two cores,
+  scrolling a long page ran at 60 frames per second without it, at 14 with
+  `--use-angle=swiftshader` and at 60 with `--use-angle=swiftshader-webgl`, each
+  with `--enable-unsafe-swiftshader` and the second also with `--use-gl=angle`.
+  A full window of 10,000 triangles ran at 14 to 18. WebGPU and the name of a
+  real graphics card need such a card.
+- **Fonts.** More of them are easy to install. Which ones are worth their size
+  waits for the owner's decision.
+- **System.** Chrome can claim to be on Windows, but the fonts, the graphics and
+  the voices would still be those of this Linux, and a contradiction is easier
+  to notice than a rare system. More cores and memory need a larger Container.
+- **Extensions.** Pateat must answer passkey requests in the page. Other
+  password managers change the same functions, also in the owner's own Chrome.
 
 ## Which setting causes it
 
@@ -232,10 +275,10 @@ Proposals:
 These cannot be solved in a Container:
 
 - WebGL from a real graphics card. Today there is none at all, so a site that
-  needs it does not work, bot or not. With `--use-angle=swiftshader` and
-  `--enable-unsafe-swiftshader` a local Chrome offered WebGL in software. That
-  is untested in the guest, and the name of the renderer shows it.
-- Linux, the missing devices and the address of the exit.
+  needs it does not work, bot or not.
+  [In software](#language-window-and-devices) a local Chrome offered it, which
+  is untested in the guest. The name of the renderer shows it.
+- Linux and the address of the exit.
 
 Consider a browser on a real machine for a site only if all of these hold:
 
