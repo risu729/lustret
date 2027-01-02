@@ -8,7 +8,8 @@ vault. Begin with an account of little value.
 One Worker, `lustret-runtime`, does everything. It has one host for the tools
 and the owner's pages behind Cloudflare Access, and one for
 [links to files](research/lustret-files.md) without a login. Any other host gets
-a 404, and so does a path that neither has.
+a 404. On the first one every path asks for the login, also one that does not
+exist.
 
 Another Worker of the account could bind to its Durable Objects, so they answer
 only calls with a [key](../runtime/caller.mjs) that only this Worker has. Each

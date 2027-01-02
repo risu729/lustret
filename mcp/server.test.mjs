@@ -438,7 +438,7 @@ test("A page's request reaches the task as it was sent, and nothing else of it",
   const until = (now + 600) * 1000;
   assert.deepEqual(seen, [[`https://runtime.internal${path}?until=${until}&path=x`, {}]]);
   // An encoded ID is not the one of a task.
-  const encoded = task.replace("1", "%31");
+  const encoded = task.replaceAll("1", "%31");
   for (const other of [`/task/${encoded}`, `/task/${encoded}/live`, path.replace(task, encoded)])
     // oxlint-disable-next-line no-await-in-loop -- A few local requests.
     assert.equal((await get(other)).status, 404, other);
