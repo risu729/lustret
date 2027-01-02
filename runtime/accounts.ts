@@ -98,3 +98,4 @@ export function namedAccounts(sql: SqlStorage, clock: () => number) {
     },
   };
 }
+export type NamedAccounts = ReturnType<typeof namedAccounts>;

@@ -148,3 +148,4 @@ export function temporaryTask(storage: DurableObjectStorage, clock: () => number
     },
   };
 }
+export type TemporaryTask = ReturnType<typeof temporaryTask>;

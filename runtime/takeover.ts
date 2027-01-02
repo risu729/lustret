@@ -1,5 +1,5 @@
 import { inputOf, type Message } from "./desk.ts";
-import type { Page } from "./session.ts";
+import type { Page } from "./owner-view.ts";
 import type { Acted, Stopped, Tabs } from "./script.ts";
 
 const minute = 60_000;

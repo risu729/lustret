@@ -23,7 +23,7 @@ export interface Receipt {
   firstUnknown: string | null;
 }
 
-// The scripts of one task, in its own object. Only session.ts reports dispatch and
+// The scripts of one task, in its own object. Only execution.ts reports dispatch and
 // completion, after it has checked the lease of the browser.
 // A digest binds the normalized operation, including its targets and inputs.
 // A JSON-RPC request ID never identifies an operation.

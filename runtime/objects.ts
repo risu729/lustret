@@ -1,7 +1,7 @@
 import type { Arguments, Tool } from "../mcp/tools.ts";
 import type { Handle, operations } from "./caller.ts";
 import type { Lender } from "./move.ts";
-import type { Usage } from "./session.ts";
+import type { Usage } from "./task-browser.ts";
 import type { Browsers, Transfers } from "./worker.ts";
 
 // What a task answers to other objects, and to the entry points.
