@@ -58,7 +58,9 @@ RUN cargo fetch --locked
 RUN --network=none cargo test --frozen --release \
     && cargo build --frozen --release
 COPY --from=cargo-about --chmod=0555 /home/guest/cargo-about /tmp/build/
-RUN --network=none /tmp/build/cargo-about generate --frozen --fail --output-file /tmp/build/licenses about.hbs
+# A crate without a license file would get the general text, without its authors.
+RUN --network=none /tmp/build/cargo-about generate --frozen --fail --output-file /tmp/build/licenses about.hbs \
+    && ! grep -F '<copyright holders>' /tmp/build/licenses
 
 FROM base AS chrome
 RUN --mount=type=bind,from=chrome-package,source=/deb,target=/deb \
