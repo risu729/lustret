@@ -132,7 +132,7 @@ function setup({
           resolve(137);
         };
         signal.addEventListener("abort", end, { once: true });
-        return { exitCode: promise };
+        return { exitCode: promise, stdin: new WritableStream() };
       }
       calls.push(["exec", argv.at(-1)]);
       signals.push(signal);
@@ -486,6 +486,7 @@ test("a site reset asks the supervisor and then lists the tabs", async () => {
   container.exec = async (argv, options) => {
     const role = argv.at(-1);
     const process = await exec(argv, options);
+    if (role === "desk") return process;
     const output = outputs.at(-1);
     const stdin = new WritableStream({
       write(chunk) {

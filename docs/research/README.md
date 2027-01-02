@@ -15,6 +15,7 @@ intentionally measure alternatives the project did not adopt.
 | Can a profile survive an image update? | [Chrome versions and moving a profile](profile-updates.md) |
 | How much state does a site reset clear? | [Initial cookie and Blob checks](local-controls.md), [storage, downloads, clicks and routing](browser-controls.md) |
 | What can cross the guest boundary? | [Transfers and egress](lustret-files.md), [network placement and interception](network.md) |
+| Why do sites take Lustret for a bot? | [Signals, flags, input and public checks](bot-signals.md) |
 | When is an uploaded object usable? | [FUSE and multipart publication](files.md), [HTTP 100 Continue](expect-continue.md) |
 | How does sign-in follow a new release or a changed vault? | [Managed Pateat](lustret-pateat.md), [distribution, extension identity and catalog cost](delivery-controls.md) |
 

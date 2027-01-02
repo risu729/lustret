@@ -7,7 +7,15 @@ import { build } from "esbuild";
 import { generateKeyPair } from "jose";
 import { Miniflare } from "miniflare";
 import { parseReply } from "../mcp/tools.mjs";
-import { ids, issue, signer, signingKeys, tokens } from "./signer.fixture.mjs";
+import {
+  ids,
+  issue,
+  OBJECTS_KEY,
+  runtimeId,
+  signer,
+  signingKeys,
+  tokens,
+} from "./signer.fixture.mjs";
 
 const { outputFiles } = await build({
   entryPoints: [new URL("worker.fixture.mjs", import.meta.url).pathname],
@@ -20,7 +28,7 @@ const { outputFiles } = await build({
 const script = outputFiles[0].text;
 
 const audience = "lustret-runtime/owner-v1";
-const objects = "lustret-runtime/objects-v1";
+const otherAudience = "lustret-runtime/other-v1";
 const props = { consumer: "lustret-mcp", scope: "owner-v1" };
 const binding = (given) => ({
   type: "worker",
@@ -58,7 +66,7 @@ function serve(directory, log = () => {}, second = true) {
             ...Object.fromEntries(
               Object.entries(ids).map(([name, value]) => [name, { type: "text", value }]),
             ),
-            OBJECTS_TOKEN: tokens(objects, ids.RUNTIME_WORKER_ID),
+            OBJECTS_KEY: { type: "text", value: OBJECTS_KEY },
             TOKEN: tokens(audience, ids.MCP_WORKER_ID),
             OWNER: binding(props),
             OTHER: binding({ ...props, consumer: "other" }),
@@ -426,10 +434,10 @@ test("only the public Worker's binding is served", { timeout: 60_000 }, async (t
 
 // Each with the reason in the answer.
 const refused = {
-  "another Worker": ["sub", () => issue(audience, "d".repeat(32))],
-  "this Worker itself": ["sub", () => issue(audience, ids.RUNTIME_WORKER_ID)],
-  "another audience": ["aud", () => issue(objects, ids.MCP_WORKER_ID)],
-  "a further audience": ["aud", () => issue([audience, objects], ids.MCP_WORKER_ID)],
+  "another Worker": ["sub", () => issue(audience, "e".repeat(32))],
+  "this Worker itself": ["sub", () => issue(audience, runtimeId)],
+  "another audience": ["aud", () => issue(otherAudience, ids.MCP_WORKER_ID)],
+  "a further audience": ["aud", () => issue([audience, otherAudience], ids.MCP_WORKER_ID)],
   "a preview": ["execution", () => issue(audience, ids.MCP_WORKER_ID, { execution: "preview" })],
   "an ended token": ["exp", () => issue(audience, ids.MCP_WORKER_ID, { exp: 1 })],
   "another key": [
@@ -474,23 +482,23 @@ test("the objects answer only their own Worker", { timeout: 60_000 }, async (t) 
     ["Task", "synthetic", "open", null],
     ["Transfers", "owner", "find", "a".repeat(64)],
   ];
-  const callers = [undefined, await issue(objects, ids.MCP_WORKER_ID)];
-  const answers = called.flatMap((one) =>
-    callers.map(async (token) => [token ? "sub" : "no token", await ask(token, ...one)]),
-  );
-  for (const [reason, answer] of await Promise.all(answers))
-    assert.deepEqual(answer, [500, `Unknown caller (${reason})`]);
+  // A token of the public Worker does not open them either.
+  const keys = [undefined, "", "d".repeat(64), `${OBJECTS_KEY}0`, OBJECTS_KEY.toUpperCase()];
+  keys.push(await issue(audience, ids.MCP_WORKER_ID));
+  const answers = called.flatMap((one) => keys.map((key) => ask(key, ...one)));
+  for (const answer of await Promise.all(answers))
+    assert.deepEqual(answer, [500, "Unknown caller (key)"]);
   assert.deepEqual(await ask("own", "Browsers", "owner", "constructor"), [
     500,
     "Unknown operation",
   ]);
-  // No operation is a method that a binding reaches without a token.
+  // No operation is a method that a binding reaches without the key.
   const methods = [list, ["Task", "synthetic", "guest"], ["Task", "synthetic", "endLoan"]];
   for (const [, text] of await Promise.all(methods.map((one) => ask("method", ...one))))
     assert.match(text, /does not implement/u);
   for (const kind of ["Browsers", "Task"])
     // oxlint-disable-next-line no-await-in-loop -- Two requests.
-    assert.deepEqual(await ask("fetch", kind, "owner"), [500, "Unknown caller (no token)"]);
+    assert.deepEqual(await ask("fetch", kind, "owner"), [500, "Unknown caller (key)"]);
 });
 
 test("only a running Container reaches its entry points", { timeout: 60_000 }, async (t) => {
