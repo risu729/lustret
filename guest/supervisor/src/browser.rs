@@ -6,7 +6,7 @@ use std::os::fd::OwnedFd;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use supervisor::share;
+use supervisor::{screen, share};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::pipe;
 use tokio::time::{Instant, timeout_at};
@@ -273,9 +273,9 @@ impl Browser {
             .map(drop)
     }
 
-    /// Gives Chrome's window the whole screen. The flag for it would also apply
-    /// to every small window that a site opens. Only the look depends on this, so
-    /// a missing tab or a refusal is no failure.
+    /// Gives Chrome's window the screen without the place of a taskbar. The flag for
+    /// it would also apply to every small window that a site opens. Only the look
+    /// depends on this, so a missing tab or a refusal is no failure.
     pub async fn fill(&mut self, end: Instant) -> Result<(), Lost> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -295,7 +295,8 @@ impl Browser {
         let Some(Ok(window)) = window.map(serde_json::from_value::<Window>) else {
             return Ok(());
         };
-        let bounds = json!({ "left": 0, "top": 0, "width": 1920, "height": 1080 });
+        let bounds =
+            json!({ "left": 0, "top": 0, "width": screen::WIDTH, "height": screen::FREE_HEIGHT });
         let params = json!({ "windowId": window.window_id, "bounds": bounds });
         self.exchange("Browser.setWindowBounds", Some(params), end)
             .await

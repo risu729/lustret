@@ -1,5 +1,6 @@
 //! The servers that Chrome needs beside it.
 
+use std::error::Error;
 use std::time::Duration;
 
 use command_fds::{CommandFdExt, FdMapping};
@@ -9,17 +10,21 @@ use tokio::net::unix::pipe;
 use tokio::process::Command;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
+use x11rb::connection::Connection as _;
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode};
+use x11rb::wrapper::ConnectionExt as _;
 
 use crate::process::Process;
 use crate::program;
 
-/// The X server for Chrome's window, in a common desktop size. A headless
-/// Chrome calls itself `HeadlessChrome` to every site. Selkies looks for it under
-/// the fixed number, so it must not take another one.
+/// The X server for Chrome's window. A headless Chrome calls itself
+/// `HeadlessChrome` to every site. Selkies looks for it under the fixed number, so
+/// it must not take another one.
 pub fn xvfb() -> Command {
     let mut command = program("/usr/bin/Xvfb");
     command.args([screen::DISPLAY, "-displayfd", "3"]);
-    command.args(["-screen", "0", "1920x1080x24"]);
+    let size = format!("{}x{}x24", screen::WIDTH, screen::HEIGHT);
+    command.args(["-screen", "0", &size]);
     command.args(["-nolisten", "tcp", "-noreset"]);
     command
 }
@@ -27,6 +32,36 @@ pub fn xvfb() -> Command {
 /// Xvfb names its number once it takes clients.
 pub fn is_screen(line: &str) -> bool {
     screen::DISPLAY.strip_prefix(':') == Some(line)
+}
+
+/// Tells Chrome which part of the screen a taskbar leaves free, as a window manager
+/// does. Chrome reads it when it starts. Only what a page can read depends on this,
+/// so a failure is none of the start.
+pub async fn reserve(limit: Duration) {
+    // A server that stops answering ends this thread when it is stopped.
+    let set = tokio::task::spawn_blocking(|| set_free_area(screen::DISPLAY));
+    drop(timeout(limit, set).await);
+}
+
+/// The server keeps the properties after this connection, because it runs with
+/// `-noreset`.
+fn set_free_area(display: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let (server, number) = x11rb::connect(Some(display))?;
+    let root = server.setup().roots.get(number).ok_or("no screen")?.root;
+    for (name, value) in [
+        (
+            "_NET_WORKAREA",
+            &[0, 0, screen::WIDTH, screen::FREE_HEIGHT][..],
+        ),
+        // Chrome takes the area of this desktop.
+        ("_NET_CURRENT_DESKTOP", &[0]),
+    ] {
+        let name = server.intern_atom(false, name.as_bytes())?.reply()?.atom;
+        server
+            .change_property32(PropMode::REPLACE, root, name, AtomEnum::CARDINAL, value)?
+            .check()?;
+    }
+    Ok(())
 }
 
 /// The bus where Selkies takes over Chrome's file dialogs.

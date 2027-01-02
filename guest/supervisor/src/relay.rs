@@ -348,7 +348,7 @@ esac
             }
             if mode == "pairs" {
                 let page = format!("chrome-extension://{ID}/welcome.html#code=AB12");
-                let bounds = json!({ "height": 1080, "left": 0, "top": 0, "width": 1920 });
+                let bounds = json!({ "height": 1040, "left": 0, "top": 0, "width": 1920 });
                 let want = [
                     ("Target.getTargets", json!(null)),
                     ("Target.createTarget", json!({ "url": page })),

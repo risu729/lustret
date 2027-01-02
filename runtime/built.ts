@@ -276,15 +276,22 @@ test("a task that is closed unused leaves nothing of its browser", limit, async 
     await sleep(100);
   assert.equal((await use("close_session", { task })).closed, true);
   const next = await use("open_session", { profile });
-  const script =
-    "return 'sees ' + await page.evaluate(() => navigator.webdriver + ' ' + innerHeight);";
+  const script = `const seen = await page.evaluate(() => [
+    navigator.webdriver, navigator.languages.join(),
+    [screen.width, screen.height, screen.availWidth, screen.availHeight].join(),
+    [outerWidth, outerHeight, innerWidth, innerHeight > 925].join(),
+  ]);
+  return 'sees ' + seen.join(' ');`;
   const { result } = await use("execute", { task: next.task, operation: next.next, script });
   assert.equal(result.loginsLost, undefined);
-  // A site cannot tell by this value that Chrome is controlled, and no bar that
-  // warns of the flag for it takes a part of the page.
-  const [, webdriver, height] = /sees (\w+) (\d+)/u.exec(result.text);
-  assert.equal(webdriver, "false");
-  assert.ok(Number(height) > 960, height);
+  // A site cannot tell by these values that Chrome is controlled or that the
+  // screen has no desktop, and no bar that warns of a flag takes a part of the page.
+  assert.deepEqual(/sees [\w, -]+/u.exec(result.text)?.[0].split(" ").slice(1), [
+    "false",
+    "en-US,en,ja",
+    "1920,1080,1920,1040",
+    "1920,1040,1920,true",
+  ]);
   await use("close_session", { task: next.task });
   // The second one started before its script too, and not again for that.
   assert.deepEqual(
