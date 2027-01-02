@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+shopt -s inherit_errexit
 
 # Keep browser execution and the signing key on a private temporary mount.
 cd /tmp
@@ -55,14 +56,25 @@ printf x | "${helper[@]}" install "${pin[@]}"
 "${as_guest[@]}" test -r "${packages}/${digest}.crx"
 rm -- "${descriptors}/${id}.json" "${packages}/${digest}.crx"
 
+# Print the line that a server writes once it is ready, and stop the server.
+first_line() {
+	local line output server
+	# shellcheck disable=SC2312 # A server that fails writes no line.
+	exec {output}< <(exec "${as_guest[@]}" "$@")
+	server="$!"
+	read -r -t 30 -u "${output}" line
+	kill "${server}"
+	wait "${server}" || true
+	printf '%s\n' "${line}"
+}
+
 # The display of the browser works for the guest and names itself.
-display="$("${as_guest[@]}" timeout 5 /usr/bin/Xvfb -displayfd 1 -screen 0 1920x1080x24 \
-	-nolisten tcp -noreset)" || test "$?" = 124
+display="$(first_line /usr/bin/Xvfb -displayfd 1 -screen 0 1920x1080x24 -nolisten tcp -noreset)"
 test "${display}" = 0
 
 # So does the bus, with the address that every program expects.
-address="$("${as_guest[@]}" timeout 5 /usr/bin/dbus-daemon --config-file=/opt/lustret/bus.conf \
-	--print-address=1 --nofork --nopidfile)" || test "$?" = 124
+address="$(first_line /usr/bin/dbus-daemon --config-file=/opt/lustret/bus.conf \
+	--print-address=1 --nofork --nopidfile)"
 test "${address%,guid=*}" = unix:path=/tmp/lustret-bus
 
 # The role gate returns 2. The real supervisor returns 1 for a blocked
