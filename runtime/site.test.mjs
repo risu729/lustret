@@ -28,6 +28,16 @@ test("a suffix, an address or a malformed host is no site", () => {
     "2130706433",
     "a..com",
     "%",
+    "someone@example.com",
+    "example.com:8443",
+    "example.com/path",
+    "example.com\\path",
+    "example.com?query",
+    "example.com#part",
+    "example.com\n",
+    "exa\tmple.com",
+    " example.com",
+    "example.com\0",
   ];
   assert.deepEqual(
     hosts.map(siteOf),

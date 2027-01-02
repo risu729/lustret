@@ -1,6 +1,6 @@
 # Logs
 
-Both Workers write to
+The Worker writes to
 [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
 Cloudflare keeps the lines for seven days, and only the owner's account can read
 them: in the dashboard under Observability, or with a query to the
@@ -18,7 +18,7 @@ not reached are not among them.
 
 | `message` | Other fields | Meaning |
 | --- | --- | --- |
-| `tool called` | `tool`, `ms`, `refused` | The private Worker answered. `refused` is the reason in [`refusals`](../mcp/tools.mjs) |
+| `tool called` | `tool`, `ms`, `refused` | The task or the list of profiles answered. `refused` is the reason in [`refusals`](../mcp/tools.mjs) |
 | `tool failed` | `tool`, `ms`, `error` | It could not answer |
 | `no answer yet`, `no answer` | `tool`, `error` | What the agent got instead of a reply |
 | `arguments refused` | `tool`, `reason` | The agent's arguments did not fit |
@@ -41,7 +41,7 @@ not reached are not among them.
 | `site not reached` | `reason` | A connection of Chrome that failed |
 | `vault not opened`, `vault request failed`, `service request failed` | `reason` | Managed Pateat got no answer |
 | `login refused` | `reason` | The Access assertion was not valid or could not be checked. Other refused logins only have their status in Cloudflare's line |
-| `request failed` | `error` | The public Worker answered 500 |
+| `request failed` | `error` | The Worker answered 500 |
 
 An `error` names the failure and what caused it, such as
 `Unavailable browser < Lost browser`.
@@ -54,16 +54,20 @@ address by `REDACTED`. `$metadata.requestId` joins it to Lustret's lines.
 ## What is in them
 
 Lustret's own lines hold only what it made up itself: kinds, IDs, times and
-numbers. [The logger](../mcp/log.mjs) keeps the message of a plain `Error`, a
-fixed text of Lustret or Cloudflare, and only the name of any other kind, since
-a `SyntaxError` quotes its input. Scripts, results, page titles, account names
-and what the vault answers never go into a line. A site that was not reached is
-not named either.
+numbers. [The logger](../mcp/log.mjs) keeps the text of a plain `Error` up to
+the first part that is not a plain word, and then writes `…`. So an address, a
+header, a number or anything in quotation marks that a library puts into its
+text stays out. A value made of plain words, such as a title or a name, would
+stay in, so no error of Lustret may contain one. Any other kind leaves only its
+name, since a `SyntaxError` quotes its input. Scripts, results, page titles,
+account names and what the vault answers never go into a line. A site that was
+not reached is not named either.
 
 Cloudflare's lines have the address and headers of a request. It
 [hides](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#fetch-request-data)
 the login and every header with `token` in its name, so the header with the
-token between both Workers, or with the key of the objects, has that word.
+key of the objects, or with the token of the
+[earlier public Worker](deployment.md#the-earlier-public-worker), has that word.
 `redactQueryString` removes the query, which names the site of each connection.
 The path of a request stays, and with it the names of files that the
 [mount](research/files.md) or the owner's page moves. So do the header with the

@@ -44,7 +44,8 @@ an unrelated submission or purchase.
 | Private adapters | Handle one purpose per interface, such as answering a managed login request or committing a transfer | General HTTP forwarding to privileged services |
 
 The split describes authority. It does not prescribe a separate Worker or
-Durable Object for each row. A public Worker compromise could still operate a
+Durable Object for each row. Since 2027-01 one Worker has the
+first three, because a compromise of a separate public one could still operate a
 logged-in browser. Limit what each private handler accepts, bound resource use,
 and provide a way to stop current runs and invalidate old handles outside
 the guest. Keep private routes, preview URLs and development subdomains off.
@@ -134,11 +135,11 @@ the owner's authorization and the original task reference. Issue short-lived
 links on demand. Closing a task keeps this access. Discarding or revoking the
 task ends it at once. How a caller discards a task is open.
 
-The [public Worker](../../mcp/) implements this interface with a fixed schema
-for every argument and result. It checks the Access assertion, accepts MCP
-2026-07-28 only and forwards each call once to one private binding. It is not
-deployed. The [private side](#one-durable-object-per-task) of the binding is
-incomplete. Choices made there, all open to change:
+The [Worker](../../mcp/) implements this interface with a fixed schema for every
+argument and result. It checks the Access assertion, accepts MCP 2026-07-28 only
+and passes each call once to the
+[object of the task](#one-durable-object-per-task). Choices made there, all open
+to change:
 
 - Each argument has its own description, and that of `script` lists what the
   code can use. Every tool description works without the server's instructions,
@@ -200,21 +201,19 @@ object's Container through
 [Cloudflare's API](https://developers.cloudflare.com/containers/api/durable-object-container/).
 Only synthetic Containers have run it.
 
-The [private Worker](../../runtime/worker.mjs) joins these parts. Its `Runtime`
-entrypoint answers the public Worker's binding and nobody else, by fixed values
-in that binding. It creates a random task ID and passes each call to the object
-of that task. A second class holds the owner's browsers and profiles. The
-[test](../../runtime/worker.test.mjs) ran it in the local Workers runtime with a
-synthetic guest. The records are deleted together with the
-[files of the task](lustret-files.md#the-file-mount). Asking for an unknown task
-creates an empty database. The records contain the profile's name, a saved
-copy's handle until the profile returns, the names of files and for every
-operation its IDs, its outcome and an unkeyed SHA-256 of its input. A guessed
-site or short script can be confirmed from that digest. Scripts and results are
-not stored, except for the message of a script that asked for a person and the
-address of its page without the query. The same goes for the address of the
-[last page](takeover.md#going-on-after-a-stop) of a browser that has stopped,
-until the agent acts again.
+The [Worker](../../runtime/worker.mjs) joins these parts. It creates a random
+task ID and passes each call to the object of that task. A second class holds
+the owner's browsers and profiles. The [test](../../runtime/worker.test.mjs) ran
+it in the local Workers runtime with a synthetic guest. The records are deleted
+together with the [files of the task](lustret-files.md#the-file-mount). Asking
+for an unknown task creates an empty database. The records contain the profile's
+name, a saved copy's handle until the profile returns, the names of files and
+for every operation its IDs, its outcome and an unkeyed SHA-256 of its input. A
+guessed site or short script can be confirmed from that digest. Scripts and
+results are not stored, except for the message of a script that asked for a
+person and the address of its page without the query. The same goes for the
+address of the [last page](takeover.md#going-on-after-a-stop) of a browser that
+has stopped, until the agent acts again.
 
 - An admitted operation runs as the object's own pending work. An alarm every
   minute renews that work and the connection to Chrome.
@@ -326,16 +325,15 @@ observable. Reconcile lost completion messages using durable state and a bounded
 deadline. Killing the client or returning from a Worker request cannot prove
 guest shutdown.
 
-### Building the Workers
+### Building the Worker
 
-The [private](../../runtime/cloudflare.config.ts) and
-[public](../../mcp/cloudflare.config.ts) configurations name the Workers
-`lustret-runtime` and `lustret-mcp`. Neither has a public address. The `Task`
+The [configuration](../../cloudflare.config.ts) names the Worker
+`lustret-runtime`. It declares no public address. The `Task`
 object chooses the image and size of its Container at each start, and
-Cloudflare's SSH access to the Containers is off. `mise run check:mcp` and
-`mise run check:runtime` build each Worker and validate the upload without
+Cloudflare's SSH access to the Containers is off. `mise run check:worker` and
+`mise run check:runtime` build the Worker and validate the upload without
 credentials. The second one also builds the browser image and
-[runs everything together](../../runtime/built.mjs): an MCP client, both Workers
+[runs everything together](../../runtime/built.mjs): an MCP client, the Worker
 in the local Workers runtime and the image in Docker. Chrome runs a script,
 returns a screenshot and is saved under a named profile. A second task then
 starts from that copy. Another task keeps a download through the

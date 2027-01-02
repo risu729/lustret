@@ -1,9 +1,7 @@
-import { execFileSync } from "node:child_process";
 import { constants, createHash, createPublicKey, createVerify } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { reviewArchive } from "./archive.mjs";
 import { limit, packageReceipt } from "./receipt.mjs";
 
-const inspector = fileURLToPath(new URL("./manifest.py", import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function requireValid(condition) {
@@ -68,12 +66,6 @@ export function verifyManaged({ pin, checksums, zip, crx }) {
   requireValid(checksums === ordinary + managed || checksums === managed + ordinary);
   const { archive, id } = signedArchive(snapshot);
   const receipt = packageReceipt({ version, id, sha256: digest, size: snapshot.length });
-  execFileSync("/usr/bin/python3", ["-I", "-B", "-S", inspector, version], {
-    env: {},
-    input: archive,
-    stdio: ["pipe", "ignore", "ignore"],
-    timeout: 10_000,
-    killSignal: "SIGKILL",
-  });
+  reviewArchive(archive, version);
   return receipt;
 }

@@ -23,7 +23,7 @@ exec nice -n 15 taskset -c "${cpu}" timeout -k 6s 480s bwrap --cap-drop ALL \
 	--ro-bind /etc/fonts /etc/fonts --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
 	--ro-bind "${chrome}" /opt/google/chrome --tmpfs /opt/google/chrome/extensions \
 	--tmpfs /dev/shm --tmpfs /tmp --tmpfs /run --tmpfs /etc/opt --perms 0700 --tmpfs /work \
-	--tmpfs /trial --ro-bind "${root}/docs/research/fixtures/delivery/trial.py" /trial/trial.py \
+	--tmpfs /trial --ro-bind "${root}/guest/trial/trial.py" /trial/trial.py \
 	--ro-bind "${here}/controller.py" /trial/controller.py --ro-bind "${here}/entry.py" /trial/entry.py \
 	--ro-bind "${here}/child.sh" /trial/child.sh --ro-bind "${here}/synthetic.py" /trial/synthetic.py \
 	--ro-bind "${root}/guest/chrome.lock" /trial/chrome.lock \
