@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { logger } from "./log.mjs";
+import { logger } from "./log.ts";
 
-const written = (name) => {
+const written = (name: "log" | "error") => {
   const { mock } = vi.spyOn(console, name).mockImplementation(() => {});
-  return () => mock.calls.flat();
+  return (): { message: string; error?: unknown }[] => mock.calls.flat();
 };
 
 test("a line has the fields of its logger and its own", () => {
@@ -65,12 +65,13 @@ test("the text of an error ends where a value can begin", () => {
 test("an error names what caused it, without a message that can quote its input", () => {
   const lines = written("error");
   const log = logger();
-  let quoting;
+  let quoting: unknown;
   try {
     JSON.parse("secret");
   } catch (error) {
     quoting = error;
   }
+  assert(quoting instanceof Error);
   assert.match(quoting.message, /secret/u);
   log("failed", { ms: 5, error: new Error("Lost browser", { cause: quoting }) });
   log("failed", { error: "secret" });

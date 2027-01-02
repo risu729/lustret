@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { newTab } from "../mcp/tools.mjs";
+import { newTab } from "../mcp/tools.ts";
 import { namedAccounts } from "./accounts.mjs";
 import { saveIdle } from "./browser-run.mjs";
 import { joinDesk, movesFiles, passes, unhurried, watches } from "./desk.mjs";
@@ -92,7 +92,7 @@ async function limited(call, limit = callLimit) {
 // after a stop.
 // files lists the complete files of the task and deletes them all. setAlarm
 // replaces the one alarm of the object, which calls alarm.
-// log writes a line to Workers Logs. See mcp/log.mjs for what it may get.
+// log writes a line to Workers Logs. See mcp/log.ts for what it may get.
 export function session({
   storage,
   guest,

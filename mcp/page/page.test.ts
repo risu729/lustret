@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import { test } from "vitest";
-import { watch } from "./page/live.ts";
-import { movable } from "./page/panel.ts";
-import { browserTime, facts, hours, rows } from "./page/rows.ts";
-import { open } from "./page/stage.ts";
-import { lasted } from "./page/tasks.ts";
+import { watch } from "./live.ts";
+import { movable } from "./panel.ts";
+import { browserTime, facts, hours, rows as rowsOf } from "./rows.ts";
+import { open } from "./stage.ts";
+import { lasted } from "./tasks.ts";
 
 // An element with as much as the scripts of the pages use.
-function element() {
-  const listeners = {};
+// It stands in for several kinds of element, so it has no type.
+function element(): any {
+  const listeners: Record<string, any> = {};
   return {
     children: [],
     style: {},
@@ -36,14 +37,18 @@ function element() {
 }
 
 // A window with synthetic connections and time.
-function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
-  const sockets = [];
+function browser(
+  pathname,
+  { width = 1280, height = 720, stored = {} as Record<string, string> } = {},
+) {
+  const sockets: any[] = [];
   class WebSocket {
     static OPEN = 1;
     readyState = 1;
-    sent = [];
-    #listeners = {};
-    constructor(url) {
+    sent: string[] = [];
+    #listeners: Record<string, any> = {};
+    url: string;
+    constructor(url: string) {
       this.url = url;
       sockets.push(this);
     }
@@ -66,7 +71,13 @@ function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
     }
   }
   const answers = Promise.withResolvers();
-  const page = { answer: answers.resolve, reloads: 0, later: [], intervals: [], sockets };
+  const page: any = {
+    answer: answers.resolve,
+    reloads: 0,
+    later: [],
+    intervals: [],
+    sockets,
+  };
   page.window = {
     WebSocket,
     fetch: () => answers.promise,
@@ -97,7 +108,7 @@ function browser(pathname, { width = 1280, height = 720, stored = {} } = {}) {
   const live = watch(page.window);
   const lists = () => sockets.filter(({ url }) => url.endsWith("example/live"));
   const profiles = [{ id: "shop", name: "My shop", lastUsed: 1, keptUntil: null }];
-  const list = (...all) => lists().at(-1).say({ browsers: 5, profiles, tasks: all });
+  const list = (...all) => lists().at(-1)?.say({ browsers: 5, profiles, tasks: all });
   return Object.assign(page, { live, lists, list });
 }
 
@@ -587,7 +598,7 @@ test("the list's button goes on with a takeover once", () => {
 const pixels = (text) => Number(text.replace("px", ""));
 const pointer = ([clientX, clientY]) => ({ clientX, clientY, pointerId: 1, target: null });
 
-function panelOf(page, clicked) {
+function panelOf(page, clicked = () => {}) {
   const [grip, handle] = [element(), element()];
   const panel = Object.assign(element(), { width: 300, height: 46 });
   const place = () => {
@@ -607,7 +618,7 @@ function panelOf(page, clicked) {
 }
 
 test("the panel keeps clear of what Selkies has at the edges", () => {
-  const stored = {};
+  const stored: Record<string, string> = {};
   const page = browser("/task/1", { stored });
   let clicks = 0;
   const { panel, grip, handle, place } = panelOf(page, () => (clicks += 1));
@@ -638,6 +649,9 @@ test("the panel keeps clear of what Selkies has at the edges", () => {
   again.resized();
   assert.deepEqual(small.place(), [390 - 300 - 8, 700 - 46 - 60]);
 });
+
+// A row needs only some fields of a task.
+const rows = (all: any) => rowsOf(all);
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -721,7 +735,7 @@ test("the list shows the statistics of 30 days", () => {
   assert.deepEqual([total, cost], ["2.0 h", "Browser time, about $0.11"]);
   assert.match(label, /highest 1\.5 h on November 27$/u);
   assert.deepEqual(
-    [dated.at(0).at, dated.at(-1).at].map((at) => new Date(at).getDate()),
+    [dated.at(0), dated.at(-1)].map((each) => new Date(each?.at ?? 0).getDate()),
     [26, 25],
   );
   assert.equal(browserTime({ start, days: Array(30).fill(0) }).label, "No browser has run");

@@ -6,5 +6,10 @@
   },
   // cloudflare.config.ts follows with the code of the Worker that it imports.
   "include": ["vite.config.ts", "vitest.config.ts"],
-  "references": [{ "path": "managed" }]
+  "references": [
+    { "path": "managed" },
+    { "path": "mcp" },
+    { "path": "mcp/tsconfig.node.json" },
+    { "path": "tsconfig.test.json" }
+  ]
 }

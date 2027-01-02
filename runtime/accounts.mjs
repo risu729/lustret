@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { accounts, signIn } from "../mcp/tools.mjs";
+import { accounts, signIn } from "../mcp/tools.ts";
 
 // As many tabs as a reply lists.
 const tabs = 100;
