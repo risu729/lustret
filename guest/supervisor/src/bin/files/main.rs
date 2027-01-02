@@ -174,7 +174,9 @@ impl Body for Range {
             return Poll::Ready(None);
         }
         self.moved.now();
-        let size = usize::try_from(self.left.min(PIECE)).expect("a piece fits");
+        let Ok(size) = usize::try_from(self.left.min(PIECE)) else {
+            return Poll::Ready(Some(Err(io::ErrorKind::FileTooLarge.into())));
+        };
         let mut piece = vec![0; size];
         // A file that became shorter breaks the request, so nobody keeps a part.
         let read = self.file.read_exact_at(&mut piece, self.at);
