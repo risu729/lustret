@@ -359,14 +359,15 @@ automatic updates and a new signing key for each release on 2026-12-23. The
 [`managed/pateat.lock`](../../managed/pateat.lock) and merges updates after CI.
 The required CI check [downloads the pinned release](../../managed/fetch.ts)
 and runs the [verifier](../../managed/README.md). Never keep the file without
-that step. The deployed Lustret does not use the release yet.
+that step.
 
 CI checks the tag, that GitHub reports the release as immutable, the actual
-bytes, signature, signed ID, version and permissions. It does not check the
-tested commit, the publisher or the compatibility. Before the deployment uses
-the pin, decide which of these CI must check as well, because updates merge
-without a person, and let a change of the pin
-[deploy](../../.github/scripts/contents.sh). A change to the source or
+bytes, signature, signed ID, version and permissions. The
+[test of the built image](../../runtime/built.ts) also signs in with the release
+to one synthetic page over plain HTTP, with a password. CI does not check the
+tested commit, the publisher, or other sign-ins such as those with HTTPS, a
+passkey or a code. Updates merge without a person, and a change of the pin
+[deploys](../../.github/scripts/contents.sh). A change to the source or
 permissions requires separate review. A valid signature from a new key alone
 cannot identify the publisher. The
 [updater tests](delivery-controls.md#update-discovery) include an unchanged
