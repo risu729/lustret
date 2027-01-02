@@ -29,7 +29,7 @@ export default defineConfig({
     entrypoint,
     compatibilityDate: "2026-12-17",
     compatibilityFlags: ["nodejs_compat"],
-    // The owner's infrastructure repository attaches both hosts. A release leaves them
+    // The owner's infrastructure repository attaches the host. A release leaves it
     // alone, but would open workers.dev without this line.
     workersDev: false,
     previewUrls: false,
@@ -59,8 +59,6 @@ export default defineConfig({
       ACCESS_AUDIENCE: bindings.secret(),
       OWNER_SUBJECT: bindings.secret(),
       DESK: bindings.json(desk),
-      // The earlier host of the links to files. Only the version before used it.
-      FILES_HOST: bindings.secret(),
       // Requests for links to files from one address in one Cloudflare location.
       FILES_LIMIT: bindings.rateLimit({
         namespace: "729001",

@@ -23,7 +23,6 @@ const settings = {
   ACCESS_ISSUER: "https://owner-test.cloudflareaccess.com",
   ACCESS_AUDIENCE: "test-app",
   OWNER_SUBJECT: "test-user",
-  FILES_HOST: "files.example.test",
   OBJECTS_KEY,
 };
 
@@ -250,8 +249,8 @@ async function connected(t, { pateat = null } = {}) {
   const send = (url: string, init?: object) =>
     within(`The answer of ${url}`, server.dispatchFetch(url, init));
   // What the owner's page asks. A path that starts a WebSocket needs its origin.
-  const visit = (path, headers = {}, init = {}, host = settings.MCP_HOST) =>
-    send(`https://${host}${path}`, {
+  const visit = (path, headers = {}, init = {}) =>
+    send(`https://${settings.MCP_HOST}${path}`, {
       ...init,
       headers: { "cf-access-jwt-assertion": jwt, ...headers },
     });
@@ -418,9 +417,6 @@ return JSON.stringify(attached);`,
   assert(url.startsWith(root));
   assert.equal((await send(`${root}..%2fmcp`)).status, 404);
   assert.equal((await send(new URL("/mcp", root).href)).status, 401);
-  // The host that the version before this one named in its links.
-  const earlier = url.replace(root, `https://${settings.FILES_HOST}/`);
-  assert.equal((await send(earlier, { method: "PUT", body: "" })).status, 405);
   // Many guesses from one address stop before the list of links. The limit
   // counts whole minutes, and these are too many for two of them.
   const guess = root + "0".repeat(64);
@@ -556,11 +552,7 @@ await handoff("Type something");`;
   assert.deepEqual(new Set(served.map(({ status }) => status)), new Set([200]));
   assert.equal((await visit(`${path}/look/api/status`)).status, 200);
   // The package of managed Pateat is an asset too, but nobody gets it.
-  const hosts = [settings.MCP_HOST, settings.FILES_HOST];
-  const packages = await Promise.all(
-    hosts.map((host) => visit("/pateat-managed.crx", {}, {}, host)),
-  );
-  assert.deepEqual(new Set(packages.map((answer) => answer.status)), new Set([404]));
+  assert.equal((await visit("/pateat-managed.crx")).status, 404);
 
   // Somebody who only looks types nothing.
   const looking = await picture("look");

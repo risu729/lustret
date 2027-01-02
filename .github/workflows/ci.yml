@@ -181,7 +181,6 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CONTENTS: ${{ steps.build.outputs.contents }}
           MCP_HOST: ${{ secrets.MCP_HOST }}
-          FILES_HOST: ${{ secrets.FILES_HOST }}
           ACCESS_ISSUER: ${{ secrets.ACCESS_ISSUER }}
           ACCESS_AUDIENCE: ${{ secrets.ACCESS_AUDIENCE }}
           OWNER_SUBJECT: ${{ secrets.OWNER_SUBJECT }}
