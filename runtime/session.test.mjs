@@ -2586,7 +2586,9 @@ test("the first operation waits for a browser that still starts", async (t) => {
   const limit = performance.now() + 10_000;
   async function status() {
     const reply = await state.call("status", { operation: state.first });
-    return reply.refused && performance.now() < limit ? status() : reply;
+    if (!reply.refused || performance.now() > limit) return reply;
+    await turn();
+    return status();
   }
   assert.equal((await status()).browser, "running");
   starts.resolve();
